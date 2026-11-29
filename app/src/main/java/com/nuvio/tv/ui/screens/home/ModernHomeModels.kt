@@ -310,6 +310,62 @@ internal fun ModernCarouselItem.catalogCardMetrics(
     }
 }
 
+internal fun HeroCarouselRow.isContinueWatchingLikeRow(): Boolean =
+    key == MODERN_CONTINUE_WATCHING_ROW_KEY || key == MODERN_UPCOMING_ROW_KEY
+
+internal fun HeroCarouselRow.representativeCardItem(): ModernCarouselItem? =
+    items.list.firstOrNull { item ->
+        val catalogPayload = item.payload as? ModernPayload.Catalog
+        catalogPayload == null || !catalogPayload.itemId.startsWith("__placeholder_")
+    } ?: items.list.firstOrNull()
+
+internal fun HeroCarouselRow.effectivePosterShape(useLandscapePosters: Boolean): PosterShape {
+    val rep = representativeCardItem() ?: return if (useLandscapePosters) PosterShape.LANDSCAPE else PosterShape.POSTER
+    if (useLandscapePosters && rep.payload !is ModernPayload.CollectionFolder) {
+        return PosterShape.LANDSCAPE
+    }
+    return when (val payload = rep.payload) {
+        is ModernPayload.Catalog -> rep.metaPreview?.posterShape ?: PosterShape.POSTER
+        is ModernPayload.CollectionFolder -> payload.posterShape
+        is ModernPayload.ContinueWatching -> PosterShape.POSTER
+    }
+}
+
+internal fun HeroCarouselRow.isLandscapeRow(useLandscapePosters: Boolean): Boolean =
+    !isContinueWatchingLikeRow() && effectivePosterShape(useLandscapePosters) == PosterShape.LANDSCAPE
+
+internal fun HeroCarouselRow.effectiveCatalogCardMetrics(
+    useLandscapePosters: Boolean,
+    portraitCardWidth: androidx.compose.ui.unit.Dp,
+    portraitCardHeight: androidx.compose.ui.unit.Dp,
+    landscapeCardWidth: androidx.compose.ui.unit.Dp,
+    landscapeCardHeight: androidx.compose.ui.unit.Dp,
+    continueWatchingCardWidth: androidx.compose.ui.unit.Dp,
+    continueWatchingCardHeight: androidx.compose.ui.unit.Dp
+): ModernCatalogCardMetrics {
+    if (isContinueWatchingLikeRow()) {
+        return ModernCatalogCardMetrics(
+            width = continueWatchingCardWidth,
+            height = continueWatchingCardHeight
+        )
+    }
+    val rep = representativeCardItem()
+    if (rep != null) {
+        return rep.catalogCardMetrics(
+            useLandscapePosters = useLandscapePosters,
+            portraitCardWidth = portraitCardWidth,
+            portraitCardHeight = portraitCardHeight,
+            landscapeCardWidth = landscapeCardWidth,
+            landscapeCardHeight = landscapeCardHeight
+        )
+    }
+    return if (useLandscapePosters) {
+        ModernCatalogCardMetrics(width = landscapeCardWidth, height = landscapeCardHeight)
+    } else {
+        ModernCatalogCardMetrics(width = portraitCardWidth, height = portraitCardHeight)
+    }
+}
+
 internal fun ModernCarouselItem.catalogCardRequestMetrics(
     useLandscapePosters: Boolean,
     portraitCardWidth: androidx.compose.ui.unit.Dp,

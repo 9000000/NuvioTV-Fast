@@ -275,17 +275,19 @@ internal fun ModernRowSection(
         }
 
         val rowStartPadding = 52.dp
-        val effectiveCardWidth = when {
-            isContinueWatchingRow -> continueWatchingCardWidth
-            useLandscapePosters -> landscapeCatalogCardWidth
-            else -> portraitCatalogCardWidth
-        }
-        val effectiveCardHeight = when {
-            isContinueWatchingRow -> continueWatchingCardHeight
-            useLandscapePosters -> landscapeCatalogCardHeight
-            else -> portraitCatalogCardHeight
-        }
+        val cardMetrics = row.effectiveCatalogCardMetrics(
+            useLandscapePosters = useLandscapePosters,
+            portraitCardWidth = portraitCatalogCardWidth,
+            portraitCardHeight = portraitCatalogCardHeight,
+            landscapeCardWidth = landscapeCatalogCardWidth,
+            landscapeCardHeight = landscapeCatalogCardHeight,
+            continueWatchingCardWidth = continueWatchingCardWidth,
+            continueWatchingCardHeight = continueWatchingCardHeight
+        )
+        val effectiveCardWidth = cardMetrics.width
+        val effectiveCardHeight = cardMetrics.height
         val effectiveCornerRadius = if (isContinueWatchingRow) continueWatchingCornerRadius else posterCardCornerRadius
+        val effectiveRowIsLandscape = row.isLandscapeRow(useLandscapePosters)
 
         LeanbackModernRow(
             rowKey = rowKey,
@@ -320,7 +322,7 @@ internal fun ModernRowSection(
             isCatalogItemWatched = isCatalogItemWatched,
             blurUnwatchedEpisodes = blurUnwatchedEpisodes,
             backdropExpandEnabled = backdropExpandEnabled && !isContinueWatchingRow,
-            useLandscapePosters = useLandscapePosters && !isContinueWatchingRow,
+            useLandscapePosters = effectiveRowIsLandscape,
             alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
             playTrailerInExpandedCard = playTrailerInExpandedCard && !isContinueWatchingRow,
             trailerMuted = focusedPosterBackdropTrailerMuted,

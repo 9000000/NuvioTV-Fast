@@ -696,15 +696,31 @@ internal fun ModernHomeRowsList(
     val catalogCardHeightPx = if (useLandscapePosters) landscapeCardHeightPx else portraitCardHeightPx
     val posterCornerRadiusPx = with(density) { posterCardCornerRadius.toPx() }
     val cwCornerRadiusPx = with(density) { continueWatchingCornerRadius.toPx() }
+    val latestCarouselRowsForImagePrefetch = rememberUpdatedState(carouselRows)
     fun isContinueWatchingRowKey(key: String?): Boolean =
         key == MODERN_CONTINUE_WATCHING_ROW_KEY || key == MODERN_UPCOMING_ROW_KEY
 
-    fun rowCardDimensionsPx(rowKey: String?): Triple<Int, Int, Float> =
+    fun rowCardDimensionsPx(rowKey: String?): Triple<Int, Int, Float> {
         if (isContinueWatchingRowKey(rowKey)) {
-            Triple(cwCardWidthPx, cwCardHeightPx, cwCornerRadiusPx)
-        } else {
-            Triple(catalogCardWidthPx, catalogCardHeightPx, posterCornerRadiusPx)
+            return Triple(cwCardWidthPx, cwCardHeightPx, cwCornerRadiusPx)
         }
+        val row = latestCarouselRowsForImagePrefetch.value.list.firstOrNull { it.key == rowKey }
+        if (row != null) {
+            val metrics = row.effectiveCatalogCardMetrics(
+                useLandscapePosters = useLandscapePosters,
+                portraitCardWidth = portraitCatalogCardWidth,
+                portraitCardHeight = portraitCatalogCardHeight,
+                landscapeCardWidth = landscapeCatalogCardWidth,
+                landscapeCardHeight = landscapeCatalogCardHeight,
+                continueWatchingCardWidth = continueWatchingCardWidth,
+                continueWatchingCardHeight = continueWatchingCardHeight
+            )
+            val wPx = with(density) { metrics.width.roundToPx() }.coerceAtLeast(1)
+            val hPx = with(density) { metrics.height.roundToPx() }.coerceAtLeast(1)
+            return Triple(wPx, hPx, posterCornerRadiusPx)
+        }
+        return Triple(catalogCardWidthPx, catalogCardHeightPx, posterCornerRadiusPx)
+    }
 
     val titleLineHeight = MaterialTheme.typography.titleMedium.lineHeight
     val defaultCardTopInRowPx = with(density) {
@@ -715,7 +731,6 @@ internal fun ModernHomeRowsList(
         AtomicReference(defaultCardTopInRowPx)
     }
     val verticalPrefetchImageLoader = context.imageLoader
-    val latestCarouselRowsForImagePrefetch = rememberUpdatedState(carouselRows)
     val prefetchedVerticalItems = remember { LinkedHashSet<String>(PREFETCH_DEDUP_MAX_SIZE) }
 
     LaunchedEffect(
