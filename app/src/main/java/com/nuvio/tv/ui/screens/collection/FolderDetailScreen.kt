@@ -189,7 +189,8 @@ fun FolderDetailScreen(
                     },
                     onItemLongPress = { item, addonBaseUrl ->
                         viewModel.posterOptions.show(item, addonBaseUrl)
-                    }
+                    },
+                    scrollToTopTrigger = scrollToTopTrigger
                 )
                 FolderViewMode.ROWS -> {
                     FolderHeader(folder = folder)
@@ -205,7 +206,8 @@ fun FolderDetailScreen(
                         onItemFocus = viewModel::onItemFocused,
                         onItemLongPress = { item, addonBaseUrl ->
                             viewModel.posterOptions.show(item, addonBaseUrl)
-                        }
+                        },
+                        scrollToTopTrigger = scrollToTopTrigger
                     )
                 }
                 FolderViewMode.FOLLOW_LAYOUT -> {} // handled above
@@ -278,16 +280,24 @@ private fun TabbedGridContent(
     onSaveFocusState: (Int, Int, String?) -> Unit,
     onLoadMore: () -> Unit = {},
     isItemWatched: (MetaPreview) -> Boolean = { false },
-    onItemLongPress: (MetaPreview, String) -> Unit = { _, _ -> }
+    onItemLongPress: (MetaPreview, String) -> Unit = { _, _ -> },
+    scrollToTopTrigger: Int = 0
 ) {
     val tabFocusRequesters = remember(uiState.tabs.size) { uiState.tabs.indices.map { FocusRequester() } }
     var gridHasFocus by remember { mutableStateOf(false) }
+    var tabBarHasFocus by remember { mutableStateOf(false) }
     var gridScrollToTopTrigger by remember { mutableIntStateOf(0) }
     var activeGridView by remember { mutableStateOf<com.nuvio.tv.ui.leanback.container.InteropVerticalGridView?>(null) }
     val animationsEnabled = NuvioTheme.animationsEnabled
 
+    LaunchedEffect(scrollToTopTrigger) {
+        if (scrollToTopTrigger > 0) {
+            gridScrollToTopTrigger++
+        }
+    }
+
     LaunchedEffect(uiState.tabs.size, tabFocusState.hasSavedFocus) {
-        if (uiState.tabs.size > 1 && !tabFocusState.hasSavedFocus) {
+        if (uiState.tabs.size > 1 && !tabFocusState.hasSavedFocus && !gridHasFocus) {
             repeat(2) { androidx.compose.runtime.withFrameNanos { } }
             val targetIdx = uiState.selectedTabIndex.coerceIn(0, uiState.tabs.lastIndex)
             runCatching { tabFocusRequesters.getOrNull(targetIdx)?.requestFocus() }
@@ -344,6 +354,7 @@ private fun TabbedGridContent(
             TabRow(
                 selectedTabIndex = uiState.selectedTabIndex,
                 modifier = Modifier
+                    .onFocusChanged { tabBarHasFocus = it.hasFocus }
                     .focusRestorer {
                         tabFocusRequesters.getOrNull(uiState.selectedTabIndex) ?: FocusRequester.Default
                     }
@@ -417,25 +428,47 @@ private fun TabbedGridContent(
             )
             val catalogRow = currentTab.catalogRow
             val globalLandscape = LocalLandscapePosterMode.current
-            val effectiveWidth = if (globalLandscape) 260.dp else posterCardStyle.width
-            val effectiveHeight = if (globalLandscape) 146.dp else posterCardStyle.height
+            val representativeShape = if (globalLandscape) {
+                com.nuvio.tv.domain.model.PosterShape.LANDSCAPE
+            } else {
+                items.firstOrNull { !it.id.startsWith("__placeholder_") }?.posterShape
+                    ?: items.firstOrNull()?.posterShape
+                    ?: com.nuvio.tv.domain.model.PosterShape.POSTER
+            }
+            val effectiveWidth = when (representativeShape) {
+                com.nuvio.tv.domain.model.PosterShape.LANDSCAPE -> 260.dp
+                com.nuvio.tv.domain.model.PosterShape.SQUARE -> posterCardStyle.height
+                com.nuvio.tv.domain.model.PosterShape.POSTER -> posterCardStyle.width
+            }
+            val effectiveHeight = when (representativeShape) {
+                com.nuvio.tv.domain.model.PosterShape.LANDSCAPE -> 146.dp
+                com.nuvio.tv.domain.model.PosterShape.SQUARE -> posterCardStyle.height
+                com.nuvio.tv.domain.model.PosterShape.POSTER -> posterCardStyle.height
+            }
+            val useLandscapeArtwork = representativeShape == com.nuvio.tv.domain.model.PosterShape.LANDSCAPE
 
             var watchedMaskHash = 1
             for (i in items.indices) {
                 watchedMaskHash = 31 * watchedMaskHash + if (isItemWatched(items[i])) 1231 else 1237
             }
-            val leanbackItems = remember(items, globalLandscape, uiState.selectedTabIndex, watchedMaskHash) {
+            val leanbackItems = remember(items, useLandscapeArtwork, uiState.selectedTabIndex, watchedMaskHash) {
                 items.mapIndexed { index, item ->
                     LeanbackCardItem.Poster(
                         key = "${item.id}_${uiState.selectedTabIndex}_$index",
                         title = item.name,
-                        imageUrl = if (globalLandscape) (item.landscapePoster ?: item.backdropUrl ?: item.poster) else (item.poster ?: item.backdropUrl),
+                        imageUrl = if (useLandscapeArtwork) (item.landscapePoster ?: item.backdropUrl ?: item.poster) else (item.poster ?: item.backdropUrl),
                         fallbackImageUrl = item.rawPosterUrl,
-                        isLandscape = globalLandscape,
+                        isLandscape = useLandscapeArtwork,
                         isWatched = isItemWatched(item),
                         payload = item
                     )
                 }
+            }
+
+            // Capture whether focus is currently on TabRow when the tab becomes active so
+            // horizontal tab navigation never steals focus down into a previously visited grid.
+            val allowGridRestoreFocus = remember(uiState.selectedTabIndex) {
+                !tabBarHasFocus && (tabFocusState.hasSavedFocus || uiState.tabs.size <= 1)
             }
 
             var focusedIndex by remember(uiState.selectedTabIndex) {
@@ -500,7 +533,7 @@ private fun TabbedGridContent(
                     horizontalSpacing = horizontalSpacing,
                     verticalSpacing = NuvioTheme.spacing.lg,
                     initialFocusPosition = focusedIndex,
-                    requestInitialFocus = tabFocusState.hasSavedFocus || uiState.tabs.size <= 1,
+                    requestInitialFocus = allowGridRestoreFocus,
                     onGridCreated = { grid -> activeGridView = grid },
                     onItemFocused = { idx, cardItem ->
                         focusedIndex = idx
@@ -558,7 +591,8 @@ private fun RowsContent(
     focusedPosterBackdropTrailerMuted: Boolean = true,
     trailerPreviewUrls: Map<String, String> = emptyMap(),
     trailerPreviewAudioUrls: Map<String, String> = emptyMap(),
-    onRequestTrailerPreview: (MetaPreview) -> Unit = {}
+    onRequestTrailerPreview: (MetaPreview) -> Unit = {},
+    scrollToTopTrigger: Int = 0
 ) {
     val sourceTabs = uiState.tabs.filter { tab ->
         if (tab.isAllTab) return@filter false
@@ -648,6 +682,12 @@ private fun RowsContent(
                     }
                 }
             }
+        }
+    }
+
+    LaunchedEffect(scrollToTopTrigger) {
+        if (scrollToTopTrigger > 0) {
+            columnListState.animateScrollToItem(0)
         }
     }
 
@@ -744,7 +784,10 @@ private fun RowsContent(
                     }
                 }
                 val globalLandscape = LocalLandscapePosterMode.current
-                val containerHeight = if (globalLandscape) {
+                val isTabLandscape = globalLandscape ||
+                    catalogRow?.items?.firstOrNull { !it.id.startsWith("__placeholder_") }?.posterShape ==
+                    com.nuvio.tv.domain.model.PosterShape.LANDSCAPE
+                val containerHeight = if (isTabLandscape) {
                     posterCardStyle.width / com.nuvio.tv.domain.model.PosterShape.LANDSCAPE.aspectRatio()
                 } else {
                     posterCardStyle.height
@@ -944,12 +987,17 @@ private fun FollowLayoutContent(
                     trailerPreviewAudioUrls = trailerPreviewAudioUrls,
                     onRequestTrailerPreview = { item ->
                         onRequestTrailerPreview(item.id, item.name, item.releaseInfo, item.apiType)
-                    }
+                    },
+                    scrollToTopTrigger = scrollToTopTrigger
                 )
             }
         }
         HomeLayout.GRID -> {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = NuvioTheme.spacing.xl)
+            ) {
                 TabbedGridContent(
                     uiState = uiState,
                     folder = uiState.folder ?: return,
@@ -959,7 +1007,8 @@ private fun FollowLayoutContent(
                     isItemWatched = isItemWatched,
                     onLoadMore = onLoadMoreForSelectedTab,
                     onSaveFocusState = onSaveTabFocusState,
-                    onItemLongPress = onCatalogItemLongPress
+                    onItemLongPress = onCatalogItemLongPress,
+                    scrollToTopTrigger = scrollToTopTrigger
                 )
             }
         }
