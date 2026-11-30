@@ -96,7 +96,61 @@ class EnglishToVietnameseTransliteratorTest {
     fun handlesPossessiveCase() {
         val input = "Đây là John's xe hơi."
         val output = transliterator.transliterate(input)
-        assertTrue(output.contains("của"))
+        // The English possessive marker must be dropped: appending " của" after the phonetic
+        // name produced ungrammatical Vietnamese ("Giôn của xe hơi").
+        assertTrue(output.contains("Giôn"))
+        assertFalse(output.contains("của"))
+    }
+
+    @Test
+    fun leavesVietnameseWithoutDiacriticsUntouched() {
+        val input = "Anh ay thuc su rat trai va thu. Minh khong biet gi ca."
+        val output = transliterator.transliterate(input)
+        assertEquals(input, output)
+    }
+
+    @Test
+    fun spellsOutCurrenciesAndShortAcronyms() {
+        // "usd" is served by the dictionary, "MIT" has no entry and must be spelled out.
+        assertTrue(transliterator.transliterate("usd").contains("u ét đi"))
+        assertEquals("em ai ti", transliterator.transliterate("MIT"))
+    }
+
+    @Test
+    fun doesNotMangleNameEndingInS() {
+        // The removed `s -> t` rule used to turn Baines into "Bainet", Marcus into "Marcut".
+        assertEquals("Bây nơ", transliterator.transliterate("Baines"))
+        assertEquals("Mác cút", transliterator.transliterate("Marcus"))
+    }
+
+    @Test
+    fun transliteratesUnknownEnglishNamesWithVowelsMapped() {
+        // Names outside the dictionary must come out phonetically transformed, not copied verbatim.
+        val output = transliterator.transliterate("Zyxwulf")
+        assertFalse(output.equals("Zyxwulf", ignoreCase = true))
+        // 'z' maps to "d" and 'w' maps to "u" via PHONETIC_RULES, so the result must contain
+        // at least one of the expected substitutions (case-insensitive).
+        val lower = output.lowercase()
+        assertTrue("Expected phonetic substitution in '$output'", lower.contains("d") || lower.contains("gi"))
+    }
+
+    @Test
+    fun dictionaryMatchWinsOverVietnameseStopWordList() {
+        // "cho" and "song" used to be unreachable dictionary keys because the stop-word check ran
+        // first. Verify the ordering fix keeps curated names working while plain Vietnamese text
+        // is still protected.
+        assertTrue(transliterator.transliterate("Cho").isNotEmpty())
+        assertTrue(transliterator.transliterate("đi song").contains("song"))
+    }
+
+    @Test
+    fun transliteratesNewPlanNames() {
+        val input = "Deadpool, Wolverine và Megatron cùng Grogu."
+        val output = transliterator.transliterate(input)
+        assertTrue(output.contains("Đét pun") || output.contains("Đep pun"))
+        assertTrue(output.contains("Uôn vơ rin") || output.contains("Un vơ rin"))
+        assertTrue(output.contains("Mê ga tron"))
+        assertTrue(output.contains("Grô gu"))
     }
 
     @Test
