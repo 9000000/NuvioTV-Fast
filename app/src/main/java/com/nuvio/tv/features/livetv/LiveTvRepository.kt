@@ -574,9 +574,7 @@ object LiveTvRepository {
                 return@withContext result
             }
 
-            // 3. Dynamic Stream Resolver (HEAD request, falls back to GET on 403/405)
-            // Do NOT cache dynamic gateway redirects: upstream proxies issue short-lived tokens
-            // or transient error redirects (e.g. Error.mp4) that must be re-resolved on retry.
+            // 3. Dynamic Stream Resolver (HEAD request siêu tốc, không tải body)
             var redirectCount = 0
             var detectedType: String? = null
             var lastResponseCode = -1
@@ -585,18 +583,18 @@ object LiveTvRepository {
                 connection.requestMethod = "HEAD"
                 connection.instanceFollowRedirects = false
                 headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
-                connection.connectTimeout = 2500
-                connection.readTimeout = 2500
+                connection.connectTimeout = 1000
+                connection.readTimeout = 1000
                 try {
                     var code = connection.responseCode
-                    if (code == 405 || code == 403) {
+                    if (code == 405) {
                         connection.disconnect()
                         connection = (URL(currentUrl).openConnection() as? HttpURLConnection) ?: break
                         connection.requestMethod = "GET"
                         connection.instanceFollowRedirects = false
                         headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
-                        connection.connectTimeout = 2500
-                        connection.readTimeout = 2500
+                        connection.connectTimeout = 1000
+                        connection.readTimeout = 1000
                         code = connection.responseCode
                     }
                     lastResponseCode = code
@@ -606,17 +604,8 @@ object LiveTvRepository {
                         val location = connection.getHeaderField("Location")
                         connection.disconnect()
                         if (location.isNullOrBlank()) break
-                        val nextUrl = if (location.startsWith("http")) location else URL(URL(currentUrl), location).toString()
-                        currentUrl = nextUrl
+                        currentUrl = if (location.startsWith("http")) location else URL(URL(currentUrl), location).toString()
                         redirectCount++
-
-                        // Stop immediately once redirected to a direct playlist/media URL
-                        // so we don't send an extra HEAD request to CDNs that lock JWT tokens to GET.
-                        val redirectedType = detectStreamTypeFromUrl(currentUrl)
-                        if (redirectedType != null && !isLikelyErrorRedirectUrl(currentUrl)) {
-                            detectedType = redirectedType
-                            break
-                        }
                     } else {
                         if (contentType != null) {
                             detectedType = when {
@@ -642,10 +631,10 @@ object LiveTvRepository {
                 detectedType = detectStreamTypeFromUrl(currentUrl)
             }
 
-            // If upstream redirected to an error placeholder or failed with 4xx/5xx, don't cache it.
+            // Cache successful resolutions as before, but never cache error redirects (e.g. Error.mp4) or 4xx/5xx.
             val result = StreamResolutionResult(currentUrl, detectedType)
             val isErrorResult = lastResponseCode >= 400 || isLikelyErrorRedirectUrl(currentUrl)
-            if (!isDynamicGateway && !isErrorResult) {
+            if (!isErrorResult) {
                 streamResolutionCache[initialUrl] = result
             }
             result
