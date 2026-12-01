@@ -146,7 +146,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 
-private enum class RestoreTarget {
+internal enum class RestoreTarget {
     HERO,
     EPISODE,
     CAST_MEMBER,
@@ -155,6 +155,28 @@ private enum class RestoreTarget {
     COLLECTION,
     COMPANY_OR_NETWORK
 }
+
+internal fun shouldAllowPeopleTabsFocus(
+    initialHeroFocusRequested: Boolean,
+    pendingRestoreType: RestoreTarget?
+): Boolean = initialHeroFocusRequested && pendingRestoreType == null
+
+internal fun shouldHeroFocusClearPendingRestore(
+    pendingRestoreType: RestoreTarget?,
+    restoreOnNextResume: Boolean,
+    restoreFocusToken: Int
+): Boolean {
+    if (pendingRestoreType == null || pendingRestoreType == RestoreTarget.HERO) return false
+    if (pendingRestoreType == RestoreTarget.EPISODE && (restoreOnNextResume || restoreFocusToken > 0)) {
+        return false
+    }
+    return true
+}
+
+internal fun shouldScrollToEpisodesRowForRestore(
+    hasEpisodesRowVisible: Boolean,
+    hasSeasons: Boolean
+): Boolean = hasSeasons && !hasEpisodesRowVisible
 
 private class DetailTapScroll {
     var rapidDown: Boolean = false
@@ -1679,6 +1701,9 @@ private fun MetaDetailsContent(
     }
 
     fun markEpisodeRestore(episodeId: String, restoreOnResume: Boolean = true) {
+        if (restoreOnResume) {
+            capturePageScroll()
+        }
         restoreOnNextResume = restoreOnResume &&
             lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         restoreFocusToken = 0
@@ -1749,12 +1774,23 @@ private fun MetaDetailsContent(
         if (childOverlayVisible) return
         if (!restoreOnNextResume || pendingRestoreType == null) return
         restoreOnNextResume = false
+        val restoreTarget = pendingRestoreType
         val index = savedRestoreScrollIndex
         val offset = savedRestoreScrollOffset
-        val bumpCompany = pendingRestoreType == RestoreTarget.COMPANY_OR_NETWORK
+        val bumpCompany = restoreTarget == RestoreTarget.COMPANY_OR_NETWORK
         coroutineScope.launch {
             if (index >= 0) {
                 animateDetailScrollTo(index, offset)
+            }
+            if (restoreTarget == RestoreTarget.EPISODE) {
+                val episodesVisible = listState.layoutInfo.visibleItemsInfo.any { it.key == "episodes_row" }
+                if (shouldScrollToEpisodesRowForRestore(
+                        hasEpisodesRowVisible = episodesVisible,
+                        hasSeasons = seasons.isNotEmpty()
+                    )
+                ) {
+                    listState.scrollToItem(1)
+                }
             }
             if (bumpCompany) {
                 companyRestoreToken += 1
@@ -1885,11 +1921,11 @@ private fun MetaDetailsContent(
                     initialHeroFocusRequested = true
                     consumeReturnEpisodeFocusOnClear = step.consumeRequest
                     markEpisodeRestore(step.episodeId, restoreOnResume = false)
-                    restoreFocusToken += 1
                     if (seasons.isNotEmpty()) {
                         // Ensure the episodes row is composed before requesting focus on a card.
                         listState.scrollToItem(1)
                     }
+                    restoreFocusToken += 1
                 }
                 ReturnFocusStep.Idle -> Unit
             }
@@ -2964,7 +3000,12 @@ private fun MetaDetailsContent(
                                 }
                             }
                             initialHeroFocusRequested = true
-                            if (pendingRestoreType != RestoreTarget.HERO) {
+                            if (shouldHeroFocusClearPendingRestore(
+                                    pendingRestoreType = pendingRestoreType,
+                                    restoreOnNextResume = restoreOnNextResume,
+                                    restoreFocusToken = restoreFocusToken
+                                )
+                            ) {
                                 clearPendingRestore()
                             }
                         },
@@ -3133,7 +3174,10 @@ private fun MetaDetailsContent(
                         PeopleSectionTabs(
                             activeTab = activePeopleTab,
                             tabs = visiblePeopleTabItems,
-                            tabsCanFocus = initialHeroFocusRequested && pendingRestoreType != RestoreTarget.COMPANY_OR_NETWORK,
+                            tabsCanFocus = shouldAllowPeopleTabsFocus(
+                                initialHeroFocusRequested = initialHeroFocusRequested,
+                                pendingRestoreType = pendingRestoreType
+                            ),
                             upFocusRequester = seasonDownFocusRequester ?: heroPlayFocusRequester,
                             contentDownFocusRequester = activeTabDownFocusRequester,
                             onNavigateDown = if (activePeopleTab == PeopleSectionTab.CAST) {

@@ -41,6 +41,8 @@ import com.nuvio.tv.ui.leanback.holder.LeanbackBaseViewHolder
 import com.nuvio.tv.ui.leanback.model.LeanbackCardItem
 import com.nuvio.tv.ui.leanback.pool.LocalLeanbackRecycledViewPool
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 
 /**
  * Universal Composable Bridge for Android Leanback Native Horizontal Rows.
@@ -235,29 +237,69 @@ fun LeanbackNativeRow(
     var initialScrollApplied by remember(rowKey) { mutableStateOf(false) }
     var lastAppliedInitialPosition by remember(rowKey) { mutableIntStateOf(-1) }
 
-    LaunchedEffect(isPendingFocus, pendingFocusNonce, items.isNotEmpty(), localGridViewRef) {
+    val latestOnClearPendingFocus by rememberUpdatedState(onClearPendingFocus)
+
+    LaunchedEffect(isPendingFocus, pendingFocusNonce, pendingFocusIndex, rowKey, items.isNotEmpty(), localGridViewRef) {
         if (!isPendingFocus || items.isEmpty()) return@LaunchedEffect
         val safeIdx = pendingFocusIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
         val gridView = localGridViewRef ?: (rowGrids?.get(rowKey) as? InteropHorizontalGridView) ?: return@LaunchedEffect
-        if (gridView.isAttachedToWindow) {
-            executeAttachedRowFocus(gridView, safeIdx)
-            onClearPendingFocus()
-        } else {
-            val attachListener = object : View.OnAttachStateChangeListener {
-                override fun onViewAttachedToWindow(v: View) {
-                    v.removeOnAttachStateChangeListener(this)
-                    executeAttachedRowFocus(gridView, safeIdx)
-                    onClearPendingFocus()
+
+        if (!gridView.isAttachedToWindow) {
+            suspendCancellableCoroutine<Unit> { cont ->
+                val attachListener = object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {
+                        v.removeOnAttachStateChangeListener(this)
+                        if (cont.isActive) cont.resume(Unit)
+                    }
+                    override fun onViewDetachedFromWindow(v: View) {}
                 }
-                override fun onViewDetachedFromWindow(v: View) {}
-            }
-            gridView.addOnAttachStateChangeListener(attachListener)
-            try {
-                awaitCancellation()
-            } finally {
-                gridView.removeOnAttachStateChangeListener(attachListener)
+                gridView.addOnAttachStateChangeListener(attachListener)
+                cont.invokeOnCancellation {
+                    gridView.removeOnAttachStateChangeListener(attachListener)
+                }
             }
         }
+
+        // Snap immediately to the target position so the ViewHolder binds on the next layout pass
+        // instead of waiting for a multi-frame smooth scroll animation.
+        gridView.restoredPosition = safeIdx
+        gridView.setSelectedPosition(safeIdx)
+
+        // Retry across frames until the target ViewHolder is laid out and actually holds focus.
+        // Do NOT clear pending focus before focus lands; otherwise sibling rows/tabs unlock early
+        // and can steal initial window focus (e.g., Cast tabs below EpisodesRow on resume).
+        repeat(15) { attempt ->
+            withFrameNanos { }
+            if (!gridView.isAttachedToWindow || !gridView.mayTakeFocus()) return@repeat
+            if (gridView.selectedPosition != safeIdx) {
+                gridView.setSelectedPosition(safeIdx)
+            }
+            val vh = gridView.findViewHolderForAdapterPosition(safeIdx)
+            if (vh != null) {
+                val composeEntered = if (entryFocusRequester != null) {
+                    runCatching {
+                        entryFocusRequester.requestFocus()
+                        true
+                    }.getOrDefault(false)
+                } else {
+                    false
+                }
+                if (!composeEntered || !gridView.hasFocus()) {
+                    gridView.requestFocus()
+                }
+                if (!vh.itemView.hasFocus()) {
+                    vh.itemView.requestFocus()
+                }
+                if (vh.itemView.hasFocus() || gridView.hasFocus()) {
+                    (vh as? LeanbackBaseViewHolder)?.updateFocusVisual(true)
+                    latestOnClearPendingFocus()
+                    return@LaunchedEffect
+                }
+            } else if (attempt >= 2) {
+                gridView.requestLayout()
+            }
+        }
+        latestOnClearPendingFocus()
     }
 
     LaunchedEffect(initialFocusPosition, items.isNotEmpty(), localGridViewRef) {
