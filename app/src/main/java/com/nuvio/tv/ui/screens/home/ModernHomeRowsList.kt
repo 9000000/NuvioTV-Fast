@@ -256,6 +256,15 @@ internal fun findNearestNonEmptyRowIndex(
     return -1
 }
 
+internal fun shouldDeferTargetGridFocusDuringVerticalStep(
+    canUseFixedStepRing: Boolean
+): Boolean = canUseFixedStepRing
+
+internal fun shouldArmPendingFocusAfterOverlayHandoffFallback(
+    gridHasFocus: Boolean,
+    ringVisible: Boolean
+): Boolean = !gridHasFocus || !ringVisible
+
 private const val PREFETCH_DEDUP_MAX_SIZE = 768
 private const val PREFETCH_DEDUP_TRIM_BATCH = 192
 
@@ -1086,6 +1095,35 @@ internal fun ModernHomeRowsList(
             (focusedItemByRowMap[resolvedKey] ?: 0).coerceIn(0, (resolvedRow.items.list.size - 1).coerceAtLeast(0))
         }
         val grid = rowGrids[resolvedKey] as? ModernInteropHorizontalGridView
+        fun requestGridAndComposeFocus(targetKey: String, targetGrid: ModernInteropHorizontalGridView) {
+            if (!targetGrid.hasFocus()) {
+                if (targetKey in attachedRowKeys) {
+                    rowFocusRequesters[targetKey]?.let { requester ->
+                        runCatching { requester.requestFocus() }
+                    }
+                }
+                if (!targetGrid.hasFocus()) {
+                    targetGrid.requestFocus()
+                }
+            }
+        }
+        fun schedulePostHandoffVerification(targetKey: String, targetGrid: ModernInteropHorizontalGridView, targetPos: Int) {
+            targetGrid.post {
+                if (overlayGenerationRef.get() == expectedGen &&
+                    !isVerticalGlideRef.get() &&
+                    !isSidebarExpandedState.value &&
+                    navTargetRowKey.get() == targetKey &&
+                    targetGrid.isAttachedToWindow
+                ) {
+                    val currentRing = targetGrid.floatingRingView
+                    if (!targetGrid.hasFocus() || currentRing?.visibility != View.VISIBLE) {
+                        targetGrid.prepareForIncomingFocus()
+                        requestGridAndComposeFocus(targetKey, targetGrid)
+                        targetGrid.ensureChildFocusAndRing(targetPos = targetPos, animated = false)
+                    }
+                }
+            }
+        }
         if (grid != null && grid.isAttachedToWindow) {
             grid.prepareForIncomingFocus()
             grid.setSelectedPosition(resolvedCardIdx)
@@ -1096,14 +1134,13 @@ internal fun ModernHomeRowsList(
             ) {
                 val wasGlide = isVerticalGlideRef.get()
                 isVerticalGlideRef.set(false)
-                if (!grid.hasFocus()) {
-                    grid.requestFocus()
-                }
+                requestGridAndComposeFocus(resolvedKey, grid)
                 grid.ensureChildFocusAndRing(targetPos = resolvedCardIdx, animated = false)
                 val ringMargin = (ring.glowMarginPx * 2).toInt()
                 if (grid.hasFocus() && ring.visibility == View.VISIBLE && ring.width > ringMargin && ring.height > ringMargin) {
                     verticalOverlayHostRef.get()?.deactivateGlideFocusAndHideRing()
                     triggerLandingRowImageRefresh(grid)
+                    schedulePostHandoffVerification(resolvedKey, grid, resolvedCardIdx)
                     return
                 }
                 if (wasGlide) isVerticalGlideRef.set(true)
@@ -1115,10 +1152,20 @@ internal fun ModernHomeRowsList(
                 return
             }
             isVerticalGlideRef.set(false)
-            if (!grid.hasFocus()) grid.requestFocus()
+            requestGridAndComposeFocus(resolvedKey, grid)
             grid.ensureChildFocusAndRing(targetPos = resolvedCardIdx, animated = false)
+            if (shouldArmPendingFocusAfterOverlayHandoffFallback(
+                    gridHasFocus = grid.hasFocus(),
+                    ringVisible = ring?.visibility == View.VISIBLE
+                )
+            ) {
+                localPendingFocusRowKey = resolvedKey
+                localPendingFocusIndex = resolvedCardIdx
+                localPendingFocusNonce++
+            }
             verticalOverlayHostRef.get()?.deactivateGlideFocusAndHideRing()
             triggerLandingRowImageRefresh(grid)
+            schedulePostHandoffVerification(resolvedKey, grid, resolvedCardIdx)
         } else {
             val overlayHost = verticalOverlayHostRef.get()
             if (retryCount < 8 && overlayHost != null && overlayHost.isAttachedToWindow) {
@@ -1168,8 +1215,16 @@ internal fun ModernHomeRowsList(
         if (grid != null && grid.isAttachedToWindow) {
             grid.prepareForIncomingFocus()
             if (!grid.hasFocus()) {
-                grid.requestFocus()
+                if (key in attachedRowKeys) {
+                    rowFocusRequesters[key]?.let { requester ->
+                        runCatching { requester.requestFocus() }
+                    }
+                }
+                if (!grid.hasFocus()) {
+                    grid.requestFocus()
+                }
             }
+            grid.ensureChildFocusAndRing(animated = false)
         }
     }
 
@@ -1608,6 +1663,7 @@ internal fun ModernHomeRowsList(
 
         val canUseFixedStepRing = animationsEnabled &&
             overlayHost != null &&
+            overlayHost.isAttachedToWindow &&
             (measuredBefore != null || overlayHost.ringView.visibility == View.VISIBLE)
 
         val stepGen = overlayGenerationRef.incrementAndGet()
@@ -1649,40 +1705,48 @@ internal fun ModernHomeRowsList(
             overlayHost?.deactivateGlideFocusAndHideRing()
         }
 
-        val movedToTargetGrid = if (targetGrid != null && targetGrid.isAttachedToWindow) {
-            (targetGrid as? ModernInteropHorizontalGridView)?.prepareForIncomingFocus()
-            targetGrid.setSelectedPosition(targetCardIndex)
-            val granted = targetGrid.requestFocus()
-            if (!canUseFixedStepRing) {
+        if (shouldDeferTargetGridFocusDuringVerticalStep(canUseFixedStepRing)) {
+            // Keep focus on overlayHost outside LazyColumn during the vertical scroll so
+            // scrolling/disposing the outgoing row cannot clear focus on a partially clipped
+            // target row. Pre-align selectedPosition now; handoffOverlayToGrid transfers focus
+            // and the row ring once the scroll settles.
+            if (targetGrid != null && targetGrid.isAttachedToWindow) {
+                targetGrid.setSelectedPosition(targetCardIndex)
+            }
+        } else {
+            val movedToTargetGrid = if (targetGrid != null && targetGrid.isAttachedToWindow) {
+                (targetGrid as? ModernInteropHorizontalGridView)?.prepareForIncomingFocus()
+                targetGrid.setSelectedPosition(targetCardIndex)
+                val granted = targetGrid.requestFocus()
                 val modernGrid = targetGrid as? ModernInteropHorizontalGridView
                 modernGrid?.ensureChildFocusAndRing(targetPos = targetCardIndex, animated = false)
                 targetGrid.post {
                     modernGrid?.ensureChildFocusAndRing(targetPos = targetCardIndex, animated = false)
                 }
-            }
-            if (!granted) {
+                if (!granted) {
+                    localPendingFocusRowKey = targetRow.key
+                    localPendingFocusIndex = targetCardIndex
+                    localPendingFocusNonce++
+                }
+                granted
+            } else {
                 localPendingFocusRowKey = targetRow.key
                 localPendingFocusIndex = targetCardIndex
                 localPendingFocusNonce++
+                false
             }
-            granted
-        } else {
-            localPendingFocusRowKey = targetRow.key
-            localPendingFocusIndex = targetCardIndex
-            localPendingFocusNonce++
-            false
-        }
-        if (!canUseFixedStepRing && !movedToTargetGrid) {
-            // Move focus off prevGrid before LazyColumn scrolls it off-screen and recycles its
-            // AndroidView via Operation$RemoveNode.
-            if (overlayHost != null && overlayHost.isAttachedToWindow) {
-                overlayHost.activateGlideFocus()
-            } else if (prevKey != null) {
-                (rowGrids[prevKey] as? ModernInteropHorizontalGridView)?.let { prevGrid ->
-                    if (prevGrid.hasFocus()) {
-                        prevGrid.prepareForDetachment()
-                        (prevGrid.parent as? ModernRowContainerLayout)?.isDetaching = true
-                        prevGrid.clearFocus()
+            if (!movedToTargetGrid) {
+                // Move focus off prevGrid before LazyColumn scrolls it off-screen and recycles its
+                // AndroidView via Operation$RemoveNode.
+                if (overlayHost != null && overlayHost.isAttachedToWindow) {
+                    overlayHost.activateGlideFocus()
+                } else if (prevKey != null) {
+                    (rowGrids[prevKey] as? ModernInteropHorizontalGridView)?.let { prevGrid ->
+                        if (prevGrid.hasFocus()) {
+                            prevGrid.prepareForDetachment()
+                            (prevGrid.parent as? ModernRowContainerLayout)?.isDetaching = true
+                            prevGrid.clearFocus()
+                        }
                     }
                 }
             }
