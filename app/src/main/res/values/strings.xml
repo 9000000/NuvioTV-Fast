@@ -2878,6 +2878,8 @@
     <string name="cd_aspect_ratio">Aspect ratio</string>
     <string name="cd_open_external_player">Open in external player</string>
     <string name="cd_stream_info">Stream info</string>
+    <string name="cd_playback_stats">Playback stats</string>
+    <string name="player_stats_unavailable_mpv">Detailed playback stats are available on ExoPlayer</string>
     <string name="cd_more_actions">More actions</string>
     <string name="cd_close_more_actions">Close more actions</string>
 
@@ -2891,6 +2893,7 @@
     <string name="player_btn_engine">Player</string>
     <string name="player_btn_episodes">Episodes</string>
     <string name="player_btn_info">Info</string>
+    <string name="player_btn_stats">Stats</string>
     <string name="player_btn_more">More</string>
     <string name="player_btn_less">Less</string>
     <string name="player_btn_speed">Speed</string>

@@ -66,6 +66,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ClosedCaption
@@ -1374,6 +1375,17 @@ fun PlayerScreen(
             )
         }
 
+        PlaybackStatsOverlay(
+            visible = uiState.showPlaybackStats && uiState.error == null &&
+                !uiState.showLoadingOverlay && !postPlayRecommendationState.isVisible,
+            viewModel = viewModel,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = NuvioTheme.spacing.xl, end = NuvioTheme.spacing.xl)
+                .zIndex(2.76f)
+                .then(playerControlsDim)
+        )
+
         // Torrent stats overlay (top-right corner)
         TorrentOverlay(
             visible = uiState.isTorrentStream && uiState.showTorrentStats &&
@@ -1648,6 +1660,9 @@ fun PlayerScreen(
                 onShowStreamInfo = {
                     restoreStreamInfoFocus = true
                     viewModel.onEvent(PlayerEvent.OnShowStreamInfo)
+                },
+                onTogglePlaybackStats = {
+                    viewModel.onEvent(PlayerEvent.OnTogglePlaybackStats)
                 },
                 onResetHideTimer = {
                     viewModel.scheduleHideControls()
@@ -3142,6 +3157,7 @@ private fun PlayerControlsOverlay(
     onToggleMoreActions: () -> Unit,
     onOpenInExternalPlayer: (() -> Unit)?,
     onShowStreamInfo: () -> Unit,
+    onTogglePlaybackStats: () -> Unit,
     onResetHideTimer: () -> Unit,
     onHideControls: () -> Unit,
     onBack: () -> Unit,
@@ -3482,6 +3498,21 @@ private fun PlayerControlsOverlay(
                         upFocusRequester = progressUpTarget,
                         onDownKey = onHideControls,
                         onFocused = onResetHideTimer
+                    )
+
+                    // Playback stats HUD toggle button (Nuvio Arc style)
+                    ControlButton(
+                        icon = Icons.Default.BarChart,
+                        contentDescription = stringResource(R.string.cd_playback_stats),
+                        label = stringResource(R.string.player_btn_stats),
+                        onClick = {
+                            onTogglePlaybackStats()
+                            onResetHideTimer()
+                        },
+                        upFocusRequester = progressUpTarget,
+                        onDownKey = onHideControls,
+                        onFocused = onResetHideTimer,
+                        contentColor = if (uiState.showPlaybackStats) NuvioTheme.colors.Secondary else Color.White
                     )
 
                     if (onShowPartyPanel != null) {

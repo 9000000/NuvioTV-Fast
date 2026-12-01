@@ -2823,6 +2823,8 @@
     <string name="cd_aspect_ratio">Tỷ lệ khung hình</string>
     <string name="cd_open_external_player">Mở bằng trình phát ngoài</string>
     <string name="cd_stream_info">Thông tin luồng</string>
+    <string name="cd_playback_stats">Thống kê phát lại</string>
+    <string name="player_stats_unavailable_mpv">Thống kê chi tiết đầy đủ khả dụng trên ExoPlayer</string>
     <string name="cd_more_actions">Thao tác khác</string>
     <string name="cd_close_more_actions">Đóng phần thao tác khác</string>
 
@@ -2836,6 +2838,7 @@
     <string name="player_btn_engine">Player</string>
     <string name="player_btn_episodes">Tập phim</string>
     <string name="player_btn_info">Thông tin</string>
+    <string name="player_btn_stats">Thống kê</string>
     <string name="player_btn_more">Thêm</string>
     <string name="player_btn_less">Thu gọn</string>
     <string name="player_btn_speed">Tốc độ</string>

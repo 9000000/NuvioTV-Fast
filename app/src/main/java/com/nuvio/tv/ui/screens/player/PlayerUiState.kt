@@ -261,6 +261,8 @@ data class PlayerUiState(
     // Stream info overlay
     val showStreamInfoOverlay: Boolean = false,
     val streamInfoData: StreamInfoData? = null,
+    // Playback stats HUD overlay (Nuvio Arc style)
+    val showPlaybackStats: Boolean = false,
     // Torrent streaming state
     val isTorrentStream: Boolean = false,
     val isTorrServerStream: Boolean = false,
@@ -474,6 +476,7 @@ sealed class PlayerEvent {
     data object OnShowStreamInfo : PlayerEvent()
     data object OnDismissStreamInfo : PlayerEvent()
     data object OnTogglePlayerStatsHud : PlayerEvent()
+    data object OnTogglePlaybackStats : PlayerEvent()
     data object OnToggleTorrentStats : PlayerEvent()
 
     // Subtitle TTS events

@@ -116,6 +116,12 @@ internal class PlaybackConnectionEventListener(
         code = response.code
         if (!response.isRedirect) {
             PlaybackConnectionEvents.setResolvedHost(response.request.url.host)
+            val serverLat = when {
+                acqT > 0L && headersT >= acqT -> headersT - acqT
+                connEndT > 0L && headersT >= connEndT -> headersT - connEndT
+                else -> -1L
+            }
+            PlaybackConnectionEvents.recordTiming(headersMs, serverLat)
         }
     }
 
@@ -165,9 +171,18 @@ internal object PlaybackConnectionEvents : EventListener.Factory {
     private const val MAX_RECENT_LOGS = 50
 
     @Volatile private var resolvedServingHost: String? = null
+    @Volatile private var lastFirstByteMs: Long = -1L
+    @Volatile private var lastServerLatencyMs: Long = -1L
     fun setResolvedHost(host: String?) { resolvedServingHost = host?.takeIf { it.isNotBlank() } }
     fun resolvedHost(): String? = resolvedServingHost
     fun clearResolvedHost() { resolvedServingHost = null }
+    fun recordTiming(firstByteMs: Long, serverLatencyMs: Long) {
+        if (firstByteMs >= 0L) lastFirstByteMs = firstByteMs
+        if (serverLatencyMs >= 0L) lastServerLatencyMs = serverLatencyMs
+    }
+    fun lastFirstByteMs(): Long? = lastFirstByteMs.takeIf { it >= 0L }
+    fun lastServerLatencyMs(): Long? = lastServerLatencyMs.takeIf { it >= 0L }
+    fun currentInflight(): Int = inflightTotal.get().coerceAtLeast(0)
 
     fun recordEvent(msg: String) {
         recentLogs.addLast(msg)
@@ -180,6 +195,8 @@ internal object PlaybackConnectionEvents : EventListener.Factory {
     fun clear() {
         recentLogs.clear()
         resolvedServingHost = null
+        lastFirstByteMs = -1L
+        lastServerLatencyMs = -1L
         inflightTotal.set(0)
         inflightPerHost.clear()
     }

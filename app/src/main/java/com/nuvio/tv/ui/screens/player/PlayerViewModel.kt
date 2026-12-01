@@ -318,6 +318,11 @@ class PlayerViewModel @Inject constructor(
 
     fun playerMediaInfo(): PlayerMediaInfo = controller.playerMediaInfo()
 
+    fun getStreamInfoSnapshot(): StreamInfoData = controller.buildStreamInfoData()
+
+    internal fun getPlaybackStatsRuntimeSnapshot(): PlaybackStatsRuntimeSnapshot =
+        controller.buildPlaybackStatsRuntimeSnapshot()
+
     fun playerStreamFilename(): String? = controller.currentFilename
 
     fun bindExoSubtitleView(subtitleView: androidx.media3.ui.SubtitleView?) {

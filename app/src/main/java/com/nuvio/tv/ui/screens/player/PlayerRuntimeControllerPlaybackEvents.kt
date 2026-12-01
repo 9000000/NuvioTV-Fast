@@ -2484,6 +2484,9 @@ fun PlayerRuntimeController.onEvent(
                 }
             }
         }
+        PlayerEvent.OnTogglePlaybackStats -> {
+            _uiState.update { it.copy(showPlaybackStats = !it.showPlaybackStats) }
+        }
         PlayerEvent.OnShowTtsOverlay -> {
             hideControlsJob?.cancel()
             cancelPauseOverlay()
@@ -2556,6 +2559,37 @@ fun PlayerRuntimeController.onEvent(
             subtitleTtsCoordinator.openOfflineVoiceDataInstaller(context)
         }
     }
+}
+
+internal data class PlaybackStatsRuntimeSnapshot(
+    val streamInfo: StreamInfoData,
+    val hudSample: PlayerPlaybackAnalyticsDiagnostics.HudSample,
+    val audioRoute: AudioRouteSnapshot?,
+    val audioJitter: AudioClockJitter?,
+    val nativeAudioUnderruns: Int?,
+    val backBufferMs: Int,
+    val rebufferCount: Int,
+    val rebufferTotalMs: Long,
+    val useParallelConnections: Boolean,
+    val parallelConnectionCount: Int,
+    val parallelChunkSizeKb: Int
+)
+
+internal fun PlayerRuntimeController.buildPlaybackStatsRuntimeSnapshot(): PlaybackStatsRuntimeSnapshot {
+    val sink = playbackSpeedAwareAudioSink
+    return PlaybackStatsRuntimeSnapshot(
+        streamInfo = buildStreamInfoData(),
+        hudSample = playbackAnalyticsDiagnostics.hudSample(),
+        audioRoute = sink?.sampleAudioRoute(),
+        audioJitter = sink?.audioClockJitter(),
+        nativeAudioUnderruns = sink?.nativeAudioTrackUnderrunCount(),
+        backBufferMs = effectiveBackBufferDurationMs,
+        rebufferCount = rebufferCount,
+        rebufferTotalMs = rebufferTotalMs,
+        useParallelConnections = mediaSourceFactory.useParallelConnections,
+        parallelConnectionCount = mediaSourceFactory.parallelConnectionCount,
+        parallelChunkSizeKb = mediaSourceFactory.parallelChunkSizeKb
+    )
 }
 
 internal fun PlayerRuntimeController.buildStreamInfoData(): StreamInfoData {
