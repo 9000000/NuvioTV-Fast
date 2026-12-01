@@ -1,5 +1,9 @@
 package com.nuvio.tv.ui.screens.player
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+
 /**
  * Pure policy calculator for background movie audio ducking while subtitle TTS is speaking.
  *
@@ -12,7 +16,7 @@ package com.nuvio.tv.ui.screens.player
  */
 object PlayerTtsVolumeDuckingPolicy {
     const val DEFAULT_DUCKING_VOLUME_SCALE = 0.30f
-    const val MIN_DUCKING_VOLUME_SCALE = 0.05f
+    const val MIN_DUCKING_VOLUME_SCALE = 0.00f
     const val MAX_DUCKING_VOLUME_SCALE = 1.00f
 
     fun resolveDuckingVolumeScale(
@@ -24,4 +28,14 @@ object PlayerTtsVolumeDuckingPolicy {
         if (isDirectPassthroughActive) return 1.0f
         return configuredMovieVolume.coerceIn(MIN_DUCKING_VOLUME_SCALE, MAX_DUCKING_VOLUME_SCALE)
     }
+
+    /**
+     * Emits (isSpeaking, movieVolume) whenever either input changes, so a movie volume adjusted
+     * mid-speech is applied immediately instead of waiting for the next speaking transition.
+     */
+    fun duckingRequests(
+        isSpeaking: Flow<Boolean>,
+        movieVolume: Flow<Float>
+    ): Flow<Pair<Boolean, Float>> =
+        combine(isSpeaking, movieVolume.distinctUntilChanged(), ::Pair)
 }

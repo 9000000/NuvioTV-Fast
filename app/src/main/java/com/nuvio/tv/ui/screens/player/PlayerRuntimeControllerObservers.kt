@@ -1512,8 +1512,10 @@ internal fun PlayerRuntimeController.observeSubtitleTts() {
     }
 
     scope.launch {
-        subtitleTtsCoordinator.isSpeaking.collect { isSpeaking ->
-            val ttsConfig = _uiState.value.ttsConfig
+        PlayerTtsVolumeDuckingPolicy.duckingRequests(
+            isSpeaking = subtitleTtsCoordinator.isSpeaking,
+            movieVolume = _uiState.map { it.ttsConfig.movieVolume }
+        ).collect { (isSpeaking, movieVolume) ->
             val isPassthrough = if (isUsingMpvEngine()) {
                 false
             } else {
@@ -1527,7 +1529,7 @@ internal fun PlayerRuntimeController.observeSubtitleTts() {
             val duckingScale = PlayerTtsVolumeDuckingPolicy.resolveDuckingVolumeScale(
                 isSpeaking = isSpeaking,
                 isDirectPassthroughActive = isPassthrough,
-                configuredMovieVolume = ttsConfig.movieVolume
+                configuredMovieVolume = movieVolume
             )
             _exoPlayer?.volume = duckingScale
             mpvView?.applyAudioOutputLevel(duckingVolumeScale = duckingScale)
