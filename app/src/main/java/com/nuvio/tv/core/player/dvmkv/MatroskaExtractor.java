@@ -3448,7 +3448,8 @@ public class MatroskaExtractor implements Extractor {
           throw ParserException.createForMalformedContainer(
               "Unrecognized codec identifier.", /* cause= */ null);
       }
-      @Nullable String hevcCodecsString = codecs;
+      @Nullable String baseMimeType = mimeType;
+      @Nullable String baseCodecsString = codecs;
       if (dolbyVisionConfigBytes != null) {
         @Nullable
         DolbyVisionConfig dolbyVisionConfig =
@@ -3460,30 +3461,40 @@ public class MatroskaExtractor implements Extractor {
                 TAG,
                 "Ignoring stale Matroska Dolby Vision config: track color metadata indicates SDR");
             dolbyVisionConfigBytes = null;
+          } else if (!DolbyVisionCompatibility.isContainerDolbyVisionConfigCompatible(
+              baseMimeType, dolbyVisionConfig.codecs)) {
+            Log.i(
+                TAG,
+                "Ignoring mismatched Matroska Dolby Vision config: baseMime="
+                    + baseMimeType
+                    + " dvCodecs="
+                    + dolbyVisionConfig.codecs);
+            dolbyVisionConfigBytes = null;
           } else {
-          codecs = dolbyVisionConfig.codecs;
-          mimeType = MimeTypes.VIDEO_DOLBY_VISION;
-          if (dolbyVisionSampleTransformer != null) {
-            @Nullable
-            String transformedCodecs =
-                    dolbyVisionSampleTransformer.onDolbyVisionCodecString(
-                            codecs, this.dolbyVisionConfigBytes);
-            if (transformedCodecs != null && !transformedCodecs.isEmpty()) {
-              codecs = transformedCodecs;
-            }
-            if (codecs != null) {
-              String lower = codecs.toLowerCase(Locale.ROOT);
-              if (lower.startsWith("hvc1.") || lower.startsWith("hev1.")) {
-                mimeType = MimeTypes.VIDEO_H265;
+            codecs = dolbyVisionConfig.codecs;
+            mimeType = MimeTypes.VIDEO_DOLBY_VISION;
+            if (dolbyVisionSampleTransformer != null) {
+              @Nullable
+              String transformedCodecs =
+                  dolbyVisionSampleTransformer.onDolbyVisionCodecString(
+                      codecs, this.dolbyVisionConfigBytes);
+              if (transformedCodecs != null && !transformedCodecs.isEmpty()) {
+                codecs = transformedCodecs;
+              }
+              if (codecs != null) {
+                String lower = codecs.toLowerCase(Locale.ROOT);
+                if (lower.startsWith("hvc1.") || lower.startsWith("hev1.")) {
+                  mimeType = MimeTypes.VIDEO_H265;
+                }
               }
             }
-            if (MimeTypes.VIDEO_DOLBY_VISION.equals(mimeType) && hevcCodecsString != null) {
-              if (DolbyVisionCompatibility.isHdr10BaseLayerModeActive()) {
-                mimeType = MimeTypes.VIDEO_H265;
-                codecs = hevcCodecsString;
-              }
+            if (MimeTypes.VIDEO_DOLBY_VISION.equals(mimeType)
+                && baseCodecsString != null
+                && DolbyVisionCompatibility.isHdr10BaseLayerModeActive()) {
+              mimeType =
+                  DolbyVisionCompatibility.resolveBaseLayerMimeType(baseMimeType, baseCodecsString);
+              codecs = baseCodecsString;
             }
-          }
           }
         }
       } else if (dolbyVisionSampleTransformer != null && codecs != null) {

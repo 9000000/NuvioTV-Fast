@@ -91,6 +91,41 @@ public final class DolbyVisionCompatibility {
     return hasColorInfo && colorTransfer == C.COLOR_TRANSFER_SDR;
   }
 
+  public static boolean isContainerDolbyVisionConfigCompatible(
+      @Nullable String baseMimeType, @Nullable String dvCodecs) {
+    if (baseMimeType == null || dvCodecs == null) {
+      return true;
+    }
+    String lower = dvCodecs.trim().toLowerCase(Locale.ROOT);
+    if (lower.startsWith("dvhe.") || lower.startsWith("dvh1.")) {
+      return MimeTypes.VIDEO_H265.equals(baseMimeType);
+    }
+    if (lower.startsWith("dvav.") || lower.startsWith("dva1.")) {
+      return MimeTypes.VIDEO_H264.equals(baseMimeType);
+    }
+    if (lower.startsWith("dav1.")) {
+      return MimeTypes.VIDEO_AV1.equals(baseMimeType);
+    }
+    return true;
+  }
+
+  public static String resolveBaseLayerMimeType(
+      @Nullable String baseMimeType, @Nullable String baseCodecs) {
+    if (baseMimeType != null && !MimeTypes.VIDEO_DOLBY_VISION.equals(baseMimeType)) {
+      return baseMimeType;
+    }
+    if (baseCodecs != null) {
+      String lower = baseCodecs.trim().toLowerCase(Locale.ROOT);
+      if (lower.startsWith("avc1.") || lower.startsWith("avc3.")) {
+        return MimeTypes.VIDEO_H264;
+      }
+      if (lower.startsWith("av01.")) {
+        return MimeTypes.VIDEO_AV1;
+      }
+    }
+    return MimeTypes.VIDEO_H265;
+  }
+
   @Nullable
   public static String chooseHevcCodecsString(
       @Nullable String codecs, @Nullable String supplementalCodecs) {
