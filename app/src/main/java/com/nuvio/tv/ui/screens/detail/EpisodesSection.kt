@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.detail
 
+import com.nuvio.tv.ui.util.isRtlLayout
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -185,7 +186,7 @@ fun SeasonTabs(
         regularSeasons + specials
     }
 
-    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val isRtl = isRtlLayout()
     val initialSeasonIndex = remember(sortedSeasons, selectedSeason) {
         sortedSeasons.indexOf(selectedSeason).coerceAtLeast(0)
     }
@@ -557,7 +558,7 @@ fun EpisodesRow(
     onOpenEpisodeComments: (Video) -> Unit = {},
     showOpenEpisodeComments: Boolean = false,
     onMarkPreviousEpisodesWatched: (Video) -> Unit = {},
-    upFocusRequester: FocusRequester,
+    upFocusRequester: FocusRequester? = null,
     downFocusRequester: FocusRequester? = null,
     entryFocusRequester: FocusRequester? = null,
     entryFocusNonce: Int = 0,
@@ -689,9 +690,11 @@ fun EpisodesRow(
         onNavigateUp = {
             if (onNavigateUp != null && onNavigateUp()) {
                 true
-            } else {
+            } else if (upFocusRequester != null) {
                 runCatching { upFocusRequester.requestFocus() }
                 true
+            } else {
+                false
             }
         },
         onNavigateDown = {

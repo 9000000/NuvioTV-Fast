@@ -186,7 +186,8 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
         drmType: String? = null,
         drmKey: String? = null,
         cacheKey: String? = null,
-        bluray: BlurayPlaylistResolver.RemoteLayout? = null
+        bluray: BlurayPlaylistResolver.RemoteLayout? = null,
+        clearKeys: String? = null
     ): MediaSource {
         val sanitizedHeaders = sanitizeHeadersForUrl(url, headers)
         // A Blu-ray folder plays its feature playlist, clip by clip.
@@ -401,6 +402,14 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
         }
 
         val mediaItem = mediaItemBuilder.build()
+        val clearKeyDrmSessionManager = clearKeys?.let { keys ->
+            Log.i(LOG_TAG, "DRM: ClearKey with ${keys.count { it == ',' } + 1} key(s)")
+            ClearKeyDrmSessionManager(keys)
+        }
+        val effectiveDrmSessionManagerProvider: DrmSessionManagerProvider? =
+            drmSessionManagerProvider ?: clearKeyDrmSessionManager?.let { manager ->
+                DrmSessionManagerProvider { manager }
+            }
 
         val isTorrServerStream = isTorrServerUrl(url)
         val isPresignedStream = isPresignedOrR2Url(url)
@@ -526,9 +535,7 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
         }
         val defaultFactory = DefaultMediaSourceFactory(defaultSourceFactory, extractorsFactory).apply {
             setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
-            if (drmSessionManagerProvider != null) {
-                setDrmSessionManagerProvider(drmSessionManagerProvider)
-            }
+            effectiveDrmSessionManagerProvider?.let { setDrmSessionManagerProvider(it) }
             customSubtitleParserFactory?.let { parserFactory ->
                 setSubtitleParserFactory(parserFactory)
             }
@@ -548,19 +555,11 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
                 .setAllowChunklessPreparation(true)
                 .setPlaylistParserFactory(com.nuvio.tv.features.livetv.LenientHlsPlaylistParserFactory())
                 .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
-                .apply {
-                    if (drmSessionManagerProvider != null) {
-                        setDrmSessionManagerProvider(drmSessionManagerProvider)
-                    }
-                }
+                .apply { effectiveDrmSessionManagerProvider?.let { setDrmSessionManagerProvider(it) } }
                 .createMediaSource(mediaItem)
             isDash && !forceDefaultFactory -> DashMediaSource.Factory(httpDataSourceFactory)
                 .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
-                .apply {
-                    if (drmSessionManagerProvider != null) {
-                        setDrmSessionManagerProvider(drmSessionManagerProvider)
-                    }
-                }
+                .apply { effectiveDrmSessionManagerProvider?.let { setDrmSessionManagerProvider(it) } }
                 .createMediaSource(mediaItem)
             else -> defaultFactory.createMediaSource(mediaItem)
         }

@@ -547,7 +547,11 @@ class LeanbackCardViewHolder(
         }
 
         if (titleText != null) {
-            titleText.visibility = View.GONE
+            titleText.visibility = if (adapter.showLabels && resolvedItem.title.isNotBlank()) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
         }
 
         updateExpandedOverlayVisibility(

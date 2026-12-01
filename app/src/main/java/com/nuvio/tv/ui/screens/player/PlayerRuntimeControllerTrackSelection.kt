@@ -624,7 +624,8 @@ internal fun PlayerRuntimeController.attachAddonSubtitleViaMediaReload(subtitle:
             drmType = currentDrmType,
             drmKey = currentDrmKey,
             cacheKey = currentStreamCacheKey,
-            bluray = currentStreamBluray
+            bluray = currentStreamBluray,
+            clearKeys = currentClearKeys
         ),
         currentPosition
     )

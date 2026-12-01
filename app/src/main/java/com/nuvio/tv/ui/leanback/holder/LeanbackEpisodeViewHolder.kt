@@ -629,12 +629,5 @@ class LeanbackEpisodeViewHolder(
 }
 
 private fun formatRuntimeMinutes(runtimeMinutes: Int?): String? {
-    if (runtimeMinutes == null || runtimeMinutes <= 0) return null
-    val hours = runtimeMinutes / 60
-    val minutes = runtimeMinutes % 60
-    return when {
-        hours > 0 && minutes > 0 -> "${hours}h ${minutes}m"
-        hours > 0 -> "${hours}h"
-        else -> "${minutes}m"
-    }
+    return runtimeMinutes?.let { com.nuvio.tv.core.util.formatRuntimeMinutes(it) }
 }

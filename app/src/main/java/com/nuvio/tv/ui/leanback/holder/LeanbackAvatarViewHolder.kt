@@ -14,6 +14,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import coil3.request.Disposable
+import com.nuvio.tv.core.util.firstGraphemeOrNull
 import com.nuvio.tv.domain.model.isPlaceholder
 import com.nuvio.tv.ui.leanback.adapter.LeanbackUniversalAdapter
 import com.nuvio.tv.ui.leanback.core.LeanbackArtworkLoader
@@ -326,8 +327,16 @@ private fun computeInitials(name: String): String {
     val parts = name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
     if (parts.isEmpty()) return ""
     return if (parts.size == 1) {
-        parts[0].take(2).uppercase()
+        val first = parts[0].firstGraphemeOrNull() ?: return ""
+        if (first.length > 1) {
+            first.uppercase()
+        } else {
+            val second = parts[0].substring(first.length).firstGraphemeOrNull().orEmpty()
+            "$first$second".uppercase()
+        }
     } else {
-        "${parts.first().first().uppercaseChar()}${parts.last().first().uppercaseChar()}"
+        val first = parts.first().firstGraphemeOrNull().orEmpty()
+        val last = parts.last().firstGraphemeOrNull().orEmpty()
+        "$first$last".uppercase()
     }
 }

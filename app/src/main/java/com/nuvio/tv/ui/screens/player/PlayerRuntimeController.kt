@@ -257,6 +257,16 @@ class PlayerRuntimeController(
     internal var currentHeaders: Map<String, String>
     internal var currentDrmType: String? = navigationArgs.drmType
     internal var currentDrmKey: String? = navigationArgs.drmKey
+    // ClearKey DRM pairs of the current stream (`kid:key,kid:key`, hex).
+    internal var currentClearKeys: String? = navigationArgs.clearKeys
+
+    // libmpv decrypts ClearKey DASH and MP4 through FFmpeg, but FFmpeg's HLS demuxer takes no keys.
+    internal val clearKeysNeedExoPlayer: Boolean
+        get() = currentClearKeys != null && currentStreamMimeType == androidx.media3.common.MimeTypes.APPLICATION_M3U8
+
+    // Live TV Widevine/PlayReady/ClearKey DRM and ClearKey HLS streams require ExoPlayer.
+    internal val drmNeedsExoPlayer: Boolean
+        get() = clearKeysNeedExoPlayer || !currentDrmKey.isNullOrBlank() || !currentDrmType.isNullOrBlank()
     internal var streamSubtitles: List<Subtitle> = emptyList()
 
     init {
@@ -706,6 +716,7 @@ class PlayerRuntimeController(
     internal var mpvChaptersStreamUrl: String? = null
     internal var exoChapterLoadJob: Job? = null
     internal val mpvTrackRefreshGate = MpvTrackRefreshGate()
+    internal val mpvChapterRefreshGate = MpvTrackRefreshGate()
     internal var pendingMpvHardRestartOnNextAttach: Boolean = false
     internal var mpvEventRelay: MpvEventRelay? = null
     internal var mpvEventRelayEpoch: Long = 0

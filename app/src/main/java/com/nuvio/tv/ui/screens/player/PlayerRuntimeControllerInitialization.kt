@@ -280,10 +280,9 @@ internal fun PlayerRuntimeController.initializePlayer(
             mpvHi10pGnextSoftwareFallbackEnabledSetting =
                 playerSettings.mpvHi10pGnextSoftwareFallbackEnabled
             mpvHardwareDecodeModeSetting = playerSettings.mpvHardwareDecodeMode
-            val hasDrm = !currentDrmKey.isNullOrBlank() || !currentDrmType.isNullOrBlank()
             var effectiveInternalPlayerEngine = overrideInternalPlayerEngine ?: playerSettings.internalPlayerEngine
-            if (hasDrm) {
-                // MPV engine does not support Widevine or ClearKey DRM on Android; force ExoPlayer
+            if (drmNeedsExoPlayer) {
+                // MPV engine does not support Live TV Widevine/PlayReady/ClearKey DRM or ClearKey HLS; force ExoPlayer
                 effectiveInternalPlayerEngine = InternalPlayerEngine.EXOPLAYER
             } else if (effectiveInternalPlayerEngine == InternalPlayerEngine.AUTO) {
                 effectiveInternalPlayerEngine = resolveAutoInternalPlayerEngine()
@@ -1212,7 +1211,8 @@ internal fun PlayerRuntimeController.initializePlayer(
                     drmType = currentDrmType,
                     drmKey = currentDrmKey,
                     cacheKey = currentStreamCacheKey,
-                    bluray = currentStreamBluray
+                    bluray = currentStreamBluray,
+                    clearKeys = currentClearKeys
                 )
 
                 if (initialResumePosition > 0L) {
@@ -1815,7 +1815,8 @@ internal fun PlayerRuntimeController.initializePlayer(
                         // Fatal error: stop any next-episode auto-play that may have been
                         // armed by a short placeholder ENDED or residual post-play state.
                         cancelNextEpisodeAutoPlayOnFatalError()
-                        val canSwitchToMpvOnFatal = currentInternalPlayerEngine != InternalPlayerEngine.MVP_PLAYER &&
+                        val canSwitchToMpvOnFatal = !drmNeedsExoPlayer &&
+                            currentInternalPlayerEngine != InternalPlayerEngine.MVP_PLAYER &&
                             (error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
                              error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
                              error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
