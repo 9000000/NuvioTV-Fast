@@ -1,3 +1,58 @@
+# Danh Sách Task - Đồng Bộ Nhánh `upstream/dev` → `tet2` (26-11-2026 Đến 01-12-2026) (`sync-dev-2026-12-01`)
+
+> **Kế hoạch tương ứng**: [PLAN-sync-dev-2026-12-01.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-sync-dev-2026-12-01.md)
+> **Phạm vi**: Hợp nhất 135 commit (56 PRs + 1 commit trực tiếp: `9eb83996f` → `47a35629b`) từ `upstream/dev` sang `tet2`; giải quyết 20 file `CONFLICT` (19 `content` + 1 `modify/delete` ở `ContentCard.kt`); bảo toàn 100% tùy chỉnh riêng trên `tet2` (phiên âm EN→VI Offline TTS, sửa focus/poster ngang Bộ sưu tập & Modern Home, release script 10 bản, Leanback 60fps, Google TTS Auto Stereo 2.0, Live TV DRM, TorrServer, Native Sidebar + Legacy Blur, Ambient Mode & Trailer 1080p); vá 2 lỗi ẩn auto-merge (debounce `prefetchDetailMeta` & hợp nhất 2 đường DRM) và port 3 nâng cấp lên tầng Leanback (`modernPosterLabelsEnabled`, `formatRuntimeMinutes`, `firstGraphemeOrNull`).
+
+---
+
+## 📋 Task Breakdown (`SYNC1201`)
+
+### Phase 1: Sao Lưu An Toàn & Khởi Chạy Merge
+- [x] **SYNC1201-01**: Tạo nhánh dự phòng `backup-tet2-before-merge-20261201` tại `94c31f416` và fast-forward nhánh `dev` cục bộ lên `47a35629b`
+  - **Vai trò**: Git Release Architect
+  - **Mô tả**: Đảm bảo điểm khôi phục tức thì tại `94c31f416` trước khi merge và đồng bộ nhánh `dev` cục bộ khớp 100% với `upstream/dev` & `origin/dev`.
+
+- [x] **SYNC1201-02**: Thực thi lệnh hợp nhất `git merge --no-ff upstream/dev` vào nhánh `tet2`
+  - **Vai trò**: Git Release Architect
+  - **Mô tả**: Chạy merge không fast-forward và đối chiếu khớp đúng danh sách 20 tệp `CONFLICT` từ mô phỏng `git merge-tree`.
+
+### Phase 2: Phẫu Thuật Giải Quyết 20 Tệp Xung Đột Trực Tiếp (`CONFLICT`)
+- [x] **SYNC1201-03**: Giải quyết xung đột nhóm Shell, Home & Search (8 tệp: `MainActivity.kt`, `CatalogRowSection.kt`, `ContentCard.kt`, `ContinueWatchingSection.kt`, `HomeViewModelPresentationPipeline.kt`, `ModernHomeHero.kt`, `ModernHomeRows.kt`, `SearchDiscoverSection.kt`)
+  - **Vai trò**: TV UI, Leanback & Home Performance Engineer
+  - **Mô tả**: Giữ Native Sidebar + áp dụng `isRtlLayout()` trong `MainActivity.kt`; giữ `LeanbackNativeRow` trong `CatalogRowSection.kt` + xóa `ContentCard.kt` (`git rm`); giữ `posterTitleStyle()` trong `ContinueWatchingSection.kt`; giữ `LeanbackModernRow` + tự nhận diện poster ngang TV trong `ModernHomeRows.kt`; giữ `LeanbackNativeGrid` trong `SearchDiscoverSection.kt`; dọn imports `ModernHomeHero.kt` (giữ `snap` cho `snap<Float>()`) với `HeroAgeRatingStatusBadges`; hợp nhất `HomeViewModelPresentationPipeline.kt` giữ `modernPosterLabelsEnabled` + debounce `detailMetaPrefetchJob`.
+
+- [x] **SYNC1201-04**: Giải quyết xung đột nhóm Chi tiết & Diễn viên (4 tệp: `CastDetailScreen.kt`, `CastSection.kt`, `EpisodesSection.kt`, `MetaDetailsScreen.kt`)
+  - **Vai trò**: TV Detail Navigation & Focus Engineer
+  - **Mô tả**: Gộp imports `CastDetailScreen.kt`; giữ `LeanbackNativeRow` trong `CastSection.kt` & `EpisodesSection.kt` (cập nhật `isRtlLayout()`, `upFocusRequester: FocusRequester? = null` và `onNavigateUp` trả `false` khi null); hợp nhất `MetaDetailsScreen.kt` cấy `focusHeroFromOffscreen()` không nhân đôi biến, giữ `episodeRowStayVerticalResponder` ổn định và hợp nhất `upFocusRequester` cho `EpisodesRow`.
+
+- [x] **SYNC1201-05**: Giải quyết xung đột nhóm Trình phát, ClearKey DRM & Nguồn phát (6 tệp: `Screen.kt`, `PlayerMediaSourceFactory.kt`, `PlayerRuntimeController.kt`, `PlayerRuntimeControllerInitialization.kt`, `PlayerScreen.kt`, `StreamScreen.kt`)
+  - **Vai trò**: Media3/MPV Playback & DRM Integration Engineer
+  - **Mô tả**: Giữ `drmType`/`drmKey` + thêm `clearKeys` trong `Screen.kt`; thống nhất `effectiveDrmSessionManagerProvider` (Live TV DRM + Plugin `ClearKeyDrmSessionManager`) trong `PlayerMediaSourceFactory.kt`; giữ cả 2 nhóm thuộc tính DRM + thêm `drmNeedsExoPlayer` trong `PlayerRuntimeController.kt` & `Initialization.kt`; giữ thanh điều khiển hiển thị trực tiếp nút trong `PlayerScreen.kt` (giữ toàn bộ fix RTL auto-merge); dùng `forcesInternalPlayer` + giữ ngoại lệ `TorrServer` trong `StreamScreen.kt`.
+
+- [x] **SYNC1201-06**: Giải quyết xung đột nhóm Bản địa hóa (2 tệp: `values-ro/strings.xml`, `values-vi/strings.xml`)
+  - **Vai trò**: Localization & Resource Specialist
+  - **Mô tả**: Giữ `app_name = Nuvio TV` + dòng mới `tv_channel_continue_watching` trong `values-ro/strings.xml`; áp dụng bản dịch chính thức PR #4852 cho `audio_zero_dovi_l5_sub` trong `values-vi/strings.xml`, giữ trọn 3 chuỗi mới PR #4879 và 100% chuỗi tùy chỉnh `tet2`.
+
+### Phase 3: Vá Lỗi Ẩn Auto-Merge & Port Nâng Cấp Lên Tầng Leanback `tet2`
+- [x] **SYNC1201-07**: Vá 2 lỗi ẩn auto-merge, sửa tương thích OkHttp 4 (`playstore`) & port 3 nâng cấp upstream lên Leanback (`HomeViewModelPresentationPipeline.kt`, `PlayerMediaSourceFactory.kt`, `PlayerRuntimeControllerEngineFailover.kt`, `PlayerRuntimeControllerObservers.kt`, `MatroskaChapterLoader.kt`, `LeanbackModernRowAdapter.kt`, `LeanbackEpisodeViewHolder.kt`, `LeanbackAvatarViewHolder.kt`)
+  - **Vai trò**: Android Leanback & Architecture Specialist
+  - **Mô tả**: Gỡ gọi `prefetchDetailMeta(item)` auto-merge ở `preloadAdjacentItemPipeline` và giữ debounce cho `prefetchDetailMeta`; khử gọi lặp `setDrmSessionManagerProvider` trong `defaultFactory` và đồng bộ `drmNeedsExoPlayer` tại `EngineFailover`/`Observers`; vá nullability `res.body` cho `playstoreDebug` (OkHttp 4) tại `MatroskaChapterLoader.kt:247`; giữ `titleText` hiển thị khi `showLabels = true` lúc mở rộng trong `LeanbackModernRowAdapter.kt` (PR #4877); chuyển `LeanbackEpisodeViewHolder.kt` sang `formatRuntimeMinutes` ICU (PR #4903); chuyển `LeanbackAvatarViewHolder.kt` sang `firstGraphemeOrNull()` (PR #4902).
+
+### Phase 4: Kiểm Chứng Toàn Diện & Đóng Gói Commit Merge
+- [x] **SYNC1201-08**: Quét 0 khóa XML trùng, 0 conflict marker & biên dịch kiểm tra đa biến thể (`full`, `playstore`, `unitTest`, `androidTest`, resources, native libs)
+  - **Vai trò**: Build & Resource Verification Inspector
+  - **Mô tả**: Quét Python toàn bộ 181 tệp `values*/*.xml` xác nhận 0 khóa trùng & 0 conflict marker; chạy `:app:compileFullDebugKotlin :app:compilePlaystoreDebugKotlin :app:compileFullDebugUnitTestKotlin :app:compileFullDebugAndroidTestKotlin :app:mergeFullDebugResources :app:mergeFullDebugNativeLibs` → BUILD SUCCESSFUL (0 lỗi).
+
+- [x] **SYNC1201-09**: Chạy bộ Unit Tests toàn diện (56 PRs mới từ upstream + toàn bộ tính năng tùy chỉnh cốt lõi của `tet2`)
+  - **Vai trò**: QA & Verification Engineer
+  - **Mô tả**: Chạy `testFullDebugUnitTest` trên **91 test suites / 812 unit tests** bao phủ ClearKey DRM, Party, Binge Chapters, Torrent Memory-Only, Usenet, Plugin Refresh, MDBList, TvReorderList, RTL/Unicode, TTS/Transliterator, Leanback, Modern Home, Live TV, TorrServer và Ambient Mode → **812/812 PASS (0 lỗi, 0 bỏ qua)**.
+
+- [x] **SYNC1201-10**: Đóng gói Commit Merge sạch (`5fe975cee`) & xuất báo cáo nghiệm thu chi tiết
+  - **Vai trò**: Release Coordinator
+  - **Mô tả**: Tạo commit merge `5fe975cee` trên `tet2`, cập nhật `task.md`, `PLAN-sync-dev-2026-12-01.md`, `ERRORS.md`, và báo cáo đầy đủ từng tệp xung đột, điểm thay thế/nâng cấp và bằng chứng kiểm thử.
+
+---
+
 # Danh Sách Task - Đồng Bộ Nhánh `upstream/dev` → `tet2` (25-11-2026 Đến 26-11-2026) (`sync-dev-2026-11-26`)
 
 > **Kế hoạch tương ứng**: [PLAN-sync-dev-2026-11-26.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-sync-dev-2026-11-26.md)

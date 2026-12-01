@@ -1,5 +1,23 @@
 # Error Log
 
+## [2026-12-01 13:38] - Lỗi Biên Dịch Sau Merge `upstream/dev`: Thiếu Import `snap` (`ModernHomeHero.kt`) & Khác Biệt Nullability OkHttp 4 Trên Flavor `playstoreDebug` (`MatroskaChapterLoader.kt`)
+
+- **Type**: Process
+- **Severity**: Low
+- **File**: `app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeHero.kt:136,450`, `app/src/main/java/com/nuvio/tv/ui/screens/player/MatroskaChapterLoader.kt:247`
+- **Agent**: mon
+- **Root Cause**: (1) Khi dọn xung đột import ở `ModernHomeHero.kt`, regex kiểm tra `\bsnap\(` không khớp dạng generic `snap<Float>()` nên bỏ nhầm `import androidx.compose.animation.core.snap`. (2) PR #4824 từ `upstream/dev` gọi `res.body.byteStream()` (hợp lệ trên OkHttp 5 của flavor `fullDebug` nơi `Response.body` non-null), nhưng flavor `playstoreDebug` dùng OkHttp 4 nơi `Response.body` là `ResponseBody?` gây lỗi biên dịch.
+- **Error Message**:
+  ```
+  e: file:///F:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeHero.kt:136:88 Unresolved reference 'snap'.
+  e: file:///F:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/player/MatroskaChapterLoader.kt:247:57 Only safe (?.) or non-null asserted (!!.) calls are allowed on a nullable receiver of type 'ResponseBody?'.
+  ```
+- **Fix Applied**: (1) Khôi phục `import androidx.compose.animation.core.snap` trong `ModernHomeHero.kt`. (2) Ép kiểu tường minh `val responseBody: okhttp3.ResponseBody? = res.body` và dùng `responseBody?.byteStream()?.use { ... }` tại `MatroskaChapterLoader.kt:247` để biên dịch sạch 0 lỗi & 0 cảnh báo trên cả OkHttp 4 (`playstore`) lẫn OkHttp 5 (`full`).
+- **Prevention**: Khi kiểm tra tham chiếu hàm generic Kotlin trước khi xóa import, tìm theo `\bsnap\b` thay vì `\bsnap\(`; luôn biên dịch đồng thời cả `compileFullDebugKotlin` và `compilePlaystoreDebugKotlin` sau mỗi đợt đồng bộ `upstream/dev` để phát hiện khác biệt API giữa OkHttp 5 (`full`) và OkHttp 4 (`playstore`).
+- **Status**: Fixed
+
+---
+
 ## [2026-11-25 21:52] - Lỗi JVM Unit Test Stub Cho `AudioAttributes.Builder` Trong `GoogleOfflineTtsEngine` & `Spanned` Trong `Cue.Builder`
 
 - **Type**: Process
