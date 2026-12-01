@@ -24,6 +24,19 @@ internal object ClearKeyUtil {
             return runCatching {
                 val json = JSONObject(trimmed)
                 if (json.has("keys")) {
+                    val existingKeys = json.optJSONArray("keys")
+                    if (existingKeys != null) {
+                        for (i in 0 until existingKeys.length()) {
+                            val entry = existingKeys.optJSONObject(i) ?: continue
+                            val rawKid = entry.optString("kid", "")
+                            val rawKey = entry.optString("k", "")
+                            toBase64Url(rawKid)?.let { entry.put("kid", it) }
+                            toBase64Url(rawKey)?.let { entry.put("k", it) }
+                            if (!entry.has("kty")) {
+                                entry.put("kty", "oct")
+                            }
+                        }
+                    }
                     if (!json.has("type")) {
                         json.put("type", "temporary")
                     }
@@ -164,9 +177,10 @@ internal object ClearKeyUtil {
             )
         }
 
-        // Check if value is already Base64
+        // Check if value is already Base64 or Base64URL
         return runCatching {
-            val bytes = Base64.decode(trimmed, Base64.DEFAULT)
+            val standardBase64 = trimmed.replace('-', '+').replace('_', '/')
+            val bytes = Base64.decode(standardBase64, Base64.DEFAULT)
             Base64.encodeToString(
                 bytes,
                 Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
