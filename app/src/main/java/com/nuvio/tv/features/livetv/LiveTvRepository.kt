@@ -513,6 +513,30 @@ object LiveTvRepository {
 
     private val streamResolutionCache = java.util.concurrent.ConcurrentHashMap<String, StreamResolutionResult>()
 
+    fun invalidateStreamResolution(url: String?) {
+        if (!url.isNullOrBlank()) {
+            streamResolutionCache.remove(url)
+        }
+    }
+
+    private fun detectStreamTypeFromUrl(url: String): String? = when {
+        url.contains(".m3u8", ignoreCase = true) -> "m3u8"
+        url.contains(".mpd", ignoreCase = true) -> "mpd"
+        url.contains(".ts", ignoreCase = true) -> "ts"
+        url.contains(".flv", ignoreCase = true) -> "flv"
+        url.contains(".mp4", ignoreCase = true) -> "mp4"
+        url.contains(".mkv", ignoreCase = true) -> "mkv"
+        else -> null
+    }
+
+    private fun isLikelyErrorRedirectUrl(url: String): Boolean {
+        val lower = url.substringBefore('?').lowercase()
+        return lower.endsWith("/error.mp4") ||
+            lower.endsWith("/error.m3u8") ||
+            lower.endsWith("/offline.mp4") ||
+            lower.endsWith("/404.mp4")
+    }
+
     private suspend fun resolveStreamMetadata(
         initialUrl: String,
         headers: Map<String, String>,
@@ -535,12 +559,7 @@ object LiveTvRepository {
             )
 
             // 2. Fast Startup: Nếu URL tĩnh đã có extension chuẩn (.m3u8, .mpd, .ts...) và không phải dynamic gateway
-            val hasStaticExtension = currentUrl.contains(".m3u8", ignoreCase = true) ||
-                currentUrl.contains(".mpd", ignoreCase = true) ||
-                currentUrl.contains(".ts", ignoreCase = true) ||
-                currentUrl.contains(".flv", ignoreCase = true) ||
-                currentUrl.contains(".mp4", ignoreCase = true) ||
-                currentUrl.contains(".mkv", ignoreCase = true)
+            val hasStaticExtension = detectStreamTypeFromUrl(currentUrl) != null
 
             val isDynamicGateway = currentUrl.contains("?id=", ignoreCase = true) ||
                 currentUrl.contains("&id=", ignoreCase = true) ||
@@ -549,50 +568,55 @@ object LiveTvRepository {
                 !hasStaticExtension
 
             if (!isDynamicGateway) {
-                val type = when {
-                    currentUrl.contains(".m3u8", ignoreCase = true) -> "m3u8"
-                    currentUrl.contains(".mpd", ignoreCase = true) -> "mpd"
-                    currentUrl.contains(".ts", ignoreCase = true) -> "ts"
-                    currentUrl.contains(".flv", ignoreCase = true) -> "flv"
-                    currentUrl.contains(".mp4", ignoreCase = true) -> "mp4"
-                    currentUrl.contains(".mkv", ignoreCase = true) -> "mkv"
-                    else -> null
-                }
+                val type = detectStreamTypeFromUrl(currentUrl)
                 val result = StreamResolutionResult(currentUrl, type)
                 streamResolutionCache[initialUrl] = result
                 return@withContext result
             }
 
-            // 3. Dynamic Stream Resolver (HEAD request siêu tốc, không tải body)
+            // 3. Dynamic Stream Resolver (HEAD request, falls back to GET on 403/405)
+            // Do NOT cache dynamic gateway redirects: upstream proxies issue short-lived tokens
+            // or transient error redirects (e.g. Error.mp4) that must be re-resolved on retry.
             var redirectCount = 0
             var detectedType: String? = null
+            var lastResponseCode = -1
             while (redirectCount < 5) {
                 var connection = (URL(currentUrl).openConnection() as? HttpURLConnection) ?: break
                 connection.requestMethod = "HEAD"
                 connection.instanceFollowRedirects = false
                 headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
-                connection.connectTimeout = 1000
-                connection.readTimeout = 1000
+                connection.connectTimeout = 2500
+                connection.readTimeout = 2500
                 try {
                     var code = connection.responseCode
-                    if (code == 405) {
+                    if (code == 405 || code == 403) {
                         connection.disconnect()
                         connection = (URL(currentUrl).openConnection() as? HttpURLConnection) ?: break
                         connection.requestMethod = "GET"
                         connection.instanceFollowRedirects = false
                         headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
-                        connection.connectTimeout = 1000
-                        connection.readTimeout = 1000
+                        connection.connectTimeout = 2500
+                        connection.readTimeout = 2500
                         code = connection.responseCode
                     }
+                    lastResponseCode = code
 
                     val contentType = connection.contentType?.lowercase()
                     if (code in 300..399) {
                         val location = connection.getHeaderField("Location")
                         connection.disconnect()
                         if (location.isNullOrBlank()) break
-                        currentUrl = if (location.startsWith("http")) location else URL(URL(currentUrl), location).toString()
+                        val nextUrl = if (location.startsWith("http")) location else URL(URL(currentUrl), location).toString()
+                        currentUrl = nextUrl
                         redirectCount++
+
+                        // Stop immediately once redirected to a direct playlist/media URL
+                        // so we don't send an extra HEAD request to CDNs that lock JWT tokens to GET.
+                        val redirectedType = detectStreamTypeFromUrl(currentUrl)
+                        if (redirectedType != null && !isLikelyErrorRedirectUrl(currentUrl)) {
+                            detectedType = redirectedType
+                            break
+                        }
                     } else {
                         if (contentType != null) {
                             detectedType = when {
@@ -615,19 +639,15 @@ object LiveTvRepository {
             }
 
             if (detectedType == null) {
-                detectedType = when {
-                    currentUrl.contains(".m3u8", ignoreCase = true) -> "m3u8"
-                    currentUrl.contains(".mpd", ignoreCase = true) -> "mpd"
-                    currentUrl.contains(".ts", ignoreCase = true) -> "ts"
-                    currentUrl.contains(".flv", ignoreCase = true) -> "flv"
-                    currentUrl.contains(".mp4", ignoreCase = true) -> "mp4"
-                    currentUrl.contains(".mkv", ignoreCase = true) -> "mkv"
-                    else -> null
-                }
+                detectedType = detectStreamTypeFromUrl(currentUrl)
             }
 
+            // If upstream redirected to an error placeholder or failed with 4xx/5xx, don't cache it.
             val result = StreamResolutionResult(currentUrl, detectedType)
-            streamResolutionCache[initialUrl] = result
+            val isErrorResult = lastResponseCode >= 400 || isLikelyErrorRedirectUrl(currentUrl)
+            if (!isDynamicGateway && !isErrorResult) {
+                streamResolutionCache[initialUrl] = result
+            }
             result
         }.getOrDefault(StreamResolutionResult(initialUrl, null))
     }

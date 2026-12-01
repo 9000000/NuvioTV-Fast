@@ -38,6 +38,7 @@ class LiveTvPlaybackController @Inject constructor(
     val state: StateFlow<LivePlaybackState> = _state.asStateFlow()
 
     private var currentChannel: LiveTvChannel? = null
+    private var sourceChannel: LiveTvChannel? = null
     val playingChannel: LiveTvChannel? get() = currentChannel
 
     companion object {
@@ -51,6 +52,7 @@ class LiveTvPlaybackController @Inject constructor(
     }
 
     private var currentUrl: String? = null
+    private var currentOverrideUrl: String? = null
     val playingUrl: String? get() = currentUrl
 
     private var attachCount = 0
@@ -102,6 +104,8 @@ class LiveTvPlaybackController @Inject constructor(
             }
 
             reconnectJob?.cancel()
+            sourceChannel = channel
+            currentOverrideUrl = overrideUrl
             currentChannel = prepared
             currentUrl = targetUrl
 
@@ -171,15 +175,17 @@ class LiveTvPlaybackController @Inject constructor(
         _player?.playWhenReady = false
         _player?.stop()
         _player?.clearMediaItems()
+        sourceChannel = null
+        currentOverrideUrl = null
         currentChannel = null
         currentUrl = null
         _state.value = LivePlaybackState()
     }
 
     fun retry() {
-        val ch = currentChannel ?: return
-        val url = currentUrl
-        play(ch, url, _state.value.catchupTitle)
+        val ch = sourceChannel ?: currentChannel ?: return
+        LiveTvRepository.invalidateStreamResolution(ch.streamUrl)
+        play(ch, currentOverrideUrl, _state.value.catchupTitle)
     }
 
     fun audioTracks(): List<LiveTrackOption> = tracksOf(C.TRACK_TYPE_AUDIO)
@@ -291,7 +297,8 @@ class LiveTvPlaybackController @Inject constructor(
     }
 
     private fun scheduleReconnect(reason: String) {
-        val ch = currentChannel ?: return
+        val ch = sourceChannel ?: currentChannel ?: return
+        val overrideUrl = currentOverrideUrl
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
             val attempt = _state.value.reconnectAttempt + 1
@@ -303,7 +310,8 @@ class LiveTvPlaybackController @Inject constructor(
                 return@launch
             }
             delay(2_000L * attempt)
-            play(ch, currentUrl, _state.value.catchupTitle, reconnectAttempt = attempt)
+            LiveTvRepository.invalidateStreamResolution(ch.streamUrl)
+            play(ch, overrideUrl, _state.value.catchupTitle, reconnectAttempt = attempt)
         }
     }
 
@@ -325,6 +333,8 @@ class LiveTvPlaybackController @Inject constructor(
         reconnectJob?.cancel()
         _player?.release()
         _player = null
+        sourceChannel = null
+        currentOverrideUrl = null
         currentChannel = null
         currentUrl = null
         _state.value = LivePlaybackState()
