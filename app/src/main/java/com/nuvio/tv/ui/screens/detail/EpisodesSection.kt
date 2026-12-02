@@ -24,7 +24,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.runtime.CompositionLocalProvider
@@ -98,6 +100,7 @@ import com.nuvio.tv.ui.components.ImdbRatingSourceLabel
 import com.nuvio.tv.ui.components.LightweightCard
 import com.nuvio.tv.ui.components.MonochromePosterPlaceholder
 import com.nuvio.tv.ui.components.NuvioDialog
+import com.nuvio.tv.ui.theme.NuvioMotion
 import com.nuvio.tv.ui.theme.NuvioTheme
 import java.util.Locale
 import com.nuvio.tv.ui.util.localizeEpisodeTitle
@@ -119,6 +122,13 @@ private val SEASON_TAB_POSTER_CORNER_RADIUS = 6.dp
 data class SeasonPosterTabsStyle(
     val posters: Map<Int, String?>
 )
+
+/** Display order of the season tabs: regular seasons ascending, specials (season 0) last. */
+internal fun seasonTabOrder(seasons: List<Int>): List<Int> {
+    val regularSeasons = seasons.filter { it > 0 }.sorted()
+    val specials = seasons.filter { it == 0 }
+    return regularSeasons + specials
+}
 
 internal fun resolveSeasonPosters(meta: Meta, seasons: List<Int>): Map<Int, String>? {
     val posters = seasons.mapNotNull { season ->
@@ -180,11 +190,7 @@ fun SeasonTabs(
     posterStyle: SeasonPosterTabsStyle? = null
 ) {
     // Move season 0 (specials) to the end
-    val sortedSeasons = remember(seasons) {
-        val regularSeasons = seasons.filter { it > 0 }.sorted()
-        val specials = seasons.filter { it == 0 }
-        regularSeasons + specials
-    }
+    val sortedSeasons = remember(seasons) { seasonTabOrder(seasons) }
 
     val isRtl = isRtlLayout()
     val initialSeasonIndex = remember(sortedSeasons, selectedSeason) {
@@ -368,6 +374,20 @@ private fun SeasonTab(
     val longPressKeyTracker = rememberLongPressKeyTracker()
     val label = if (season == 0) stringResource(R.string.episodes_specials) else stringResource(R.string.episodes_season, season)
     val isHighlighted = isFocused || (isSelected && !rowHasFocus)
+    val containerColor by animateColorAsState(
+        targetValue = if (isSelected) NuvioTheme.colors.SurfaceVariant else NuvioTheme.colors.BackgroundCard,
+        animationSpec = NuvioMotion.mediumTween(),
+        label = "seasonTabContainer"
+    )
+    val textColor by animateColorAsState(
+        targetValue = when {
+            isFocused -> NuvioTheme.colors.OnSecondary
+            isSelected -> NuvioTheme.colors.TextPrimary
+            else -> textSecondary
+        },
+        animationSpec = if (isFocused) snap() else NuvioMotion.mediumTween(),
+        label = "seasonTabText"
+    )
 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Card(
@@ -449,7 +469,7 @@ private fun SeasonTab(
                 },
             shape = CardDefaults.shape(shape = tabShape),
             colors = CardDefaults.colors(
-                containerColor = if (isSelected) NuvioTheme.colors.SurfaceVariant else NuvioTheme.colors.BackgroundCard,
+                containerColor = containerColor,
                 focusedContainerColor = NuvioTheme.colors.Secondary
             ),
             border = if (isPosterMode && isSelected && !rowHasFocus) selectedPosterTabBorder else tabBorder,
@@ -461,11 +481,7 @@ private fun SeasonTab(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.titleMedium,
-                    color = when {
-                        isFocused -> NuvioTheme.colors.OnSecondary
-                        isSelected -> NuvioTheme.colors.TextPrimary
-                        else -> textSecondary
-                    },
+                    color = textColor,
                     modifier = Modifier.padding(vertical = 10.dp, horizontal = 20.dp)
                 )
             }
@@ -576,9 +592,20 @@ fun EpisodesRow(
     anchorEpisodeId: String? = null,
     windowResetKey: String? = null,
     isFocusEnabled: Boolean = true,
-    ratingMedia: (Video) -> TrackingMediaReference? = { null }
+    ratingMedia: (Video) -> TrackingMediaReference? = { null },
+    /**
+     * Called when the user moves past the row's start (direction = -1) or end (direction = 1).
+     * Return true if a season switch was triggered.
+     */
+    onSeasonEdgeReached: (direction: Int) -> Boolean = { false },
+    /**
+     * False while this row is animating out after a season change. Its cards stay focusable so the
+     * focused card keeps focus until the new row takes it, but it no longer triggers season switches.
+     */
+    isInteractive: Boolean = true
 ) {
     val dedupedEpisodes = remember(episodes) { episodes.distinctBy { it.id } }
+    var focusedEpisodeId by remember { mutableStateOf<String?>(null) }
     var optionsEpisode by remember { mutableStateOf<Video?>(null) }
     val cardMetrics = rememberEpisodeCardMetrics(posterCardCornerRadiusDp)
 
@@ -668,9 +695,10 @@ fun EpisodesRow(
         animationsEnabled = NuvioTheme.animationsEnabled,
         startPadding = cardMetrics.rowHorizontalPadding,
         spacing = cardMetrics.itemSpacing,
-        isFocusEnabled = isFocusEnabled,
+        isFocusEnabled = isFocusEnabled && isInteractive,
         onItemFocused = { _, cardItem ->
             val ep = cardItem.payload as? Video ?: return@LeanbackNativeRow
+            focusedEpisodeId = ep.id
             onEpisodeFocused(ep.id)
             if (ep.id == restoreEpisodeId && !restoreEpisodeId.isNullOrBlank()) {
                 onRestoreFocusHandled()
@@ -707,6 +735,8 @@ fun EpisodesRow(
                 false
             }
         },
+        onNavigateLeftOnFirstItem = { isInteractive && onSeasonEdgeReached(-1) },
+        onNavigateRightOnLastItem = { isInteractive && onSeasonEdgeReached(1) },
         initialFocusPosition = initialIdx,
         isPendingFocus = shouldRequestEpisodeFocus,
         pendingFocusIndex = initialIdx,

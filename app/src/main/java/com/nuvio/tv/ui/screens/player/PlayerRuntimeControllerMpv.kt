@@ -48,7 +48,7 @@ internal fun PlayerRuntimeController.attachMpvView(view: NuvioMpvSurfaceView?) {
         )
         view.setAudioDelayMs(_uiState.value.audioDelayMs)
         view.applyAspectMode(_uiState.value.aspectMode)
-        view.setPaused(streamFallbackResumePosition != null && userPausedManually)
+        view.setPaused(isInBackground || userPausedManually)
         applyPendingMpvSeekIfNeeded(view)
         installMpvMediaSession()
         hasRenderedFirstFrame = false
@@ -174,7 +174,7 @@ internal fun PlayerRuntimeController.initializeMpvPlayer(
         )
         view.setAudioDelayMs(_uiState.value.audioDelayMs)
         view.applyAspectMode(_uiState.value.aspectMode)
-        view.setPaused(streamFallbackResumePosition != null && userPausedManually)
+        view.setPaused(isInBackground || userPausedManually)
         applyPendingMpvSeekIfNeeded(view)
         installMpvMediaSession()
 

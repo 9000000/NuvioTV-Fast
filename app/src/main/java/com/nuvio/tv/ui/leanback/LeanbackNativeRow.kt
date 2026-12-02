@@ -68,6 +68,7 @@ fun LeanbackNativeRow(
     onNavigateDown: () -> Boolean = { false },
     onNavigateUp: () -> Boolean = { false },
     onNavigateLeftOnFirstItem: () -> Boolean = { false },
+    onNavigateRightOnLastItem: () -> Boolean = { false },
     onNavigateBack: () -> Boolean = { false },
     rowGrids: MutableMap<String, HorizontalGridView>? = null,
     isPendingFocus: Boolean = false,
@@ -403,6 +404,7 @@ fun LeanbackNativeRow(
                 this.onNavigateUp = onNavigateUp
                 this.onNavigateBack = onNavigateBack
                 this.onNavigateLeftOnFirstItem = onNavigateLeftOnFirstItem
+                this.onNavigateRightOnLastItem = onNavigateRightOnLastItem
                 this.onBackdropInteraction = onBackdropInteraction
                 this.animationsEnabled = animationsEnabled
                 setAnimateChildLayout(animationsEnabled && !focusedPosterBackdropExpandEnabled)
@@ -478,6 +480,7 @@ fun LeanbackNativeRow(
             gridView.onNavigateUp = onNavigateUp
             gridView.onNavigateBack = onNavigateBack
             gridView.onNavigateLeftOnFirstItem = onNavigateLeftOnFirstItem
+            gridView.onNavigateRightOnLastItem = onNavigateRightOnLastItem
             gridView.onBackdropInteraction = onBackdropInteraction
             if (gridView.configuredAnimationsEnabled != animationsEnabled ||
                 gridView.configuredBackdropExpandEnabled != focusedPosterBackdropExpandEnabled

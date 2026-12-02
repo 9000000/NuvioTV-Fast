@@ -3,6 +3,7 @@ package com.nuvio.tv.data.local
 import android.util.Log
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -11,7 +12,6 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
-import androidx.datastore.preferences.core.MutablePreferences
 import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.core.player.LastPlaybackDiagnostics
@@ -151,6 +151,11 @@ object SubtitleFontOption {
     const val CUSTOM = "custom" // User-imported font from device storage
 }
 
+private fun isSubtitleLanguageChoice(language: String?): Boolean {
+    val normalized = language?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return false
+    return normalized != "none" && normalized != SUBTITLE_LANGUAGE_FORCED
+}
+
 /**
  * Data class representing subtitle style settings
  */
@@ -182,6 +187,12 @@ data class SubtitleStyleSettings(
     val fileColorBrightness: Float = 1f,
     val customizeAss: Boolean = false
 ) {
+    val hasPreferredSubtitleLanguage: Boolean
+        get() = isSubtitleLanguageChoice(preferredLanguage) || isSubtitleLanguageChoice(secondaryPreferredLanguage)
+
+    val filtersToPreferredLanguages: Boolean
+        get() = showOnlyPreferredLanguages && hasPreferredSubtitleLanguage
+
     /**
      * The style to render with: on HDR/Dolby Vision video with the override enabled, the HDR text
      * color replaces the text color and every subtitle color is dimmed by the HDR brightness.
@@ -2360,12 +2371,26 @@ class PlayerSettingsDataStore @Inject constructor(
     suspend fun setChapterTitleEnabled(enabled: Boolean) { store().edit { it[chapterTitleEnabledKey] = enabled } }
 
     // Subtitle styles
-    suspend fun setSubtitlePreferredLanguage(language: String) { store().edit { it[subtitlePreferredLanguageKey] = normalizeSelectableLanguageCode(language.ifBlank { SubtitleLanguageOption.DEVICE }) } }
+    suspend fun setSubtitlePreferredLanguage(language: String) {
+        store().edit { prefs ->
+            prefs[subtitlePreferredLanguageKey] = normalizeSelectableLanguageCode(language.ifBlank { SubtitleLanguageOption.DEVICE })
+            clearShowOnlyPreferredWithoutLanguage(prefs)
+        }
+    }
     suspend fun setSubtitleSecondaryLanguage(language: String?) {
         store().edit { prefs ->
             val normalizedLanguage = language?.takeIf { it.isNotBlank() }?.let(::normalizeSelectableLanguageCode)
             if (normalizedLanguage != null) prefs[subtitleSecondaryLanguageKey] = normalizedLanguage
             else prefs.remove(subtitleSecondaryLanguageKey)
+            clearShowOnlyPreferredWithoutLanguage(prefs)
+        }
+    }
+
+    private fun clearShowOnlyPreferredWithoutLanguage(prefs: MutablePreferences) {
+        if (!isSubtitleLanguageChoice(prefs[subtitlePreferredLanguageKey] ?: SubtitleLanguageOption.DEVICE) &&
+            !isSubtitleLanguageChoice(prefs[subtitleSecondaryLanguageKey])
+        ) {
+            prefs[subtitleShowOnlyPreferredLanguagesKey] = false
         }
     }
     suspend fun setSubtitleSize(size: Int, ass: Boolean = false) {
@@ -2521,7 +2546,9 @@ class PlayerSettingsDataStore @Inject constructor(
 
     suspend fun setSubtitleShowOnlyPreferredLanguages(enabled: Boolean) {
         store().edit { prefs ->
-            prefs[subtitleShowOnlyPreferredLanguagesKey] = enabled
+            prefs[subtitleShowOnlyPreferredLanguagesKey] = enabled &&
+                (isSubtitleLanguageChoice(prefs[subtitlePreferredLanguageKey] ?: SubtitleLanguageOption.DEVICE) ||
+                    isSubtitleLanguageChoice(prefs[subtitleSecondaryLanguageKey]))
         }
     }
 

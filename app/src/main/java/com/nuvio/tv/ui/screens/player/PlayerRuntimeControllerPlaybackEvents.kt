@@ -475,6 +475,7 @@ internal fun PlayerRuntimeController.startProgressUpdates() {
                             )
                         }
                     }
+                    if (playingForWatchClock) tryShowParentalGuide()
                     // libmpv has no Media3 listener callbacks. Keep Android's active media
                     // session in sync with the state sampled by this existing progress tick.
                     refreshMpvMediaSession()

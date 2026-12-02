@@ -36,6 +36,7 @@ class InteropHorizontalGridView @JvmOverloads constructor(
     var onNavigateUp: (() -> Boolean)? = null
     var onNavigateBack: (() -> Boolean)? = null
     var onNavigateLeftOnFirstItem: (() -> Boolean)? = null
+    var onNavigateRightOnLastItem: (() -> Boolean)? = null
     var onBackdropInteraction: (() -> Unit)? = null
     var animationsEnabled: Boolean = true
 
@@ -670,6 +671,11 @@ class InteropHorizontalGridView @JvmOverloads constructor(
                         }
                         if (isHoldingHorizontalKey) {
                             adapterRef?.flushPendingFocusedItem()
+                        }
+                        if (event.repeatCount == 0 && onNavigateRightOnLastItem?.invoke() == true) {
+                            isHoldingHorizontalKey = false
+                            pendingTargetPosition = RecyclerView.NO_POSITION
+                            return true
                         }
                         return true
                     }

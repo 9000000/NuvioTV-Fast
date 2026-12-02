@@ -987,6 +987,7 @@
     <string name="sub_use_forced_subtitles_desc">Ưu tiên phụ đề bắt buộc khi âm thanh khớp với ngôn ngữ phụ đề; nếu không có sẵn, không chọn gì</string>
     <string name="sub_show_only_preferred_languages">Chỉ hiển thị ngôn ngữ ưu tiên</string>
     <string name="sub_show_only_preferred_languages_desc">Ẩn tất cả ngôn ngữ phụ đề khác khỏi danh sách chọn</string>
+    <string name="sub_show_only_preferred_languages_needs_language">Hãy chọn ngôn ngữ phụ đề ưu tiên chính hoặc phụ trước</string>
     <string name="sub_strip_sdh">Loại bỏ chú thích phụ đề</string>
     <string name="sub_strip_sdh_desc">Ẩn các mô tả âm thanh và nhãn người nói khỏi văn bản phụ đề.</string>
     <string name="sub_organization">Sắp xếp phụ đề</string>
@@ -2141,7 +2142,7 @@
     <string name="subtitle_dialog_title">Phụ đề</string>
     <string name="subtitle_no_builtin">Không có phụ đề tích hợp</string>
     <string name="subtitle_loading_addon">Đang tải phụ đề từ tiện ích\u2026</string>
-    <string name="subtitle_no_addon">Không có phụ đề từ tiện ích</string>
+    <string name="subtitle_no_subtitles_found">Không tìm thấy phụ đề</string>
     <string name="subtitle_text_color">Màu chữ</string>
     <string name="subtitle_outline_color">Màu viền</string>
     <string name="subtitle_reset_defaults">Đặt lại mặc định</string>
@@ -2725,6 +2726,10 @@
     <string name="update_close">Đóng</string>
     <string name="update_open_settings">Mở cài đặt</string>
     <string name="update_install">Cài đặt</string>
+    <string name="update_optimized_install_title">Ứng dụng sẽ đóng trong lúc cập nhật</string>
+    <string name="update_optimized_install_message">Khi bật cài đặt tối ưu, ứng dụng sẽ đóng trong lúc Android cài đặt và tối ưu bản cập nhật, và sẽ không thể mở cho đến khi hoàn tất. Quá trình này có thể mất khoảng một phút. Điều này hoàn toàn bình thường: hãy đợi rồi mở lại ứng dụng.</string>
+    <string name="update_optimized_install_message_reopens">Khi bật cài đặt tối ưu, ứng dụng sẽ đóng trong lúc Android cài đặt và tối ưu bản cập nhật, và sẽ không thể mở cho đến khi hoàn tất. Quá trình này có thể mất khoảng một phút. Điều này hoàn toàn bình thường: ứng dụng sẽ tự mở lại sau khi hoàn tất.</string>
+    <string name="update_use_system_installer">Dùng trình cài đặt Android không tối ưu</string>
     <string name="update_ignore">Bỏ qua</string>
 
     <!-- Update flow errors -->
