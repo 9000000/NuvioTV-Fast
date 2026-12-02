@@ -233,7 +233,7 @@ class SubtitleTtsCoordinatorLifecycleTest {
             SubtitleTtsConfig(
                 enabled = false,
                 preferredLanguageCode = "en",
-                transliterateEnglishNames = true,
+                transliterateEnglishNames = false,
             ),
         )
         val coordinator = SubtitleTtsCoordinator(
@@ -244,7 +244,12 @@ class SubtitleTtsCoordinatorLifecycleTest {
         )
         assertEquals(0, preloadCount)
 
-        // Enabling TTS mid-session triggers async dictionary preload off main thread
+        // Enabling transliteration preloads the dictionary once even while TTS is still disabled
+        // so clicking Preview in Settings never blocks the main thread on TSV parsing.
+        configFlow.value = configFlow.value.copy(transliterateEnglishNames = true)
+        assertEquals(1, preloadCount)
+
+        // Subsequent config changes do not re-trigger redundant preloads
         configFlow.value = configFlow.value.copy(enabled = true)
         assertEquals(1, preloadCount)
 

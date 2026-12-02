@@ -1,3 +1,54 @@
+# Danh Sách Task - Rà Soát & Khắc Phục Chuyên Sâu Cơ Chế Phiên Âm TTS Vòng 2 (`review-tts-transliteration-r2`)
+
+> **Kế hoạch tương ứng**: [PLAN-review-tts-transliteration-r2.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-review-tts-transliteration-r2.md)
+> **Phạm vi**: Xử lý 12 lỗ hổng vòng 2 sau kiểm toán phản biện (Số La Mã, viết tắt có dấu chấm & danh xưng, chữ Latin châu Âu, lỗi chính tả `g/gh` & `c/k` & `-inh/-ích` & dấu âm tắc, số nhiều tiếng Anh, từ rút gọn `'s`, Magic-E, `x=/ks/`, tối ưu hot-path, preload trước Preview và Linter chính tả tiếng Việt toàn diện).
+
+---
+
+## 📋 Task Breakdown (`TTS-PHON-R2`)
+
+### Phase 1: Số La Mã, Cụm Viết Tắt Dấu Chấm, Danh Xưng & Bảo Vệ Rút Gọn
+- [x] **TTS-PHON-R2-01**: Chặn đánh vần nhầm Số La Mã (`II`, `III`, `IV`, `VII`, `IX`, `XIV`, `XX`, `XXI`) & hỗ trợ đọc tự nhiên theo ngữ cảnh thứ tự
+  - **Vai trò**: NLP / Subtitle Pattern Engineer
+  - **Mô tả**: Thêm Roman Numeral guard trong `shouldSpellOutAcronym()` (tuyệt đối không đọc `"Thế chiến II"` thành `"ai ai"`, `"Chương IV"` thành `"ai vi"`, `"Thế kỷ XX"` thành `"ích ích"`), hỗ trợ đọc số đếm tiếng Việt khi đi sau danh từ chỉ thứ tự (*Thế chiến, Phần, Chương, Tập, Mùa, Thế kỷ, Vua...*).
+  - **File**: [EnglishToVietnameseTransliterator.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/core/tts/EnglishToVietnameseTransliterator.kt)
+
+- [x] **TTS-PHON-R2-02**: Hỗ trợ cụm viết tắt dấu chấm (`F.B.I.`, `U.S.A.`, `U.K.`, `D.C.`, `J.K.`, `J.R.R.`, `a.m.`, `p.m.`), danh xưng (`Mr.`, `Mrs.`, `Ms.`, `Dr.`, `Jr.`, `Sr.`, `St.`, `vs.`) & bảo vệ rút gọn `'s`
+  - **Vai trò**: NLP / Subtitle Pattern Engineer
+  - **Mô tả**: Gom cụm chữ cái viết tắt phân tách bằng dấu chấm để tra từ điển / đánh vần chuẩn; bảo toàn khoảng trắng/dấu câu kế tiếp khi `skipUntil` cắt ngang token non-word; khớp trọn bộ danh xưng kèm dấu chấm; chặn `stripPossessiveSuffix()` không cắt `'s` trên từ rút gọn (`she's`, `who's`, `he's`, `it's`, `that's`, `what's`, `there's`, `let's`).
+  - **File**: [EnglishToVietnameseTransliterator.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/core/tts/EnglishToVietnameseTransliterator.kt)
+
+### Phase 2: Số Nhiều Tiếng Anh, Bảo Vệ Non-ASCII & Nâng Cấp G2P V2
+- [x] **TTS-PHON-R2-03**: Bổ sung tra cứu dạng số ít cho số nhiều tiếng Anh (`-s`, `-es`, `-ies`) & khóa Non-ASCII Latin khỏi G2P tiếng Anh
+  - **Vai trò**: Vietnamese Phonetics / G2P Engineer
+  - **Mô tả**: Khi khóa kết thúc bằng `-s`/`-es`/`-ies` trượt từ điển, tự động tra dạng số ít hợp lệ (`Files`→`phai`, `Games`→`ghêm`, `Zombies`→`dôm bi`, `Vampires`→`vam pai ơ`, `Videos`→`vi đê ô`, `Hackers`→`hách cơ`, `Skywalkers`→`Xờ cai oóc cơ`, `Cities`→`xi ti`, `Bosses`→`Bót`); giới hạn `isLikelyEnglishProperName` chỉ nhận chữ ASCII để không làm cụt/lọt ký tự trên `Müller`, `Zürich`, `François`, `Zoë`, `Naïve`, `Björk`, `Sören`.
+  - **File**: [EnglishToVietnameseTransliterator.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/core/tts/EnglishToVietnameseTransliterator.kt)
+
+- [x] **TTS-PHON-R2-04**: Nâng cấp G2P V2 (`-inh`/`-ích`/`-ênh`/`-ếch`, `x` giữa từ = `/ks/`, Magic-E + `-es`, nhánh `w+â`)
+  - **Vai trò**: Vietnamese Phonetics / G2P Engineer
+  - **Mô tả**: Đổi `c/ng` sau `i/ê` sang `ch/nh` (`Díc`→`Dích`, `Ríc`→`Rích`, `ling`→`linh`); tách `x` giữa từ thành `c` + `x` (`Dixon`→`Đích xơn`, `Galaxy`→`Ga lác xi`); bổ sung Magic-E (`a_e`/`i_e`/`o_e`) và xử lý `-es` sau silent `e` (`Fine`→`Phai`, `Blake`→`Bờ lếch`, `Grimes`→`Gờ ram`); bổ sung nhánh `â/ấ` trong `formatWGlideSyllable` (`way`→`uây`).
+  - **File**: [EnglishToVietnameseTransliterator.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/core/tts/EnglishToVietnameseTransliterator.kt)
+
+### Phase 3: Tối Ưu Hot Path & Coordinator Preload
+- [x] **TTS-PHON-R2-05**: Loại bỏ cấp phát tạm trên hot path & preload an toàn trước "Nghe thử" khi TTS đang tắt
+  - **Vai trò**: Performance & TTS Coordinator Engineer
+  - **Mô tả**: Chỉ gọi `substring` khi `candidate.caseRule != CaseRule.ANY`; đưa các `setOf(...)` trong `formatVietnameseSyllable` lên `companion object`; kích hoạt `ensureDictionaryPreloaded()` 1 lần trong `SubtitleTtsCoordinator` ngay khi `transliterateEnglishNames == true` (kể cả khi `enabled == false`) để bấm Nghe thử không parse đồng bộ trên Main Thread.
+  - **File**: [EnglishToVietnameseTransliterator.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/core/tts/EnglishToVietnameseTransliterator.kt), [SubtitleTtsCoordinator.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/core/tts/SubtitleTtsCoordinator.kt)
+
+### Phase 4: Chuẩn Hóa Chính Tả Tiếng Việt Tuyệt Đối Cho Từ Điển TSV
+- [x] **TTS-PHON-R2-06**: Sửa 11 lỗi chính tả `g/gh`, `c/k`, thiếu dấu âm tắc, 10 lỗi `-ing`/`-ic` & bổ sung thuật ngữ phim/TV vào `tts_en_vi_dict.tsv`
+  - **Vai trò**: Linguistic Data Specialist
+  - **Mô tả**: Sửa `give up`→`ghíp ắp`, `game`→`ghêm`, `gate`→`ghết`, `golden gate`→`Gôn đơn Ghết`, `gimli`→`Ghim li`, `geoffrey`→`Giép phờ ri`, `campbell`→`Kem bồ`, `hercule poirot`→`Héc kiu Poa rô`, `president`→`Pờ re di đơn`, `hong kong`→`Hồng Công`; đổi toàn bộ `-ing`/`-ic` (`King`, `Ring`, `đing`, `Ha rinh tơn`, `Phờ rinh`, `xờ pích`) sang `-inh`/`-ích`; bổ sung thuật ngữ phim/TV & tên châu Âu (`X-Men`, `T-Rex`, `Sci-Fi`, `HEVC`, `AV1`, `MP3`, `MP4`, `5G`, `1080p`, `60fps`, `Dolby Vision`, `DTS-HD`, `HDR10`, `Avengers`, `Zürich`, `Müller`, `François`, `Pokémon`, `Beyoncé`, `Chloé`, `Zoë`, `naïve` — tổng `1.153` mục, `0` vi phạm chính tả).
+  - **File**: [tts_en_vi_dict.tsv](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/assets/tts_en_vi_dict.tsv)
+
+### Phase 5: Linter Chính Tả Nghiêm Ngặt & Kiểm Chứng Toàn Diện Vòng 2
+- [x] **TTS-PHON-R2-07**: Nâng cấp Linter chính tả tiếng Việt đầy đủ, thêm 12 bộ Regression Test vòng 2 & chạy biên dịch đa biến thể
+  - **Vai trò**: QA & Verification Engineer
+  - **Mô tả**: Đã bổ sung 3 quy tắc kiểm tra vào `validateVietnamesePhonetics()` (dấu sắc/nặng bắt buộc trên âm tắc, luật `c/k`/`g/gh`/`ng/ngh`, cấm `i+c`/`i+ng`/`ê+c`/`ê+ng`/`ơ+ch`); viết regression test cho cả 12 phát hiện R2; chạy `:app:compileFullDebugKotlin :app:compilePlaystoreDebugKotlin` & `:app:testFullDebugUnitTest --rerun --tests "com.nuvio.tv.core.tts.*" --tests "com.nuvio.tv.ui.screens.player.*Tts*"` → **102/102 PASS (0 lỗi, 0 bỏ qua)**.
+  - **File**: [EnglishToVietnameseTransliteratorTest.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/test/java/com/nuvio/tv/core/tts/EnglishToVietnameseTransliteratorTest.kt), [SubtitleTtsCoordinatorLifecycleTest.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/test/java/com/nuvio/tv/core/tts/SubtitleTtsCoordinatorLifecycleTest.kt)
+
+---
+
 # Danh Sách Task - Kiểm Toán & Nâng Cấp Cơ Chế Phiên Âm TTS (Anh → Việt) (`audit-fix-tts-transliteration`)
 
 > **Kế hoạch tương ứng**: [PLAN-audit-fix-tts-transliteration.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-audit-fix-tts-transliteration.md)

@@ -98,6 +98,7 @@ class SubtitleTtsCoordinator internal constructor(
     @Volatile private var activeSpeechGen: Long = 0L
     @Volatile private var activeSpeechStartedAtMs: Long = 0L
     @Volatile private var activeSpeechEstimatedMs: Long = 0L
+    @Volatile private var hasPreloadedDictionary: Boolean = false
 
     private val _config = MutableStateFlow(SubtitleTtsConfig())
     val config: StateFlow<SubtitleTtsConfig> = _config.asStateFlow()
@@ -127,9 +128,18 @@ class SubtitleTtsCoordinator internal constructor(
                     Log.w(TAG, "Error observing player TTS settings", error)
                 }
                 .collect { updated ->
+                    if (updated.transliterateEnglishNames) {
+                        ensureDictionaryPreloaded()
+                    }
                     applyConfigUpdate(updated)
                 }
         }
+    }
+
+    private fun ensureDictionaryPreloaded() {
+        if (hasPreloadedDictionary) return
+        hasPreloadedDictionary = true
+        transliterator?.preloadAsync()
     }
 
     /**
@@ -155,7 +165,7 @@ class SubtitleTtsCoordinator internal constructor(
         val currentConfig = _config.value
         if (currentConfig.enabled) {
             if (currentConfig.transliterateEnglishNames) {
-                transliterator?.preloadAsync()
+                ensureDictionaryPreloaded()
             }
             engine.ensureInitialized(
                 allowNetworkVoiceFallback = currentConfig.allowNetworkVoiceFallback,
@@ -353,10 +363,8 @@ class SubtitleTtsCoordinator internal constructor(
         if (updated == previous) return
         _config.value = updated
 
-        if (updated.enabled && updated.transliterateEnglishNames &&
-            (!previous.enabled || !previous.transliterateEnglishNames)
-        ) {
-            transliterator?.preloadAsync()
+        if (updated.transliterateEnglishNames) {
+            ensureDictionaryPreloaded()
         }
 
         if (previous.allowNetworkVoiceFallback != updated.allowNetworkVoiceFallback ||

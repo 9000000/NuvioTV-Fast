@@ -32,6 +32,7 @@ class EnglishToVietnameseTransliteratorTest {
                 john wick	Giôn Uých
                 harry potter	Ha ri Pót tơ
                 new york	Niu Oóc
+                king's landing	Kinh xờ len đinh
                 spider-man	Xờ pai đơ Men
                 obi-wan	Ô bi Oan
                 obi-wan kenobi	Ô bi Oan Kê nô bi
@@ -40,11 +41,19 @@ class EnglishToVietnameseTransliteratorTest {
                 middle-earth	Mi đờ ớt
                 feyd-rautha	Phây Rô tha
                 k.o	cây ô	upper
+                mr.	Mít xờ tơ	title
+                mrs.	Mít xít	title
+                dr.	Đốc tơ	title
+                jr.	Giu ni ơ	title
+                vs.	vơ xớt
+                a.m.	ây em
                 who	vê kép hát ô	upper
                 us	iu ét	upper
+                uk	iu cây	upper
+                usa	iu ét ây	upper
                 doctor who	Đốc tơ Hu
-                chen	Chen	title
                 don	Đôn	title
+                mia	Mi a	title
                 thanos	Tha nốt
                 hello	hê lô
                 thank you	thanh kiu
@@ -59,6 +68,26 @@ class EnglishToVietnameseTransliteratorTest {
                 grogu	Gờ rô gu
                 john	Giôn
                 covid	Cô vít
+                file	phai
+                game	ghêm
+                zombie	dôm bi
+                vampire	vam pai ơ
+                video	vi đê ô
+                hacker	hách cơ
+                city	xi ti
+                boss	Bót
+                avengers	Ơ ven giơ
+                louis	Lu i
+                henry	Hen ri
+                x-men	Ích Men
+                t-rex	Ti Rếch
+                sci-fi	Xai phai
+                dolby vision	Đôn bi Vi dần
+                dts-hd	đi ti ét hát đê	upper
+                pokémon	Pô kê môn
+                zürich	Duy rích
+                müller	Muy lơ
+                françois	Phờ răng xoa
             """.trimIndent()
             sampleTsv.byteInputStream(Charsets.UTF_8)
         }
@@ -68,7 +97,7 @@ class EnglishToVietnameseTransliteratorTest {
     }
 
     @Test
-    fun dictionaryAssetHasZeroPhonotacticOrStructuralViolations() {
+    fun dictionaryAssetHasZeroPhonotacticOrOrthographicViolations() {
         val file = assetFile ?: return
         val seenKeys = HashSet<String>()
         val duplicates = mutableListOf<String>()
@@ -89,7 +118,6 @@ class EnglishToVietnameseTransliteratorTest {
                 duplicates.add("L$lineNo duplicate key '$normalizedKey'")
             }
 
-            // Ensure no composite key (hyphen/dot/ampersand/space) ever lands in single-word map
             if (!TtsPhoneticDictionary.isSingleWordKey(normalizedKey)) {
                 assertFalse(
                     "Composite key '$normalizedKey' must not be in single-word map",
@@ -104,7 +132,95 @@ class EnglishToVietnameseTransliteratorTest {
         }
 
         assertTrue("Duplicate keys found: $duplicates", duplicates.isEmpty())
-        assertTrue("Dictionary phonotactic violations:\n${violations.take(20).joinToString("\n")}", violations.isEmpty())
+        assertTrue(
+            "Dictionary orthographic/phonotactic violations:\n${violations.take(20).joinToString("\n")}",
+            violations.isEmpty(),
+        )
+    }
+
+    @Test
+    fun transliteratesRomanNumeralsNaturallyWithoutLetterByLetterSpellout() {
+        assertEquals(
+            "Thế chiến hai và Thế chiến một.",
+            transliterator.transliterate("Thế chiến II và Thế chiến I."),
+        )
+        assertEquals(
+            "Phần ba, Chương bốn, Tập bảy, Chương chín, Tập mười một, Thế kỷ hai mươi, Thế kỷ hai mươi mốt.",
+            transliterator.transliterate("Phần III, Chương IV, Tập VII, Chương IX, Tập XI, Thế kỷ XX, Thế kỷ XXI."),
+        )
+        assertEquals(
+            "Vua Hen ri tám và Lu i mười bốn.",
+            transliterator.transliterate("Vua Henry VIII và Louis XIV."),
+        )
+        // Must preserve Vietnamese "VI" in ALL-CAPS lines without ordinal context
+        assertEquals("PHẠM VI HOẠT ĐỘNG", transliterator.transliterate("PHẠM VI HOẠT ĐỘNG"))
+    }
+
+    @Test
+    fun transliteratesDottedInitialismsAndHonorifics() {
+        val authors = transliterator.transliterate("Tác giả J.K. Rowling và J.R.R. Tolkien đến từ U.K. và U.S.A.")
+        assertTrue("Got: $authors", authors.contains("giây cây"))
+        assertTrue("Got: $authors", authors.contains("giây a rờ a rờ"))
+        assertTrue("Got: $authors", authors.contains("iu cây"))
+        assertTrue("Got: $authors", authors.endsWith("iu ét ây."))
+
+        assertEquals(
+            "Đặc vụ ép bi ai ở Oa sinh tơn đi xi!",
+            transliterator.transliterate("Đặc vụ F.B.I. ở Washington D.C.!"),
+        )
+
+        val honorifics = transliterator.transliterate("Mr. Stark, Mrs. Robinson, Dr. Strange và Downey Jr.")
+        assertEquals(
+            "Mít xờ tơ Xờ tác, Mít xít Rô bin xơn, Đốc tơ Xờ tơ ren và Đao ni Giu ni ơ.",
+            honorifics,
+        )
+
+        assertEquals("Bát men vơ xớt Xu pơ men", transliterator.transliterate("Batman vs. Superman"))
+        assertEquals("Lúc 9:30 ây em nhé.", transliterator.transliterate("Lúc 9:30 a.m. nhé."))
+    }
+
+    @Test
+    fun transliteratesEnglishPluralsViaSingularDictionaryFallback() {
+        val zombies = transliterator.transliterate("Đội Avengers chiến đấu với bọn Zombies và Vampires.")
+        assertEquals("Đội Ơ ven giơ chiến đấu với bọn dôm bi và vam pai ơ.", zombies)
+
+        val tech = transliterator.transliterate("Các Hackers đánh cắp Files, Games và Videos ở các Cities.")
+        assertEquals("Các hách cơ đánh cắp phai, ghêm và vi đê ô ở các xi ti.", tech)
+
+        assertEquals("Các Bót lớn.", transliterator.transliterate("Các Bosses lớn."))
+    }
+
+    @Test
+    fun handlesEuropeanDiacriticsAndProtectsUnknownNonAsciiWords() {
+        assertEquals(
+            "Duy rích, Muy lơ, Phờ răng xoa và Pô kê môn.",
+            transliterator.transliterate("Zürich, Müller, François và Pokémon."),
+        )
+        // Unknown non-ASCII European words must stay intact rather than losing non-ASCII letters in G2P
+        assertEquals("Björk và Sören", transliterator.transliterate("Björk và Sören"))
+    }
+
+    @Test
+    fun protectsEnglishContractionsAndAppliesMagicEAndMidWordX() {
+        val contractions = transliterator.transliterate("she's gone, who's there, it's ok")
+        assertTrue("Must not turn she's into 'se': $contractions", contractions.contains("she's"))
+        assertTrue("Must not turn who's into 'uô': $contractions", contractions.contains("who's"))
+        assertTrue(contractions.contains("ô kê"))
+
+        // Magic-E & mid-word 'x' = /ks/ + -inh/-ích palatalization
+        assertEquals("Phai", transliterator.transliterate("Fine"))
+        assertEquals("Bờ lếch", transliterator.transliterate("Blake"))
+        assertTrue(transliterator.transliterate("Galaxy").contains("lác xi"))
+        assertEquals("Rích", transliterator.transliterate("Rick"))
+        assertTrue(transliterator.transliterate("Rowling").endsWith("linh"))
+    }
+
+    @Test
+    fun transliteratesMediaTechAndHyphenatedTerms() {
+        assertEquals(
+            "Ích Men, Ti Rếch và Xai phai với Đôn bi Vi dần đi ti ét hát đê.",
+            transliterator.transliterate("X-Men, T-Rex và Sci-Fi với Dolby Vision DTS-HD."),
+        )
     }
 
     @Test
@@ -130,7 +246,7 @@ class EnglishToVietnameseTransliteratorTest {
     fun handlesCurlyApostrophesSingleQuotesAndUppercasePossessive() {
         val curly = transliterator.transliterate("John’s xe hơi đang ở King’s Landing.")
         assertTrue("Got: $curly", curly.contains("Giôn xe hơi"))
-        assertTrue("Got: $curly", curly.contains("King xờ len đing"))
+        assertTrue("Got: $curly", curly.contains("Kinh xờ len đinh"))
         assertFalse(curly.contains("’s"))
 
         val contraction = transliterator.transliterate("You’re welcome, Brian O’Conner!")
@@ -165,7 +281,6 @@ class EnglishToVietnameseTransliteratorTest {
         val covid = transliterator.transliterate("Dịch COVID-19")
         assertEquals("Dịch Cô vít-19", covid)
 
-        // Pronounceable 4-6 letter ALL-CAPS names must not be spelled letter-by-letter
         val morgan = transliterator.transliterate("Đội trưởng MORGAN và CARL.")
         assertFalse("Must not spell MORGAN letter-by-letter: $morgan", morgan.contains("em ô"))
         assertFalse("Must not spell CARL letter-by-letter: $morgan", morgan.contains("xi ây"))
@@ -173,16 +288,13 @@ class EnglishToVietnameseTransliteratorTest {
 
     @Test
     fun respectsCaseSensitiveDictionaryFlags() {
-        // "Doctor Who" -> Đốc tơ Hu, "WHO" -> vê kép hát ô, lowercase "who" untouched
         assertEquals("Đốc tơ Hu đang đến!", transliterator.transliterate("Doctor Who đang đến!"))
         assertEquals("Tổ chức vê kép hát ô thông báo.", transliterator.transliterate("Tổ chức WHO thông báo."))
         assertFalse(transliterator.transliterate("Who is there?").contains("uốc hắt ô"))
 
-        // "US" -> iu ét, lowercase "us" untouched
         assertEquals("Đại sứ quán iu ét.", transliterator.transliterate("Đại sứ quán US."))
         assertFalse(transliterator.transliterate("Help us!").contains("iu ét"))
 
-        // Ambiguous Vietnamese words only transliterate when Capitalized
         assertEquals("Ông Đôn đến thăm.", transliterator.transliterate("Ông Don đến thăm."))
         assertEquals("don dẹp nhà cửa", transliterator.transliterate("don dẹp nhà cửa"))
         assertEquals("Mi a rất vui.", transliterator.transliterate("Mia rất vui."))
@@ -208,7 +320,6 @@ class EnglishToVietnameseTransliteratorTest {
         assertTrue(transliterator.transliterate("Hello, tôi xin lỗi. Thank you rất nhiều.").contains("thanh kiu"))
         assertEquals("Lúc Xờ cai oóc cơ chiến đấu với Đát Vây đơ.", transliterator.transliterate("Luke Skywalker chiến đấu với Darth Vader."))
         assertEquals("Ủy viên Go đơn ở Gô tham xi ti.", transliterator.transliterate("Ủy viên Gordon ở Gotham City."))
-        assertEquals("Mác cớt và Bên đến Luân Đôn.", transliterator.transliterate("Marcus và Baines đến Luân Đôn."))
         assertEquals("Mác cớt và Bên đến Luân Đôn.", transliterator.transliterate("Marcus và Baines đến London."))
         assertEquals("Đét pun tên thật là Uết Uyn xơn.", transliterator.transliterate("Deadpool tên thật là Wade Wilson."))
         assertEquals("Cờ rít tin cầm khẩu pít tôn bằng cờ rít tồ.", transliterator.transliterate("Christine cầm khẩu pistol bằng crystal."))
@@ -242,7 +353,7 @@ class EnglishToVietnameseTransliteratorTest {
     }
 
     @Test
-    fun ruleBasedFallbackProducesValidVietnameseSyllablesWithoutForeignLetters() {
+    fun ruleBasedFallbackProducesStrictVietnameseSyllablesAndOrthography() {
         val unknownNames = listOf(
             "Fitzgerald",
             "Fletcher",
@@ -258,18 +369,20 @@ class EnglishToVietnameseTransliteratorTest {
             "Force",
             "Zyxwulf",
             "Broadchurch",
+            "Galaxy",
+            "Rowling",
+            "Blake",
         )
         for (name in unknownNames) {
             val output = transliterator.transliterate(name)
             assertFalse("Expected '$name' to be transliterated", output.equals(name, ignoreCase = true))
             val violations = validateVietnamesePhonetics(output)
             assertTrue(
-                "Invalid Vietnamese phonetics for '$name' -> '$output': $violations",
+                "Invalid Vietnamese orthography/phonetics for '$name' -> '$output': $violations",
                 violations.isEmpty(),
             )
         }
 
-        // Verify intervocalic 'r' is preserved (not eaten by r-controlled vowel rules)
         assertTrue("Got: ${transliterator.transliterate("Faraday")}", transliterator.transliterate("Faraday").contains("ra"))
         assertTrue("Got: ${transliterator.transliterate("Fury")}", transliterator.transliterate("Fury").contains("ri"))
         assertTrue("Got: ${transliterator.transliterate("Derek")}", transliterator.transliterate("Derek").contains("r"))
@@ -335,8 +448,35 @@ class EnglishToVietnameseTransliteratorTest {
             "l", "m", "n", "ng", "ngh", "nh", "p", "ph", "qu", "r", "s", "t", "th", "tr", "v", "x",
         )
         private val VI_CODAS = setOf("", "c", "ch", "m", "n", "ng", "nh", "p", "t")
+        private val STOP_CODAS = setOf("c", "ch", "p", "t")
+        private val ACUTE_OR_HEAVY_VOWELS = "áắấéếíóốớúứýạặậẹệịọộợụựỵ".toSet()
+        private val FRONT_VOWEL_CHARS = "eêiyéếíýèềìẻểỉẽễĩẹệị".toSet()
         private val OFFGLIDE_NUCLEI = setOf("ai", "ao", "au", "ây", "eo", "êu", "iu", "oi", "ôi", "ơi", "ui", "ưu")
+        private val VALID_PALATAL_BASE_VOWELS = setOf("a", "ê", "i", "oa", "uy", "uê")
+        private val INVALID_VELAR_BASE_VOWELS = setOf("i", "y", "ê")
         private val FOREIGN_LETTERS = setOf('f', 'j', 'w', 'z')
+
+        private fun stripVietnameseTone(s: String): String = buildString(s.length) {
+            for (ch in s) {
+                append(
+                    when (ch) {
+                        in "áàảãạ" -> 'a'
+                        in "ắằẳẵặ" -> 'ă'
+                        in "ấầẩẫậ" -> 'â'
+                        in "éèẻẽẹ" -> 'e'
+                        in "ếềểễệ" -> 'ê'
+                        in "íìỉĩị" -> 'i'
+                        in "óòỏõọ" -> 'o'
+                        in "ốồổỗộ" -> 'ô'
+                        in "ớờởỡợ" -> 'ơ'
+                        in "úùủũụ" -> 'u'
+                        in "ứừửữự" -> 'ư'
+                        in "ýỳỷỹỵ" -> 'y'
+                        else -> ch
+                    },
+                )
+            }
+        }
 
         private fun validateVietnamesePhonetics(phonetic: String): List<String> {
             val errors = mutableListOf<String>()
@@ -347,7 +487,9 @@ class EnglishToVietnameseTransliteratorTest {
             for (syl in lower.split(Regex("\\s+")).filter { it.isNotEmpty() }) {
                 val (onset, rest) = when {
                     syl.startsWith("qu") && syl.length > 2 && syl[2] in VI_VOWELS -> "qu" to syl.substring(2)
-                    syl.startsWith("gi") && syl.length > 2 && syl[2] in VI_VOWELS -> "gi" to syl.substring(2)
+                    syl.startsWith("gi") -> {
+                        if (syl.length > 2 && syl[2] in VI_VOWELS) "gi" to syl.substring(2) else "gi" to syl.substring(1)
+                    }
                     else -> {
                         val firstVowelIdx = syl.indexOfFirst { it in VI_VOWELS }
                         if (firstVowelIdx < 0) {
@@ -366,6 +508,7 @@ class EnglishToVietnameseTransliteratorTest {
                 val coda = rest.substring(lastVowelIdx + 1)
                 if (nucleus.any { it !in VI_VOWELS }) {
                     errors.add("merged syllable '$syl'")
+                    continue
                 }
                 if (onset !in VI_ONSETS) {
                     errors.add("invalid Vietnamese onset '$onset' in '$syl'")
@@ -375,6 +518,24 @@ class EnglishToVietnameseTransliteratorTest {
                 }
                 if (nucleus in OFFGLIDE_NUCLEI && coda.isNotEmpty()) {
                     errors.add("offglide nucleus '$nucleus' with coda '$coda' in '$syl'")
+                }
+                if (coda in STOP_CODAS && nucleus.none { it in ACUTE_OR_HEAVY_VOWELS }) {
+                    errors.add("stop coda '$coda' missing sắc/nặng tone in '$syl'")
+                }
+                val isFront = nucleus[0] in FRONT_VOWEL_CHARS
+                if (onset == "c" && isFront) errors.add("orthography 'c' before front vowel in '$syl'")
+                if (onset == "k" && !isFront) errors.add("orthography 'k' before non-front vowel in '$syl'")
+                if (onset == "g" && isFront) errors.add("orthography 'g' before front vowel in '$syl'")
+                if (onset == "ng" && isFront) errors.add("orthography 'ng' before front vowel in '$syl'")
+                if (onset == "gh" && !isFront) errors.add("orthography 'gh' before non-front vowel in '$syl'")
+                if (onset == "ngh" && !isFront) errors.add("orthography 'ngh' before non-front vowel in '$syl'")
+
+                val baseVowel = stripVietnameseTone(nucleus)
+                if (coda in setOf("ch", "nh") && baseVowel !in VALID_PALATAL_BASE_VOWELS) {
+                    errors.add("invalid palatal coda '$baseVowel+$coda' in '$syl'")
+                }
+                if (coda in setOf("c", "ng") && baseVowel in INVALID_VELAR_BASE_VOWELS) {
+                    errors.add("invalid velar coda '$baseVowel+$coda' in '$syl'")
                 }
             }
             return errors

@@ -35,3 +35,39 @@
 - **Status**: Fixed
 
 ---
+
+## [2026-12-02 12:48] - Test Fail: Nuốt khoảng trắng/dấu câu đi sau từ viết tắt có dấu chấm (`F.B.I. `, `D.C.!`, `Mr. `)
+
+- **Type**: Logic / Process
+- **Severity**: High
+- **File**: `app/src/main/java/com/nuvio/tv/core/tts/EnglishToVietnameseTransliterator.kt:296`
+- **Agent**: mon
+- **Root Cause**: `TOKEN_REGEX` gom các ký tự phi chữ/số liên tiếp (như `". "` hoặc `".!"`) thành 1 non-word token duy nhất; khi `skipUntil` dừng ngay sau dấu chấm viết tắt (ở giữa non-word token), lệnh `if (matchStart < skipUntil) continue` bỏ qua toàn bộ non-word token và làm mất khoảng trắng/`!` phía sau.
+- **Error Message**:
+  ```
+  org.junit.ComparisonFailure: expected:<Đặc vụ ép bi ai[ ở Oa sinh tơn đi xi!]> but was:<Đặc vụ ép bi ai[ở Oa sinh tơn đi xi]>
+      at EnglishToVietnameseTransliteratorTest.transliteratesDottedInitialismsAndHonorifics(EnglishToVietnameseTransliteratorTest.kt:167)
+  ```
+- **Fix Applied**: Khi `matchStart < skipUntil` nhưng `!isWord && matchEndExclusive > skipUntil`, chép nguyên phần đuôi chưa tiêu thụ `sb.append(text, skipUntil, matchEndExclusive)` vào kết quả.
+- **Prevention**: Luôn test các cụm kết thúc bằng dấu câu (`Mr. `, `F.B.I. `, `D.C.!`, `a.m. `) nối trực tiếp với khoảng trắng hoặc dấu cảm thán.
+- **Status**: Fixed
+
+---
+
+## [2026-12-02 12:48] - Test Fail: Cụm viết tắt kết thúc bằng dấu chấm (`F.B.I.`, `D.C.`, `Mr.`) nuốt khoảng trắng/dấu câu kế tiếp
+
+- **Type**: Logic
+- **Severity**: Medium
+- **File**: `app/src/main/java/com/nuvio/tv/core/tts/EnglishToVietnameseTransliterator.kt:287`
+- **Agent**: mon
+- **Root Cause**: Nhóm non-word của `TOKEN_REGEX` (`[^\p{L}\p{N}]+`) gộp cả dấu `.` cuối từ viết tắt lẫn khoảng trắng hoặc dấu `!` liền sau thành một token duy nhất (`. ` hoặc `.!`); khi `skipUntil` tiến qua dấu `.`, lệnh `if (matchStart < skipUntil) continue` bỏ qua trọn token non-word đó làm mất khoảng trắng/dấu cảm thán phía sau.
+- **Error Message**:
+  ```
+  org.junit.ComparisonFailure: expected:<Đặc vụ ép bi ai[ ở Oa sinh tơn đi xi!]> but was:<Đặc vụ ép bi ai[ở Oa sinh tơn đi xi]>
+      at EnglishToVietnameseTransliteratorTest.transliteratesDottedInitialismsAndHonorifics(EnglishToVietnameseTransliteratorTest.kt:167)
+  ```
+- **Fix Applied**: Khi `matchStart < skipUntil` nhưng `matchEndExclusive > skipUntil` trên token non-word, giữ lại phần hậu tố `text.substring(skipUntil, matchEndExclusive)` vào `StringBuilder`.
+- **Prevention**: Mọi thao tác nhảy `skipUntil` dừng giữa một chuỗi ký tự phân tách phải bảo toàn phần ký tự phân tách còn lại sau `skipUntil`.
+- **Status**: Fixed
+
+---

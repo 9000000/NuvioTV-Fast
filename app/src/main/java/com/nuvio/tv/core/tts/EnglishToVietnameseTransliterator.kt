@@ -5,9 +5,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Transliterates English words, acronyms, and character/place names into Vietnamese phonetic
- * text so Google TTS with a Vietnamese voice (`vi-VN`) pronounces them naturally without needing
- * voice switching or causing audio stutter/latency.
+ * Transliterates English words, acronyms, Roman numerals, dotted initialisms, honorifics, and
+ * character/place names into Vietnamese phonetic text so Google TTS with a Vietnamese voice
+ * (`vi-VN`) pronounces them naturally without voice switching or audio stutter/latency.
  */
 @Singleton
 class EnglishToVietnameseTransliterator internal constructor(
@@ -43,16 +43,24 @@ class EnglishToVietnameseTransliterator internal constructor(
         val value: String,
     )
 
+    private data class PhraseMatchResult(
+        val endIndex: Int,
+        val endsWithDot: Boolean,
+    )
+
     companion object {
         private const val MIN_ALL_CAPS_SENTENCE_WORDS = 2
         private const val ALL_CAPS_NUMERATOR = 10
         private const val ALL_CAPS_THRESHOLD = 8
         private const val MIN_ACRONYM_LENGTH = 2
         private const val MAX_CONSONANT_ACRONYM_LENGTH = 5
+        private const val MAX_DOTTED_INITIALISM_LETTERS = 6
         private const val MAX_SHORT_ACRONYM_LENGTH = 3
         private const val FOUR_LETTER_ACRONYM_LENGTH = 4
         private const val MIN_PROPER_NAME_LENGTH = 3
         private const val MIN_MULTISYLLABLE_NAME_LENGTH = 4
+        private const val MIN_PLURAL_LOOKUP_LENGTH = 4
+        private const val MIN_ES_PLURAL_LENGTH = 5
         private const val MIN_SILENT_E_STEM_LENGTH = 4
 
         /**
@@ -69,8 +77,14 @@ class EnglishToVietnameseTransliterator internal constructor(
             RegexOption.IGNORE_CASE,
         )
 
+        /** Valid Roman numerals from II up to XXXIX so they are never spelled letter-by-letter. */
+        private val ROMAN_NUMERAL_REGEX = Regex("^(?:X{0,3})(?:IX|IV|V?I{0,3})$")
+
         private fun isWordBoundaryChar(ch: Char): Boolean =
             ch == '_' || Character.isLetterOrDigit(ch)
+
+        private fun isAsciiLetter(ch: Char): Boolean =
+            ch in 'A'..'Z' || ch in 'a'..'z'
 
         /**
          * Common non-diacritic Vietnamese words (including valid `oo` words and common ALL-CAPS
@@ -113,17 +127,45 @@ class EnglishToVietnameseTransliterator internal constructor(
             "vietnam", "hanoi", "saigon", "danang",
         )
 
+        /** Contractions ending in `'s` (`is`/`has`/`us`) that must not be stripped as possessives. */
+        private val ENGLISH_S_CONTRACTIONS: Set<String> = setOf(
+            "he's", "she's", "it's", "that's", "what's", "who's",
+            "where's", "there's", "here's", "let's", "how's", "when's", "why's",
+        )
+
+        /** Preceding words that establish an ordinal/regnal context for Roman numerals (`I`, `V`, `VI`, `X`). */
+        private val ORDINAL_CONTEXT_WORDS: Set<String> = setOf(
+            "chiến", "tranh", "phần", "chương", "tập", "mùa", "kỷ", "kỉ",
+            "vua", "hoàng", "đế", "hạng", "cấp", "loại", "nhóm", "khu", "quận", "đai", "tầng", "lần",
+            "war", "wars", "part", "chapter", "episode", "season", "phase", "act", "mark",
+            "henry", "louis", "edward", "george", "charles", "richard", "philip", "elizabeth",
+            "pope", "john", "paul", "leo", "rocky", "rambo", "creed", "apollo",
+        )
+
+        /** Roman numerals that never collide with everyday English or Vietnamese words. */
+        private val UNAMBIGUOUS_ROMAN_NUMERALS: Map<String, String> = mapOf(
+            "II" to "hai", "III" to "ba", "IV" to "bốn",
+            "VII" to "bảy", "VIII" to "tám", "IX" to "chín",
+            "XI" to "mười một", "XII" to "mười hai", "XIII" to "mười ba",
+            "XIV" to "mười bốn", "XV" to "mười lăm", "XVI" to "mười sáu",
+            "XVII" to "mười bảy", "XVIII" to "mười tám", "XIX" to "mười chín",
+            "XX" to "hai mươi", "XXI" to "hai mươi mốt", "XXII" to "hai mươi hai",
+            "XXIII" to "hai mươi ba", "XXIV" to "hai mươi tư", "XXV" to "hai mươi lăm",
+        )
+
+        /** Roman numerals (`I`, `V`, `VI`, `X`) converted only after [ORDINAL_CONTEXT_WORDS]. */
+        private val CONTEXT_ONLY_ROMAN_NUMERALS: Map<String, String> = mapOf(
+            "I" to "một", "V" to "năm", "VI" to "sáu", "X" to "mười",
+        )
+
         /** Word-final consonants that never occur at the end of a native Vietnamese word. */
         private val NON_VIETNAMESE_FINAL_CHARS = setOf('b', 'd', 'k', 'l', 'r', 's', 'v', 'x')
+
+        private val SILENT_E_SIBILANTS = setOf('s', 'x', 'z')
 
         /** Letters that do not exist in the Vietnamese alphabet. */
         private val ENGLISH_EXCLUSIVE_CHARS = charArrayOf('j', 'w', 'z', 'f')
 
-        /**
-         * Letter combinations that never occur in standard native Vietnamese orthography, used as
-         * a safe signal that a token is foreign. Vietnamese `oo` loanwords (`boong`, `xoong`, ...)
-         * are explicitly protected via [VIETNAMESE_STOP_WORDS].
-         */
         private val ENGLISH_ONLY_CLUSTERS: Array<String> = arrayOf(
             "tion", "sion", "ight", "ough",
             "sh", "ck", "wh", "wr", "kn", "ee", "ea", "oo", "ou", "ow",
@@ -131,7 +173,7 @@ class EnglishToVietnameseTransliterator internal constructor(
             "sl", "sp", "st", "sk", "sm", "sn", "sw", "tw", "dw",
         )
 
-        private val ENGLISH_VOWELS = setOf('a', 'e', 'i', 'o', 'u', 'y')
+        private val ENGLISH_VOWELS = setOf('a', 'e', 'ê', 'i', 'o', 'u', 'y')
 
         private val SUFFIX_RULES: List<Pair<String, String>> = listOf(
             "tious" to "sớt", "cious" to "sớt", "tion" to "sần", "sion" to "sần",
@@ -170,6 +212,9 @@ class EnglishToVietnameseTransliterator internal constructor(
         )
 
         private val STOP_CODAS: Set<String> = setOf("c", "ch", "p", "t")
+        private val PALATAL_CODA_VOWELS: Set<String> = setOf("a", "ê", "i")
+        private val T_FALLBACK_VOWELS: Set<String> = setOf("ơ", "e", "o", "ô", "u", "ư")
+        private val VELAR_TO_PALATAL_VOWELS: Set<String> = setOf("i", "ê")
 
         private val ACUTE_VOWEL_MAP: Map<Char, Char> = mapOf(
             'a' to 'á', 'ă' to 'ắ', 'â' to 'ấ', 'e' to 'é', 'ê' to 'ế',
@@ -222,9 +267,9 @@ class EnglishToVietnameseTransliterator internal constructor(
     }
 
     /**
-     * Transliterates [text] by identifying multi-word/hyphenated English names and phrases,
-     * dictionary matches, true acronyms, and unknown foreign proper names while preserving URLs,
-     * emails, punctuation, and Vietnamese words (including ALL-CAPS and diacritic-less lines).
+     * Transliterates [text] by identifying multi-word/hyphenated phrases, dotted initialisms,
+     * honorifics, dictionary matches (with English plural fallback), Roman numerals, true acronyms,
+     * and unknown ASCII proper names while preserving URLs, emails, and Vietnamese text.
      */
     fun transliterate(text: String): String {
         if (text.isBlank()) return text
@@ -237,11 +282,19 @@ class EnglishToVietnameseTransliterator internal constructor(
         val sb = StringBuilder(text.length + 32)
         var skipUntil = 0
         var protectedIdx = 0
+        var lastWordLower = ""
 
         for (match in TOKEN_REGEX.findAll(text)) {
             val matchStart = match.range.first
             val matchEndExclusive = match.range.last + 1
-            if (matchStart < skipUntil) continue
+            val isWord = match.groups[1] != null
+            if (matchStart < skipUntil) {
+                if (!isWord && matchEndExclusive > skipUntil) {
+                    sb.append(text, skipUntil, matchEndExclusive)
+                    skipUntil = matchEndExclusive
+                }
+                continue
+            }
 
             while (protectedIdx < protectedSpans.size && protectedSpans[protectedIdx].last < matchStart) {
                 protectedIdx++
@@ -251,18 +304,18 @@ class EnglishToVietnameseTransliterator internal constructor(
                 if (matchStart in span) {
                     sb.append(text, matchStart, span.last + 1)
                     skipUntil = span.last + 1
+                    lastWordLower = ""
                     continue
                 }
             }
 
             val token = match.value
-            val isWord = match.groups[1] != null
             if (!isWord) {
                 sb.append(token)
                 continue
             }
 
-            val phraseEnd = tryAppendMatchedPhrase(
+            val phraseMatch = tryAppendMatchedPhrase(
                 text = text,
                 matchStart = matchStart,
                 token = token,
@@ -270,16 +323,46 @@ class EnglishToVietnameseTransliterator internal constructor(
                 sentenceContext = sentenceContext,
                 out = sb,
             )
-            if (phraseEnd >= 0) {
-                skipUntil = consumeTrailingPossessive(text, phraseEnd)
+            if (phraseMatch != null) {
+                val endIdx = phraseMatch.endIndex
+                skipUntil = if (phraseMatch.endsWithDot && endIdx == text.length) {
+                    // Keep sentence-final period when a dotted abbreviation ends the entire line.
+                    endIdx - 1
+                } else {
+                    consumeTrailingPossessive(text, endIdx)
+                }
+                lastWordLower = extractLastWordLower(text, matchStart, endIdx)
                 continue
             }
 
-            sb.append(transliterateSingleToken(token, words, sentenceContext))
+            val dottedEnd = tryAppendDottedInitialism(
+                text = text,
+                matchStart = matchStart,
+                token = token,
+                dictionaryWords = words,
+                sentenceContext = sentenceContext,
+                out = sb,
+            )
+            if (dottedEnd >= 0) {
+                skipUntil = dottedEnd
+                lastWordLower = ""
+                continue
+            }
+
+            sb.append(transliterateSingleToken(token, words, sentenceContext, lastWordLower))
+            lastWordLower = normalizeLookupToken(stripPossessiveSuffix(token))
             skipUntil = matchEndExclusive
         }
 
         return sb.toString()
+    }
+
+    private fun extractLastWordLower(text: String, start: Int, endExclusive: Int): String {
+        var i = endExclusive - 1
+        while (i >= start && !text[i].isLetterOrDigit()) i--
+        val wordEnd = i + 1
+        while (i >= start && text[i].isLetterOrDigit()) i--
+        return if (i + 1 < wordEnd) text.substring(i + 1, wordEnd).lowercase(Locale.ROOT) else ""
     }
 
     private fun analyzeSentenceContext(text: String): SentenceContext {
@@ -340,24 +423,79 @@ class EnglishToVietnameseTransliterator internal constructor(
         phrasesByFirstWord: Map<String, List<TtsPhoneticDictionary.PhraseEntry>>,
         sentenceContext: SentenceContext,
         out: StringBuilder,
-    ): Int {
-        if (phrasesByFirstWord.isEmpty()) return -1
-        if (matchStart > 0 && isWordBoundaryChar(text[matchStart - 1])) return -1
+    ): PhraseMatchResult? {
+        if (phrasesByFirstWord.isEmpty()) return null
+        if (matchStart > 0 && isWordBoundaryChar(text[matchStart - 1])) return null
 
         val normalizedFirst = normalizeLookupToken(token)
-        val candidates = phrasesByFirstWord[normalizedFirst] ?: return -1
+        val candidates = phrasesByFirstWord[normalizedFirst] ?: return null
 
         for (candidate in candidates) {
             val endIndex = matchPhraseAt(text, matchStart, candidate.rawKey)
             if (endIndex < 0) continue
-            val matchedSlice = text.substring(matchStart, endIndex)
-            if (!candidate.caseRule.matches(matchedSlice, sentenceContext.isAllCapsVietnameseSentence)) {
-                continue
+            if (candidate.caseRule != TtsPhoneticDictionary.CaseRule.ANY) {
+                val matchedSlice = text.substring(matchStart, endIndex)
+                if (!candidate.caseRule.matches(matchedSlice, sentenceContext.isAllCapsVietnameseSentence)) {
+                    continue
+                }
             }
             out.append(candidate.phonetic)
-            return endIndex
+            return PhraseMatchResult(
+                endIndex = endIndex,
+                endsWithDot = candidate.rawKey.endsWith('.'),
+            )
         }
-        return -1
+        return null
+    }
+
+    /**
+     * Recognizes dotted uppercase initialisms such as `F.B.I.`, `U.S.A.`, `U.K.`, `D.C.`,
+     * `J.K.`, and `J.R.R.` without matching hostnames like `A.B.com`.
+     */
+    private fun tryAppendDottedInitialism(
+        text: String,
+        matchStart: Int,
+        token: String,
+        dictionaryWords: Map<String, TtsPhoneticDictionary.WordEntry>,
+        sentenceContext: SentenceContext,
+        out: StringBuilder,
+    ): Int {
+        if (token.length != 1 || token[0] !in 'A'..'Z') return -1
+        if (matchStart > 0 && isWordBoundaryChar(text[matchStart - 1])) return -1
+
+        val letters = StringBuilder(MAX_DOTTED_INITIALISM_LETTERS)
+        letters.append(token[0])
+        var idx = matchStart + 1
+        val len = text.length
+
+        while (idx + 1 < len && text[idx] == '.' && text[idx + 1] in 'A'..'Z') {
+            if (letters.length >= MAX_DOTTED_INITIALISM_LETTERS) return -1
+            letters.append(text[idx + 1])
+            idx += 2
+        }
+
+        if (letters.length < MIN_ACRONYM_LENGTH) return -1
+
+        var hasTrailingDot = false
+        if (idx < len && text[idx] == '.') {
+            hasTrailingDot = true
+            idx++
+        }
+
+        // Reject domain-like continuations such as "A.B.com"
+        if (idx < len && isWordBoundaryChar(text[idx])) return -1
+
+        val upperKey = letters.toString()
+        val lowerKey = upperKey.lowercase(Locale.ROOT)
+        val dictEntry = dictionaryWords[lowerKey]
+        if (dictEntry != null && dictEntry.caseRule.matches(upperKey, sentenceContext.isAllCapsVietnameseSentence)) {
+            out.append(dictEntry.phonetic)
+        } else {
+            out.append(upperKey.map { ACRONYM_SPELLOUT[it] ?: it.toString() }.joinToString(" "))
+        }
+
+        // Preserve a sentence-final period when the dotted initialism ends the entire line.
+        return if (hasTrailingDot && idx == len) idx - 1 else idx
     }
 
     private fun matchPhraseAt(text: String, startIndex: Int, rawKey: String): Int {
@@ -411,32 +549,51 @@ class EnglishToVietnameseTransliterator internal constructor(
         token: String,
         dictionaryWords: Map<String, TtsPhoneticDictionary.WordEntry>,
         sentenceContext: SentenceContext,
+        lastWordLower: String,
     ): String {
-        if (token.any { it in VIETNAMESE_SPECIFIC_CHARS }) {
-            return token
-        }
-
-        // Possessive 's / ’s / 'S (e.g. John's, John’s, JOHN'S): transliterate base name only.
         val baseToken = stripPossessiveSuffix(token)
         val lowerBase = normalizeLookupToken(baseToken)
 
-        // 1. Direct dictionary match respecting entry case rules (ANY / UPPER_ONLY / CAPITALIZED_ONLY).
+        // 1. Direct dictionary match (runs before Vietnamese diacritic exit so curated loanwords
+        //    such as "pokémon", "beyoncé", "zürich" match directly).
         val dictEntry = dictionaryWords[lowerBase]
         if (dictEntry != null && dictEntry.caseRule.matches(baseToken, sentenceContext.isAllCapsVietnameseSentence)) {
             return dictEntry.phonetic
         }
 
-        // 2. Known Vietnamese stop word: leave untouched.
+        // 1b. English plural singular-fallback (-s / -es / -ies) for curated dictionary words.
+        val pluralPhonetic = lookupPluralSingularFallback(
+            baseToken = baseToken,
+            lowerBase = lowerBase,
+            dictionaryWords = dictionaryWords,
+            isAllCapsVietnameseSentence = sentenceContext.isAllCapsVietnameseSentence,
+        )
+        if (pluralPhonetic != null) {
+            return pluralPhonetic
+        }
+
+        // Native Vietnamese accented words exit immediately.
+        if (token.any { it in VIETNAMESE_SPECIFIC_CHARS }) {
+            return token
+        }
+
+        // 2. Roman numerals (e.g. "Thế chiến II", "Chương IV", "Thế kỷ XX", "Henry VIII").
+        val romanReading = tryResolveRomanNumeral(baseToken, lastWordLower, sentenceContext)
+        if (romanReading != null) {
+            return romanReading
+        }
+
+        // 3. Known Vietnamese stop word: leave untouched.
         if (VIETNAMESE_STOP_WORDS.contains(lowerBase)) {
             return token
         }
 
-        // 3. True initialism / acronym match guarded against ALL-CAPS Vietnamese & pronounceable words.
+        // 4. True initialism / acronym match guarded against Roman numerals & ALL-CAPS Vietnamese.
         if (shouldSpellOutAcronym(baseToken, sentenceContext)) {
             return baseToken.map { ACRONYM_SPELLOUT[it] ?: it.toString() }.joinToString(" ")
         }
 
-        // 4. Fallback context-aware G2P syllabification for unknown English proper names.
+        // 5. Fallback context-aware G2P syllabification for unknown ASCII proper names.
         if (isLikelyEnglishProperName(baseToken, sentenceContext)) {
             val transliterated = applyRuleBasedPhonetics(baseToken)
             if (transliterated.isNotBlank() && !transliterated.equals(baseToken, ignoreCase = true)) {
@@ -447,21 +604,77 @@ class EnglishToVietnameseTransliterator internal constructor(
         return token
     }
 
+    private fun lookupPluralSingularFallback(
+        baseToken: String,
+        lowerBase: String,
+        dictionaryWords: Map<String, TtsPhoneticDictionary.WordEntry>,
+        isAllCapsVietnameseSentence: Boolean,
+    ): String? {
+        if (lowerBase.length < MIN_PLURAL_LOOKUP_LENGTH || !lowerBase.endsWith('s')) return null
+        if (lowerBase.endsWith("ss") || lowerBase.endsWith("us") || lowerBase.endsWith("is")) return null
+
+        if (lowerBase.length >= MIN_ES_PLURAL_LENGTH && lowerBase.endsWith("ies")) {
+            val iesCandidate = lowerBase.substring(0, lowerBase.length - 3) + "y"
+            matchSingularCandidate(iesCandidate, baseToken, dictionaryWords, isAllCapsVietnameseSentence)
+                ?.let { return it }
+        }
+
+        val sCandidate = lowerBase.substring(0, lowerBase.length - 1)
+        matchSingularCandidate(sCandidate, baseToken, dictionaryWords, isAllCapsVietnameseSentence)
+            ?.let { return it }
+
+        if (lowerBase.length >= MIN_ES_PLURAL_LENGTH && lowerBase.endsWith("es")) {
+            val esCandidate = lowerBase.substring(0, lowerBase.length - 2)
+            matchSingularCandidate(esCandidate, baseToken, dictionaryWords, isAllCapsVietnameseSentence)
+                ?.let { return it }
+        }
+
+        return null
+    }
+
+    private fun matchSingularCandidate(
+        candidateKey: String,
+        sourceToken: String,
+        dictionaryWords: Map<String, TtsPhoneticDictionary.WordEntry>,
+        isAllCapsVietnameseSentence: Boolean,
+    ): String? {
+        val entry = dictionaryWords[candidateKey] ?: return null
+        if (entry.caseRule == TtsPhoneticDictionary.CaseRule.UPPER_ONLY) return null
+        return if (entry.caseRule.matches(sourceToken, isAllCapsVietnameseSentence)) entry.phonetic else null
+    }
+
+    private fun tryResolveRomanNumeral(
+        baseToken: String,
+        lastWordLower: String,
+        sentenceContext: SentenceContext,
+    ): String? {
+        if (baseToken.isEmpty() || !baseToken.all { it == 'I' || it == 'V' || it == 'X' }) return null
+        val hasOrdinalContext = lastWordLower in ORDINAL_CONTEXT_WORDS
+        if (hasOrdinalContext) {
+            CONTEXT_ONLY_ROMAN_NUMERALS[baseToken]?.let { return it }
+            UNAMBIGUOUS_ROMAN_NUMERALS[baseToken]?.let { return it }
+        }
+        if (!sentenceContext.isAllCapsVietnameseSentence) {
+            UNAMBIGUOUS_ROMAN_NUMERALS[baseToken]?.let { return it }
+        }
+        return null
+    }
+
     private fun stripPossessiveSuffix(token: String): String {
         if (token.length <= 2) return token
         val quote = token[token.length - 2]
         val suffix = token[token.length - 1]
-        return if ((quote == '\'' || quote == '’') && (suffix == 's' || suffix == 'S')) {
-            token.substring(0, token.length - 2)
-        } else {
-            token
-        }
+        if ((quote != '\'' && quote != '’') || (suffix != 's' && suffix != 'S')) return token
+        val normalized = token.replace('’', '\'').lowercase(Locale.ROOT)
+        if (normalized in ENGLISH_S_CONTRACTIONS) return token
+        return token.substring(0, token.length - 2)
     }
 
     private fun shouldSpellOutAcronym(baseToken: String, sentenceContext: SentenceContext): Boolean {
         val len = baseToken.length
         if (len !in MIN_ACRONYM_LENGTH..MAX_CONSONANT_ACRONYM_LENGTH) return false
         if (!baseToken.all { it in 'A'..'Z' }) return false
+        if (ROMAN_NUMERAL_REGEX.matches(baseToken)) return false
 
         val hasAnyVowel = baseToken.any { it == 'A' || it == 'E' || it == 'I' || it == 'O' || it == 'U' || it == 'Y' }
         // Consonant-only tokens (KGB, BBC, CNN, HDR, MPV, VPN, CCTV, LGBT) cannot be Vietnamese words.
@@ -496,14 +709,13 @@ class EnglishToVietnameseTransliterator internal constructor(
 
     private fun isLikelyEnglishProperName(token: String, sentenceContext: SentenceContext): Boolean {
         if (token.length < MIN_PROPER_NAME_LENGTH) return false
-        if (!token.all { it.isLetter() }) return false
+        // Restrict G2P strictly to ASCII Latin letters so European diacritics (Müller, François,
+        // Zoë, Naïve) are never corrupted as unknown consonants.
+        if (!token.all(::isAsciiLetter)) return false
         val lower = token.lowercase(Locale.ROOT)
         if (VIETNAMESE_STOP_WORDS.contains(lower)) return false
         if (hasEnglishExclusiveLetter(lower) || hasEnglishOnlyCluster(lower)) return true
 
-        // Vietnamese words are strictly monosyllabic (one contiguous vowel cluster) and never end
-        // in b/d/k/l/r/s/v/x. For capitalized proper nouns (outside ALL-CAPS Vietnamese lines),
-        // multi-syllable tokens like "Derek", "Leonard", "Baratheon", "Meredith" are safely foreign.
         if (token.length >= MIN_MULTISYLLABLE_NAME_LENGTH &&
             token.first().isUpperCase() &&
             !sentenceContext.isAllCapsVietnameseSentence
@@ -543,8 +755,8 @@ class EnglishToVietnameseTransliterator internal constructor(
         ENGLISH_ONLY_CLUSTERS.any { lower.contains(it) }
 
     /**
-     * Context-aware grapheme-to-phoneme fallback with Vietnamese syllabification so unknown names
-     * become space-separated Vietnamese-phonotactic syllables rather than unpronounceable blobs.
+     * Context-aware grapheme-to-phoneme fallback with Magic-E vowel lengthening and Vietnamese
+     * syllabification so unknown names become clean Vietnamese syllables.
      */
     private fun applyRuleBasedPhonetics(name: String): String {
         val lower = name.lowercase(Locale.ROOT)
@@ -561,24 +773,26 @@ class EnglishToVietnameseTransliterator internal constructor(
             }
         }
 
+        // Normalize plural/surname "-es" after a silent-e stem (e.g. Grimes, Miles, Gates, Bates)
+        if (!matchedSuffix &&
+            stem.length >= MIN_ES_PLURAL_LENGTH &&
+            stem.endsWith("es") &&
+            stem[stem.length - 3] !in ENGLISH_VOWELS &&
+            stem[stem.length - 3] !in SILENT_E_SIBILANTS &&
+            !stem.endsWith("ches") &&
+            !stem.endsWith("shes") &&
+            stem.substring(0, stem.length - 2).any { it in ENGLISH_VOWELS }
+        ) {
+            stem = stem.substring(0, stem.length - 1)
+        }
+
         if (!matchedSuffix &&
             stem.length >= MIN_SILENT_E_STEM_LENGTH &&
             stem.endsWith('e') &&
             stem[stem.length - 2] !in ENGLISH_VOWELS &&
             stem.substring(0, stem.length - 1).any { it in ENGLISH_VOWELS }
         ) {
-            stem = when {
-                stem.endsWith("ce") -> stem.substring(0, stem.length - 2) + "s"
-                stem.endsWith("dge") -> {
-                    tailSyllables.add(0, "giơ")
-                    stem.substring(0, stem.length - 3)
-                }
-                stem.endsWith("ge") -> {
-                    tailSyllables.add(0, "giơ")
-                    stem.substring(0, stem.length - 2)
-                }
-                else -> stem.substring(0, stem.length - 1)
-            }
+            stem = stripSilentEWithMagicVowel(stem, tailSyllables)
         }
 
         val units = tokenizePhoneticUnits(stem)
@@ -593,8 +807,42 @@ class EnglishToVietnameseTransliterator internal constructor(
         }
     }
 
+    private fun stripSilentEWithMagicVowel(stem: String, tailSyllables: MutableList<String>): String {
+        when {
+            stem.endsWith("ce") -> return rewriteMagicEVowel(stem.substring(0, stem.length - 2)) + "s"
+            stem.endsWith("dge") -> {
+                tailSyllables.add(0, "giơ")
+                return stem.substring(0, stem.length - 3)
+            }
+            stem.endsWith("ge") -> {
+                tailSyllables.add(0, "giơ")
+                return rewriteMagicEVowel(stem.substring(0, stem.length - 2))
+            }
+        }
+        return rewriteMagicEVowel(stem.substring(0, stem.length - 1))
+    }
+
+    /** Lengthens `V + C` stems originally followed by silent `e` (`fine -> phai`, `blake -> bờ lếch`). */
+    private fun rewriteMagicEVowel(withoutE: String): String {
+        val len = withoutE.length
+        if (len < 2) return withoutE
+        val lastCons = withoutE[len - 1]
+        val vowel = withoutE[len - 2]
+        if (lastCons in ENGLISH_VOWELS || vowel !in "aio") return withoutE
+        if (len >= 3 && withoutE[len - 3] in ENGLISH_VOWELS) return withoutE
+
+        val prefix = withoutE.substring(0, len - 2)
+        val longVowel = when (vowel) {
+            'a' -> "ê"
+            'i' -> "ai"
+            'o' -> "oa"
+            else -> vowel.toString()
+        }
+        return "$prefix$longVowel$lastCons"
+    }
+
     private fun tokenizePhoneticUnits(stem: String): List<PhoneticUnit> {
-        val units = ArrayList<PhoneticUnit>(stem.length)
+        val units = ArrayList<PhoneticUnit>(stem.length + 2)
         var i = 0
         val n = stem.length
 
@@ -646,6 +894,14 @@ class EnglishToVietnameseTransliterator internal constructor(
                     }
                     units.add(PhoneticUnit(isVowel = true, value = vowelVal))
                 }
+                i++
+                continue
+            }
+
+            // Intervocalic/prevocalic 'x' represents /ks/ (e.g. Dixon -> Đích xơn, Galaxy -> Ga lác xi).
+            if (ch == 'x' && i > 0 && i + 1 < n && stem[i + 1] in ENGLISH_VOWELS) {
+                appendConsonantUnit(units, "c")
+                appendConsonantUnit(units, "x")
                 i++
                 continue
             }
@@ -784,11 +1040,16 @@ class EnglishToVietnameseTransliterator internal constructor(
         var vowel = if (rawVowel == "o" && rawCoda.isEmpty()) "ô" else rawVowel
         var coda = if (vowel in OFFGLIDE_VOWELS) "" else rawCoda
 
-        if (coda == "ch" && vowel !in setOf("a", "ê", "i")) {
-            coda = if (vowel in setOf("ơ", "e", "o", "ô", "u", "ư")) "t" else "c"
+        if (coda == "ch" && vowel !in PALATAL_CODA_VOWELS) {
+            coda = if (vowel in T_FALLBACK_VOWELS) "t" else "c"
         }
-        if (coda == "nh" && vowel !in setOf("a", "ê", "i")) {
+        if (coda == "nh" && vowel !in PALATAL_CODA_VOWELS) {
             coda = "n"
+        }
+        // Standard Vietnamese palatalizes final -c / -ng after front vowels i / ê (-ích, -inh, -ếch, -ênh).
+        if (vowel in VELAR_TO_PALATAL_VOWELS) {
+            if (coda == "c") coda = "ch"
+            if (coda == "ng") coda = "nh"
         }
         if (coda in STOP_CODAS) {
             vowel = applyAcuteTone(vowel)
@@ -821,6 +1082,8 @@ class EnglishToVietnameseTransliterator internal constructor(
         return when {
             vowel.startsWith('a') || vowel.startsWith('á') ->
                 if (isStop) "oá$coda" else "oa${vowel.drop(1)}$coda"
+            vowel.startsWith('â') || vowel.startsWith('ấ') ->
+                "u$vowel$coda"
             vowel.startsWith('e') || vowel.startsWith('é') ->
                 if (isStop) "oé$coda" else "oe${vowel.drop(1)}$coda"
             vowel.startsWith('i') || vowel.startsWith('í') ->

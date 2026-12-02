@@ -19,7 +19,7 @@ dustin henderson	Đát xờ tin Hen đơ xơn
 hermione granger	Hơ mai ơ ni Gờ rên giơ
 michael corleone	Mai cồ Co le ô nê
 mike ehrmantraut	Mai Ơ mừn trao
-steve harrington	Xờ tiu Ha ring tơn
+steve harrington	Xờ tiu Ha rinh tơn
 tyrion lannister	Ti ri ân Lan ni xờ tơ
 brooklyn bridge	Bờ rúc lin Bờ rích
 captain america	Cáp tơn A me ri ca
@@ -33,16 +33,16 @@ doctor strange	Đốc tơ Xờ tơ ren
 freddy krueger	Phờ rét đi Cờ ru gơ
 good afternoon	gút áp tơ nun
 gurney halleck	Gơ ni Ha lếch
-hercule poirot	Héc ciu Poa rô
+hercule poirot	Héc kiu Poa rô
 jason voorhees	Giây xơn Vo hi
-king's landing	King xờ len đing
+king's landing	Kinh xờ len đinh
 lord voldemort	Lót Vôn đơ mo
 lucas sinclair	Lu cát Xin cờ le
 obi-wan kenobi	Ô bi Oan Kê nô bi
 sam winchester	Xam Uyn che xờ tơ
 samwise gamgee	Xam oai Gam gi
 silicon valley	Xi li côn Va li
-united kingdom	Du nai tịt King đừm
+united kingdom	Du nai tịt Kinh đừm
 wanda maximoff	Oan đa Mắc xi mốp
 winter soldier	Uyn tơ Xôn giơ
 you're welcome	du a oen căm
@@ -52,7 +52,7 @@ frodo baggins	Phờ rô đô Ba ghin
 green lantern	Gờ rin Len tơn
 hank schrader	Hanh Xờ cờ rây đơ
 jesse pinkman	Giét xi Pinh mừn
-kings landing	King xờ len đing
+kings landing	Kinh xờ len đinh
 michael myers	Mai cồ Mai ơ
 optimus prime	Óp ti mút Pờ ram
 paul atreides	Pôn A trây đít
@@ -90,7 +90,7 @@ bruce wayne	Bờ rút Uên
 darth vader	Đát Vây đơ
 dom toretto	Đôm Tô rét tô
 feyd rautha	Phây Rô tha
-golden gate	Gôn đần Gết
+golden gate	Gôn đơn Ghết
 gotham city	Gô tham xi ti
 john connor	Giôn Co nơ
 john watson	Giôn Oát xơn
@@ -123,9 +123,9 @@ coca cola	cô ca cô la
 ed warren	Ét Oa rừn
 excuse me	ếch xờ kiu mi
 fast food	phát phút
-game over	gêm ô vơ
-gus fring	Gớt Phờ ring
-hong kong	Hồng Kông
+game over	ghêm ô vơ
+gus fring	Gớt Phờ rinh
+hong kong	Hồng Công
 ice cream	ai xờ cờ rim
 john wick	Giôn Uých
 las vegas	Lát Vê gát
@@ -149,7 +149,7 @@ san jose	Xan Hô dê
 sign out	xai ao
 whats up	oát xắp
 come on	cơm on
-give up	gip ắp
+give up	ghíp ắp
 hang on	heng on
 hold on	hâu đon
 hot dog	hót đoóc
@@ -198,7 +198,7 @@ instagram	in xờ ta gờ ram
 katherine	Ca thơ rin
 lannister	Lan ni xờ tơ
 pennywise	Pên ni oai
-president	Pờ ré di đần
+president	Pờ re di đơn
 professor	Pờ rô phét xơ
 rivendell	Ri vần đen
 rodriguez	Rô đờ ri ghết
@@ -216,7 +216,7 @@ assassin	át xát xin
 benjamin	Ben gia min
 birthday	bớt đê
 building	bin đinh
-campbell	Cem bồ
+campbell	Kem bồ
 computer	cơm piu tơ
 corleone	Co le ô nê
 corporal	Co pơ rồ
@@ -224,7 +224,7 @@ daenerys	Đa ne rít
 database	đa ta bết
 einstein	Anh xờ tanh
 facebook	phây xờ búc
-geoffrey	Gép ri
+geoffrey	Giép phờ ri
 gonzalez	Gôn da lét
 governor	Gơ vơ nơ
 hardware	hát oe
@@ -610,7 +610,7 @@ frodo	Phờ rô đô
 gaara	Ga ra
 genos	Giê nốt
 ghost	gốt
-gimli	Gim li
+gimli	Ghim li
 ginny	Gin ni
 gohan	Gô han
 green	Gờ rin
@@ -713,7 +713,7 @@ sonny	Xon ni
 sorry	so ri
 sound	xao
 space	xờ pết
-speak	xờ píc
+speak	xờ pích
 speed	xờ pít
 spell	Xờ pen
 spock	Xờ póc
@@ -763,7 +763,6 @@ boss	Bót
 call	Co
 card	cát
 cash	két
-chen	Chen	title
 ciri	Xi ri
 city	xi ti
 club	cờ láp
@@ -786,8 +785,8 @@ fall	phon
 file	phai
 film	phim
 fire	Phai ơ
-game	gêm
-gate	gết
+game	ghêm
+gate	ghết
 goat	Gốt
 gojo	Gô giô
 goku	Gô cu
@@ -812,7 +811,7 @@ jump	dăm
 jung	Giâng
 kent	Ken
 kill	kin
-king	King	title
+king	Kinh	title
 kirk	Cớc
 kiss	kít
 kudo	Cu đô
@@ -860,7 +859,7 @@ plan	pờ len
 pull	pun
 push	pút
 race	rết
-ring	Ring
+ring	Rinh	title
 road	rốt
 rome	Rô ma
 room	rum
@@ -1104,4 +1103,54 @@ lgbt	e lờ giê bi ti	upper
 cctv	xi xi ti vi	upper
 oled	ô lét	upper
 qled	kiu lét	upper
-han	Han	title
+mr.	Mít xờ tơ	title
+mrs.	Mít xít	title
+ms.	Mít	title
+dr.	Đốc tơ	title
+jr.	Giu ni ơ	title
+sr.	Xi ni ơ	title
+st.	Xên	title
+vs.	vơ xớt
+a.m.	ây em
+p.m.	pi em
+louis	Lu i
+avengers	Ơ ven giơ
+avenger	Ơ ven giơ
+marvel	Ma vồ
+disney	Đít ni
+pixar	Pích xa
+x-men	Ích Men
+t-rex	Ti Rếch
+sci-fi	Xai phai
+a-team	Ây Tim
+g-force	Giê Phót
+hevc	hát i vi xi	upper
+av1	ây vi một	upper
+mp3	em pi ba	upper
+mp4	em pi bốn	upper
+mkv	em cây vi	upper
+5g	năm giê	upper
+4g	bốn giê	upper
+3g	ba giê	upper
+1080p	một không tám mươi pê
+720p	bảy hai mươi pê
+60fps	sáu mươi ép pi ét
+dolby vision	Đôn bi Vi dần
+dts-hd	đi ti ét hát đê	upper
+hdr10	hát đê a rờ mười	upper
+downey	Đao ni
+sparrow	Xờ pa râu
+grimes	Gờ ram
+dixon	Đích xơn
+negan	Nê gần
+katniss	Cát nít
+zuko	Du cô
+katara	Ca ta ra
+zürich	Duy rích
+müller	Muy lơ
+françois	Phờ răng xoa
+pokémon	Pô kê môn
+beyoncé	Bi ôn xê
+chloé	Cờ lô ê
+zoë	Dô i
+naïve	na íp
