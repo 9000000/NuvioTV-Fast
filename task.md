@@ -1,3 +1,64 @@
+# Danh Sách Task - Đồng Bộ `upstream/dev` → `tet2` (02-12-2026 — Đợt 2: `b1ee225d5` → `f03b74c75`) (`sync-upstream-dev-2026-12-02-r2`)
+
+> **Kế hoạch tương ứng**: [PLAN-sync-upstream-dev-2026-12-02-r2.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-sync-upstream-dev-2026-12-02-r2.md)
+> **Phạm vi**: Hợp nhất 31 commit (11 PRs: `#4984`, `#4980`, `#4979`, `#4990`, `#4992`, `#4994`, `#4854`, `#4928`, `#4963`, `#4919`, `#4996`) từ `upstream/dev` (`f03b74c75`) sang `tet2`; giải quyết 10 tệp `CONFLICT` (1 `modify/delete` ở `ContentCard.kt` + 9 `content`); kiểm toán 18 tệp auto-merge giao cắt với tùy chỉnh `tet2` (Live TV/IPTV headers, `NuvioExoPlayerPerformanceHelper`, `LeanbackNativeRow`, `NuvioTheme.animationsEnabled`, TTS & Auto Stereo 2.0, `AutomaticSubtitleSync` TV-safe).
+
+---
+
+## 📋 Task Breakdown (`SYNC1202-R2`)
+
+### Phase 1: Sao Lưu, Đồng Bộ Nhánh `dev` & Khởi Tạo Merge
+- [x] **SYNC1202-R2-01**: Tạo nhánh dự phòng `backup-tet2-before-merge-20261202-r2` tại `cbb846250`, fast-forward nhánh `dev` cục bộ lên `f03b74c75` và chạy `git merge --no-commit --no-ff upstream/dev`
+  - **Vai trò**: Git Release Architect
+  - **Mô tả**: Đã tạo điểm khôi phục tức thì `backup-tet2-before-merge-20261202-r2` tại `cbb846250`, fast-forward nhánh `dev` cục bộ lên `f03b74c75` khớp với `upstream/dev` & `origin/dev`, khởi tạo merge không tự commit và giữ xóa `ContentCard.kt` (`git rm`).
+
+### Phase 2: Phẫu Thuật Giải Quyết 10 Tệp Xung Đột Trực Tiếp (`CONFLICT`)
+- [x] **SYNC1202-R2-02**: Giải quyết xung đột nhóm Card UI (`ContentCard.kt`, `LightweightCard.kt`, `GridContentCard.kt`) (`ui-home-specialist`)
+  - **Vai trò**: TV UI & Compose Performance Engineer
+  - **Mô tả**: Giữ xóa `ContentCard.kt` (`git rm` vì `tet2` dùng `LeanbackNativeRow`); giữ tối ưu `zIndex`/`CardGlowElement` của `tet2` và thêm `focusedScale` tôn trọng `NuvioTheme.animationsEnabled` trong `LightweightCard.kt`; nâng cấp `GridContentCard.kt` sang `LightweightCard` nhưng giữ trọn `posterFocusRing`, `nuvioCardDepth`, `nuvioOffscreenStrategy`, `LocalAlwaysBackdropWithLogo` và `imageCrossfade = false`.
+  - **File**: [LightweightCard.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/components/LightweightCard.kt), [GridContentCard.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/components/GridContentCard.kt)
+
+- [x] **SYNC1202-R2-03**: Giải quyết xung đột `HomeViewModel.kt` (`ui-home-specialist`)
+  - **Vai trò**: Home & Continue Watching Engineer
+  - **Mô tả**: Truyền thêm `nextUpFromFurthestEpisode = layoutPreferenceDataStore.nextUpFromFurthestEpisode.first()` vào `mergeContinueWatchingItems(...)` và giữ nguyên toàn bộ tùy chỉnh khởi động/prefetch/cache của `tet2`.
+  - **File**: [HomeViewModel.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/home/HomeViewModel.kt)
+
+- [x] **SYNC1202-R2-04**: Giải quyết xung đột nhóm Mạng & MPV (`PlayerPlaybackNetworking.kt`, `NuvioMpvSurfaceView.kt`) (`playback-net-mpv-specialist` + vá Critical `quality-inspector`)
+  - **Vai trò**: Playback Networking & MPV Engineer
+  - **Mô tả**: Hòa trộn `UserAgentFallbackInterceptor` (428/403 retry `NuvioPlayer/1.0`) với `IptvHeaderProvider.mergeWithDefaults`, S3/R2 `Authorization` guard, `NuvioExoPlayerPerformanceHelper.applyNetworkOptimizations` và `canReusePrewarmFor` trong `PlayerPlaybackNetworking.kt` (thêm guard `FallbackUserAgentTag`); trong `NuvioMpvSurfaceView.kt`, áp dụng `IptvHeaderProvider.mergeWithDefaults` trước khi đưa qua `extractMpvUserAgentAndHeaders`, đồng thời sửa thứ tự gọi `markMediaRequested(url)` trước `applyHeaders(url, headers)` theo phát hiện Critical của `quality-inspector` để không mất header IPTV ở lần phát đầu và không rò URL cũ khi chuyển kênh.
+  - **File**: [PlayerPlaybackNetworking.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerPlaybackNetworking.kt), [NuvioMpvSurfaceView.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/player/NuvioMpvSurfaceView.kt)
+
+- [x] **SYNC1202-R2-05**: Giải quyết xung đột nhóm Phụ đề & Player UI (`AutomaticSubtitleSync.kt`, `PlayerRuntimeControllerSubtitleTiming.kt`, `PlayerScreen.kt`) (`subtitle-player-i18n-specialist`)
+  - **Vai trò**: Player UI & Subtitle Sync Engineer
+  - **Mô tả**: Nối `episode: SubtitleEpisode?` vào `AutomaticSubtitleSync` đồng thời giữ `autoSyncDispatcher` đơn luồng nền & `skipTailProbe` của `tet2` + nhận `validatedSubtitleBody` mới; trong `SubtitleTiming.kt` giữ `showTtsOverlay = false` & import sạch đồng thời nhận `userAgentFallbackInterceptor` + `SubtitleDownloadBody.decode`; trong `PlayerScreen.kt` nhận `OnSetPlaybackPaused` & `canPause`, cập nhật `label` của `tet2` theo `canPause`.
+  - **File**: [AutomaticSubtitleSync.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/player/autosync/AutomaticSubtitleSync.kt), [PlayerRuntimeControllerSubtitleTiming.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerSubtitleTiming.kt), [PlayerScreen.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt)
+
+- [x] **SYNC1202-R2-06**: Giải quyết xung đột `values-vi/strings.xml` & kiểm tra trùng khóa XML toàn cục (`subtitle-player-i18n-specialist`)
+  - **Vai trò**: Localization & Resource Specialist
+  - **Mô tả**: Giữ đúng 1 bản dịch Tiếng Việt cho 6 khóa mới của PR #4980 (chống trùng khóa AAPT2), nhận bỏ dấu `.` ở `layout_blur_unwatched` & `layout_expand_poster`, và quét 130 tệp `app/src/main/res/values*/strings*.xml` xác nhận `errors=0` / 0 conflict marker.
+  - **File**: [strings.xml (vi)](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/res/values-vi/strings.xml)
+
+### Phase 3: Kiểm Toán 18 Tệp Auto-Merge & Rà Soát Độc Lập (`quality-inspector`)
+- [x] **SYNC1202-R2-07**: Rà soát diff sau merge toàn bộ 18 tệp auto-merge giao cắt & kiểm tra độc lập bằng `quality-inspector`
+  - **Vai trò**: Architecture Audit & Quality Inspector
+  - **Mô tả**: Xác minh không mất tùy chỉnh `tet2` nào (`skipTailProbe`, `subtitleCueTracker.updateTextWithTiming`, `NuvioExoPlayerPerformanceHelper`, `IptvHeaderProvider`, `publishPartyPlayback`, TTS/Audio/Stats HUD) trên 18 tệp auto-merge; `quality-inspector` rà soát độc lập toàn bộ mã nguồn và phát hiện 1 lỗi Critical về thứ tự `applyHeaders` / `markMediaRequested` trong `NuvioMpvSurfaceView.kt`, đã được khắc phục triệt để và xác minh lại.
+
+### Phase 4: Biên Dịch Đa Flavor & Kiểm Thử Tự Động
+- [x] **SYNC1202-R2-08**: Chạy biên dịch cả 2 flavor (`FullDebug`, `PlaystoreDebug`, `FullDebugUnitTestKotlin`, `mergeFullDebugResources`)
+  - **Vai trò**: Build Verification Engineer
+  - **Mô tả**: Đã chạy `.\gradlew.bat :app:compileFullDebugKotlin :app:compileFullDebugJavaWithJavac :app:compilePlaystoreDebugKotlin :app:mergeFullDebugResources` sau bản vá cuối cùng → `BUILD SUCCESSFUL` (0 lỗi).
+
+- [x] **SYNC1202-R2-09**: Chạy các bộ Unit Test mới từ upstream, TTS/Player/Home/Leanback/LiveTV/TorrServer và full suite `:app:testFullDebugUnitTest`
+  - **Vai trò**: QA & Verification Engineer
+  - **Mô tả**: Chạy lại toàn bộ cụm 43 suite / 386 unit test liên quan (11 PR mới + TTS + AutoSync + Leanback + Live TV + TorrServer) sau bản vá cuối → **386/386 PASS (0 fail, 0 skip)**. (Trên toàn bộ suite 4.600 test trước bản vá `NuvioMpvSurfaceView`, 4.593 pass / 2 skipped / 7 fail đều là test pre-existing thuộc mã cũ `tet2`, và `compilePlaystoreDebugUnitTestKotlin` fail do `PluginBinaryFetchTest` phụ thuộc `PluginRuntime` của flavor `full`).
+
+### Phase 5: Hoàn Tất Merge Commit & Báo Cáo Chi Tiết
+- [x] **SYNC1202-R2-10**: Đóng gói commit merge sạch trên `tet2`, tạo `walkthrough.md` & xuất báo cáo chi tiết từng hạng mục giữ nguyên / thay thế / hòa trộn
+  - **Vai trò**: Release Coordinator
+  - **Mô tả**: Tạo commit merge chuẩn trên `tet2` + commit `docs:` cho `PLAN-sync-upstream-dev-2026-12-02-r2.md` & `task.md` (không push tự động), xuất `walkthrough.md` và báo cáo chi tiết bằng Tiếng Việt.
+
+---
+
 # Danh Sách Task - Rà Soát & Khắc Phục Chuyên Sâu Cơ Chế Phiên Âm TTS Vòng 2 (`review-tts-transliteration-r2`)
 
 > **Kế hoạch tương ứng**: [PLAN-review-tts-transliteration-r2.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-review-tts-transliteration-r2.md)
