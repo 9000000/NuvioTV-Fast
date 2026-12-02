@@ -1,3 +1,59 @@
+# Danh Sách Task - Kiểm Toán & Nâng Cấp Cơ Chế Phiên Âm TTS (Anh → Việt) (`audit-fix-tts-transliteration`)
+
+> **Kế hoạch tương ứng**: [PLAN-audit-fix-tts-transliteration.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-audit-fix-tts-transliteration.md)
+> **Phạm vi**: Khắc phục toàn bộ 15 lỗ hổng đã kiểm toán trong hệ thống phiên âm phụ đề offline (`TtsPhoneticDictionary`, `EnglishToVietnameseTransliterator`, `tts_en_vi_dict.tsv`, `SubtitleTtsCoordinator`, bộ Unit Tests), bảo vệ tuyệt đối phụ đề tiếng Việt (kể cả VIẾT HOA toàn bộ) và chuẩn hóa 100% đầu ra theo ngữ âm tiếng Việt cho Google TTS `vi-VN`.
+
+---
+
+## 📋 Task Breakdown (`TTS-PHON`)
+
+### Phase 1: Nâng Cấp Bộ Nạp & Lập Chỉ Mục Từ Điển
+- [x] **TTS-PHON-01**: Nâng cấp `TtsPhoneticDictionary` hỗ trợ khóa chứa `-`/`.`/`&`, cột cờ hoa/thường (`upper`/`title`) & `Locale.ROOT`
+  - **Vai trò**: Android Core / Data Structures Engineer
+  - **Mô tả**: Lập chỉ mục toàn bộ khóa đa thành phần (bao gồm 6 mục chết `spider-man`, `wi-fi`, `middle-earth`, `obi-wan`, `feyd-rautha`, `k.o`) vào `phrasesByFirstWord`; hỗ trợ cột thứ 3 tùy chọn (`any`/`upper`/`title`) trong TSV; sửa `.lowercase(Locale.ROOT)`; không cache từ điển rỗng khi đọc asset lỗi tạm thời và nâng priority thread preload lên `NORM_PRIORITY - 1`.
+  - **File**: [TtsPhoneticDictionary.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/core/tts/TtsPhoneticDictionary.kt)
+
+### Phase 2: Vá Lỗi Lõi Tokenizer, Phrase Matching, ALL-CAPS & Bảo Vệ Tiếng Việt
+- [x] **TTS-PHON-02**: Sửa `TOKEN_REGEX`, dấu nháy cong `’`, trích dẫn `'...'`, sở hữu cách `'S`/`’s`, URL/Email giữa câu & khớp cụm `regionMatches`
+  - **Vai trò**: NLP / Text Processing Engineer
+  - **Mô tả**: Không nuốt dấu nháy đơn biên từ (`'Tony Stark'`, `'Thanos'`); gộp đúng `'`/`’` nội từ (`John’s`, `O’Conner`, `You’re`); xử lý sở hữu cách không phân biệt hoa thường cho cả từ đơn và cụm từ; bỏ qua URL/Email ở bất kỳ vị trí nào trong câu; thay `lowerText.startsWith(...)` bằng so khớp trực tiếp an toàn chỉ số Unicode và giảm cấp phát RAM.
+  - **File**: [EnglishToVietnameseTransliterator.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/core/tts/EnglishToVietnameseTransliterator.kt)
+
+- [x] **TTS-PHON-03**: Bổ sung ALL-CAPS Acronym Guard & bảo vệ từ tiếng Việt chứa `oo` / cấu trúc âm tiết Việt
+  - **Vai trò**: NLP / Text Processing Engineer
+  - **Mô tả**: Chặn đánh vần nhầm các câu tiếng Việt VIẾT HOA toàn bộ (`XIN CHÀO CÁC BẠN`, `PHIM HÀNH ĐỘNG MỸ`, `ANH TRAI`) và từ tiếng Anh phát âm được (`MORGAN`, `CARL`, `RICK`, `COVID`); bảo vệ từ tiếng Việt hợp lệ chứa `oo` (`xoong`, `boong`, `soong`, `mooc`, `cooc`) và giữ nguyên kiểu chữ hoa/thường theo token gốc.
+  - **File**: [EnglishToVietnameseTransliterator.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/core/tts/EnglishToVietnameseTransliterator.kt)
+
+### Phase 3: Thiết Kế Lại Rule-Based G2P Tách Âm Tiết Chuẩn Tiếng Việt
+- [x] **TTS-PHON-04**: Viết lại `applyRuleBasedPhonetics` với quy tắc ngữ cảnh & tách âm tiết hợp lệ ngữ âm Việt
+  - **Vai trò**: Vietnamese Phonetics / G2P Engineer
+  - **Mô tả**: Sửa lỗi intervocalic `r` (`Faraday`, `Derek`, `Fury`), bổ sung quy tắc `c/g/x/qu/-tion/-ture/-le`, bổ sung nhận diện danh từ riêng viết hoa đa âm tiết/âm cuối ngoại lai (`Derek`, `Leonard`, `Baratheon`, `Meredith`), tách âm tiết có dấu cách và chuẩn hóa phụ âm đầu/cuối đúng hệ ngữ âm tiếng Việt (không tạo chuỗi dính không đọc được như `Phitdgơald`, `Hophstadtơ`, `Uolâuitd`, `Dixuulph`).
+  - **File**: [EnglishToVietnameseTransliterator.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/core/tts/EnglishToVietnameseTransliterator.kt)
+
+### Phase 4: Kiểm Toán & Làm Sạch Dữ Liệu Từ Điển (`tts_en_vi_dict.tsv`)
+- [x] **TTS-PHON-05**: Chuẩn hóa toàn bộ 1.104 mục trong `tts_en_vi_dict.tsv` (sửa 47 lỗi ngữ âm, gắn cờ hoa/thường, đồng bộ 13 cụm từ)
+  - **Vai trò**: Linguistic Data Specialist
+  - **Mô tả**: Sửa 3 mục dính âm tiết, 12 mục chứa `z`, 9 phụ âm cuối ngoại lai, 23 vần phi tiếng Việt; sửa các mục sai/phản cảm (`who`, `fast food`, `congratulations`, `luke`, `brook`, `idol`, `gordon`, `london`, `marcus`, `baines`, `shanks`, `bus`, `fan`, `live`, `rna`, `eur`); gắn cờ `upper`/`title` ở cột 3 (`US`, `WHO`, `UK`, `AR`, `HR`, `ID`, `PR`, `VR`, `Chen`, `Don`, `Mia`, `Sam`, `Wu`...); xử lý các mục dịch nghĩa (`prince`, `tower`, `kiss`, `hug`, `gotham city`, `middle-earth`), đồng bộ 13 cặp cụm từ – từ đơn và chuẩn hóa 181 cụm phụ âm đầu ngoại lai (0 vi phạm ngữ âm).
+  - **File**: [tts_en_vi_dict.tsv](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/assets/tts_en_vi_dict.tsv)
+
+### Phase 5: Sửa Luồng Tích Hợp `SubtitleTtsCoordinator`
+- [x] **TTS-PHON-06**: Sửa logic xác định `isVietnameseTarget` theo giọng thực tế & bổ sung `preloadAsync()` không chặn Main Thread
+  - **Vai trò**: Player TTS Architecture Engineer
+  - **Mô tả**: Tách hàm thuần `isVietnameseTtsTarget(config, activeVoiceName, voices)` ưu tiên giọng được chọn / đang hoạt động trước khi fallback `preferredLanguageCode` (hỗ trợ cả `vi` và `vie`); gọi `transliterator?.preloadAsync()` trong `applyConfigUpdate` để loại bỏ parse TSV đồng bộ trên Main Thread.
+  - **File**: [SubtitleTtsCoordinator.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/core/tts/SubtitleTtsCoordinator.kt)
+
+### Phase 6: Kiểm Thử Tự Động & Nghiệm Thu
+- [x] **TTS-PHON-07**: Viết Dictionary Integrity Linter Test & bộ Regression Tests cho 15 lỗ hổng đã phát hiện
+  - **Vai trò**: QA & Verification Engineer
+  - **Mô tả**: Thêm test quét 100% file `tts_en_vi_dict.tsv` (0 dead key, 0 ký tự `f/j/w/z`, 0 dính âm tiết, 0 phụ âm cuối ngoại lai, 0 trùng khóa); thay thế test rỗng `Cho`/`đi song`; phủ đầy đủ test ALL-CAPS tiếng Việt, nháy cong/trích dẫn, URL/Email giữa câu, `boong`/`xoong`, chất lượng âm tiết rule-based, benchmark `< 500ms` và test `isVietnameseTtsTarget` + `preloadAsync` trong `SubtitleTtsCoordinatorLifecycleTest`.
+  - **File**: [EnglishToVietnameseTransliteratorTest.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/test/java/com/nuvio/tv/core/tts/EnglishToVietnameseTransliteratorTest.kt), [SubtitleTtsCoordinatorLifecycleTest.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/test/java/com/nuvio/tv/core/tts/SubtitleTtsCoordinatorLifecycleTest.kt)
+
+- [x] **TTS-PHON-08**: Chạy biên dịch đa biến thể (`full`, `playstore`), toàn bộ `com.nuvio.tv.core.tts.*` & `*Tts*` unit tests
+  - **Vai trò**: QA & Verification Engineer
+  - **Mô tả**: Đã chạy `.\gradlew.bat :app:compileFullDebugKotlin :app:compilePlaystoreDebugKotlin :app:testFullDebugUnitTest --tests "com.nuvio.tv.core.tts.*" --tests "com.nuvio.tv.ui.screens.player.*Tts*"` → `BUILD SUCCESSFUL` (100% PASS, 0 lỗi, 0 bỏ qua). Sẵn sàng kiểm thử nghe thực tế trên Android TV.
+
+---
+
 # Danh Sách Task - Đồng Bộ Nhánh `upstream/dev` → `tet2` (26-11-2026 Đến 01-12-2026) (`sync-dev-2026-12-01`)
 
 > **Kế hoạch tương ứng**: [PLAN-sync-dev-2026-12-01.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-sync-dev-2026-12-01.md)

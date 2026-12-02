@@ -7,6 +7,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -147,5 +149,122 @@ class SubtitleTtsCoordinatorLifecycleTest {
                 onCompleted = null,
             )
         }
+    }
+
+    @Test
+    fun isVietnameseTtsTargetFollowsSelectedAndActiveVoiceOverPreferredLanguage() {
+        val viVoice = GoogleTtsVoiceInfo(
+            name = "vi-vn-x-gft-local",
+            displayName = "vi-VN • gft (Offline)",
+            localeTag = "vi-VN",
+            isOffline = true,
+        )
+        val enVoice = GoogleTtsVoiceInfo(
+            name = "en-us-x-sfg-local",
+            displayName = "en-US • sfg (Offline)",
+            localeTag = "en-US",
+            isOffline = true,
+        )
+        val voices = listOf(viVoice, enVoice)
+
+        // Explicit English voice must NOT receive Vietnamese transliteration even if sub preference is "vi"
+        assertFalse(
+            SubtitleTtsCoordinator.isVietnameseTtsTarget(
+                config = SubtitleTtsConfig(preferredLanguageCode = "vi", voiceName = enVoice.name),
+                activeVoiceName = viVoice.name,
+                availableVoices = voices,
+            ),
+        )
+
+        // Active Vietnamese voice MUST receive transliteration even if default sub preference is "en"
+        assertTrue(
+            SubtitleTtsCoordinator.isVietnameseTtsTarget(
+                config = SubtitleTtsConfig(preferredLanguageCode = "en", voiceName = null),
+                activeVoiceName = viVoice.name,
+                availableVoices = voices,
+            ),
+        )
+
+        // Fallback to preferredLanguageCode (including ISO 639-2 "vie") when no voice is active yet
+        assertTrue(
+            SubtitleTtsCoordinator.isVietnameseTtsTarget(
+                config = SubtitleTtsConfig(preferredLanguageCode = "vie", voiceName = null),
+                activeVoiceName = null,
+                availableVoices = emptyList(),
+            ),
+        )
+        assertFalse(
+            SubtitleTtsCoordinator.isVietnameseTtsTarget(
+                config = SubtitleTtsConfig(preferredLanguageCode = "en", voiceName = null),
+                activeVoiceName = null,
+                availableVoices = emptyList(),
+            ),
+        )
+    }
+
+    @Test
+    fun enablingTtsOrTransliterationMidSessionPreloadsDictionaryAndTransliteratesVietnameseVoiceOnly() {
+        val engine = mockk<GoogleOfflineTtsEngine>(relaxed = true)
+        val voicesFlow = MutableStateFlow(
+            listOf(
+                GoogleTtsVoiceInfo("vi-vn-x-gft-local", "vi-VN", "vi-VN", true),
+                GoogleTtsVoiceInfo("en-us-x-sfg-local", "en-US", "en-US", true),
+            ),
+        )
+        val activeVoiceFlow = MutableStateFlow<String?>("vi-vn-x-gft-local")
+        every { engine.availability } returns MutableStateFlow(GoogleTtsAvailability.READY)
+        every { engine.voices } returns voicesFlow
+        every { engine.activeVoiceName } returns activeVoiceFlow
+        every { engine.isGoogleEngineActive } returns MutableStateFlow(true)
+        every { engine.isSpeaking } returns MutableStateFlow(false)
+        every { engine.hasActiveUtteranceStarted() } returns false
+        every { engine.isEngineSpeakingNow() } returns false
+
+        var preloadCount = 0
+        val preset = TtsPhoneticDictionary.parseFromInputStream(
+            "tony stark\tTô ni Xờ tác\n".byteInputStream(Charsets.UTF_8),
+        )
+        val transliterator = EnglishToVietnameseTransliterator(
+            dictionaryProvider = { preset },
+            preloadAction = { preloadCount++ },
+        )
+
+        val configFlow = MutableStateFlow(
+            SubtitleTtsConfig(
+                enabled = false,
+                preferredLanguageCode = "en",
+                transliterateEnglishNames = true,
+            ),
+        )
+        val coordinator = SubtitleTtsCoordinator(
+            engine = engine,
+            configFlow = configFlow,
+            mainDispatcher = UnconfinedTestDispatcher(),
+            transliterator = transliterator,
+        )
+        assertEquals(0, preloadCount)
+
+        // Enabling TTS mid-session triggers async dictionary preload off main thread
+        configFlow.value = configFlow.value.copy(enabled = true)
+        assertEquals(1, preloadCount)
+
+        coordinator.startSession(initiallyPlaying = true)
+        coordinator.onSubtitleCueChanged(
+            "Gặp Tony Stark",
+            SubtitleCuePlaybackContext(TimedSpeechCue("Gặp Tony Stark", startMs = 1_000L, endMs = 4_000L)),
+        )
+
+        // Switching to explicit English voice disables Vietnamese transliteration
+        configFlow.value = configFlow.value.copy(preferredLanguageCode = "vi", voiceName = "en-us-x-sfg-local")
+        coordinator.onSubtitleCueChanged(
+            "Hello Tony Stark",
+            SubtitleCuePlaybackContext(TimedSpeechCue("Hello Tony Stark", startMs = 5_000L, endMs = 8_000L)),
+        )
+
+        val spoken = mutableListOf<String>()
+        verify(exactly = 2) {
+            engine.speak(capture(spoken), any(), any(), any(), any(), any(), any(), any())
+        }
+        assertEquals(listOf("Gặp Tô ni Xờ tác.", "Hello Tony Stark."), spoken)
     }
 }

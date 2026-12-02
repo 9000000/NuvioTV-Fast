@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -53,6 +54,34 @@ class SubtitleTtsCoordinator internal constructor(
         private const val MIN_PREVIEW_VOLUME = 0.05f
         private const val FALLBACK_PREVIEW_VOLUME = 0.6f
         private const val TAG = "SubtitleTtsCoordinator"
+
+        /**
+         * Determines whether the effective TTS voice is Vietnamese so English-to-Vietnamese
+         * transliteration never feeds Vietnamese phonetics into a non-Vietnamese voice and still
+         * runs when the active voice is Vietnamese even if preferred subtitle language defaults
+         * to English.
+         */
+        internal fun isVietnameseTtsTarget(
+            config: SubtitleTtsConfig,
+            activeVoiceName: String?,
+            availableVoices: List<GoogleTtsVoiceInfo>,
+        ): Boolean {
+            val effectiveVoiceName = config.voiceName?.takeIf { it.isNotBlank() }
+                ?: activeVoiceName?.takeIf { it.isNotBlank() }
+            if (effectiveVoiceName != null) {
+                val matchedVoice = availableVoices.firstOrNull { it.name == effectiveVoiceName }
+                if (matchedVoice != null) {
+                    return isVietnameseLanguageTag(matchedVoice.localeTag)
+                }
+                return isVietnameseLanguageTag(effectiveVoiceName)
+            }
+            return isVietnameseLanguageTag(config.preferredLanguageCode)
+        }
+
+        private fun isVietnameseLanguageTag(tag: String): Boolean {
+            val base = tag.trim().replace('_', '-').substringBefore('-').lowercase(Locale.ROOT)
+            return base == "vi" || base == "vie"
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
@@ -125,7 +154,9 @@ class SubtitleTtsCoordinator internal constructor(
         }
         val currentConfig = _config.value
         if (currentConfig.enabled) {
-            transliterator?.preloadAsync()
+            if (currentConfig.transliterateEnglishNames) {
+                transliterator?.preloadAsync()
+            }
             engine.ensureInitialized(
                 allowNetworkVoiceFallback = currentConfig.allowNetworkVoiceFallback,
                 preferredLanguageCode = currentConfig.preferredLanguageCode,
@@ -322,6 +353,12 @@ class SubtitleTtsCoordinator internal constructor(
         if (updated == previous) return
         _config.value = updated
 
+        if (updated.enabled && updated.transliterateEnglishNames &&
+            (!previous.enabled || !previous.transliterateEnglishNames)
+        ) {
+            transliterator?.preloadAsync()
+        }
+
         if (previous.allowNetworkVoiceFallback != updated.allowNetworkVoiceFallback ||
             previous.preferredLanguageCode != updated.preferredLanguageCode
         ) {
@@ -367,8 +404,11 @@ class SubtitleTtsCoordinator internal constructor(
         cleanText: String,
         config: SubtitleTtsConfig,
     ): Pair<String, String> {
-        val isVietnameseTarget = config.preferredLanguageCode.startsWith("vi", ignoreCase = true) ||
-            (config.voiceName?.startsWith("vi", ignoreCase = true) == true)
+        val isVietnameseTarget = isVietnameseTtsTarget(
+            config = config,
+            activeVoiceName = engine.activeVoiceName.value,
+            availableVoices = engine.voices.value,
+        )
         val spokenCleanText = if (config.transliterateEnglishNames && isVietnameseTarget && transliterator != null) {
             transliterator.transliterate(cleanText)
         } else {
