@@ -3,8 +3,6 @@ package com.nuvio.tv.ui.components
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import android.view.KeyEvent as AndroidKeyEvent
-import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,11 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.snap
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -44,8 +38,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.tv.material3.Border
-import androidx.tv.material3.Card
-import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -112,14 +104,6 @@ fun GridContentCard(
     var longPressTriggered by remember { mutableStateOf(false) }
     val longPressKeyTracker = rememberLongPressKeyTracker()
 
-    val isScaleAnimNeeded = animationsEnabled && posterCardStyle.focusedScale != 1f
-    val targetScale = if (isScaleAnimNeeded && isFocused) posterCardStyle.focusedScale else 1f
-    val animatedCardScale by animateFloatAsState(
-        targetValue = targetScale,
-        animationSpec = if (isScaleAnimNeeded) tween<Float>(durationMillis = 80, easing = LinearOutSlowInEasing) else snap<Float>(),
-        label = "gridCardScale"
-    )
-    val currentCardScale = if (isScaleAnimNeeded) animatedCardScale else 1f
     val alwaysBackdropWithLogo = LocalAlwaysBackdropWithLogo.current
     val effectiveLandscapePoster = if (globalLandscape && alwaysBackdropWithLogo) null else item.landscapePoster
     val effectiveImageUrl = if (globalLandscape) {
@@ -138,7 +122,7 @@ fun GridContentCard(
             .then(if (isFocused) Modifier.zIndex(1f) else Modifier)
             .recompositionHighlighter()
     ) {
-        Card(
+        LightweightCard(
             onClick = {
                 if (longPressTriggered) {
                     longPressTriggered = false
@@ -201,27 +185,14 @@ fun GridContentCard(
                         return@onPreviewKeyEvent true
                     }
                     false
-                }
-                .then(
-                    if (isScaleAnimNeeded && currentCardScale != 1f) {
-                        Modifier.graphicsLayer {
-                            scaleX = currentCardScale
-                            scaleY = currentCardScale
-                        }
-                    } else Modifier
-                ),
-            shape = CardDefaults.shape(shape = cardShape),
-            colors = CardDefaults.colors(
-                containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent
+                },
+            shape = cardShape,
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+            focusedBorder = Border(
+                border = posterFocusRing.border(posterCardStyle.focusedBorderWidth),
+                shape = cardShape
             ),
-            border = CardDefaults.border(
-                focusedBorder = Border(
-                    border = posterFocusRing.border(posterCardStyle.focusedBorderWidth),
-                    shape = cardShape
-                )
-            ),
-            scale = CardDefaults.scale(focusedScale = 1f)
+            focusedScale = if (animationsEnabled) posterCardStyle.focusedScale else 1f
         ) {
             Box(
                 modifier = Modifier

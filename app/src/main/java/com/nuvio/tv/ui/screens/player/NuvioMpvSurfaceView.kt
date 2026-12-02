@@ -99,8 +99,8 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
         if (hasQueuedInitialMedia && requestKey == lastMediaRequestKey) {
             return
         }
-        applyHeaders(headers)
         markMediaRequested(url)
+        applyHeaders(url, headers)
         val startOption = startPositionMs
             .takeIf { it > 0L }
             ?.let {
@@ -172,8 +172,8 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
     fun setMediaUsingLoadfile(url: String, headers: Map<String, String>) {
         ensureInitialized()
         val requestKey = buildMediaRequestKey(url = url, headers = headers)
-        applyHeaders(headers)
         markMediaRequested(url)
+        applyHeaders(url, headers)
         pendingInitialMediaUrl = null
         pendingInitialStartOption = null
         if (holder.surface?.isValid == true) {
@@ -1113,22 +1113,20 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
         mpv.setPropertyString("demuxer-lavf-o", clearKeys?.let(::clearKeyLavfOptions).orEmpty())
     }
 
-    private fun applyHeaders(headers: Map<String, String>) {
+    private fun applyHeaders(url: String, headers: Map<String, String>) {
         // Merge with IPTV defaults if headers are empty and URL looks like IPTV
         val effectiveHeaders = if (headers.isEmpty()) {
-            val currentUrl = requestedMediaUrl ?: ""
-            IptvHeaderProvider.mergeWithDefaults(currentUrl, headers)
+            IptvHeaderProvider.mergeWithDefaults(url, headers)
         } else {
             headers
         }
-        
-        if (effectiveHeaders.isEmpty()) {
+        val (userAgent, otherHeaders) = extractMpvUserAgentAndHeaders(effectiveHeaders)
+        mpv.setPropertyString("user-agent", userAgent)
+        if (otherHeaders.isEmpty()) {
             mpv.setPropertyString("http-header-fields", "")
             return
         }
-        
-        val raw = effectiveHeaders.entries
-            .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+        val raw = otherHeaders.entries
             .sortedWith(compareBy({ it.key.lowercase(Locale.ROOT) }, { it.value }))
             .joinToString(separator = ",") { (key, value) ->
                 val escapedHeader = "$key: $value"
@@ -1321,4 +1319,27 @@ internal fun clearKeyLavfOptions(clearKeys: String): String {
     val keys = clearKeys.split(',').joinToString(":") { it.replace(':', '=') }
     // %n% quoting keeps FFmpeg's own `=`/`:` separators inside one mpv key-value entry.
     return "cenc_decryption_keys=%${keys.length}%$keys,decryption_keys=%${keys.length}%$keys"
+}
+
+/**
+ * Splits `User-Agent` out of [headers] so mpv receives it via its dedicated `user-agent` property
+ * (defaulting to [PlayerMediaSourceFactory.DEFAULT_USER_AGENT]) and never duplicates it inside
+ * `http-header-fields`.
+ */
+internal fun extractMpvUserAgentAndHeaders(
+    headers: Map<String, String>
+): Pair<String, Map<String, String>> {
+    var userAgent: String? = null
+    val otherHeaders = LinkedHashMap<String, String>(headers.size)
+    headers.forEach { (rawKey, rawValue) ->
+        val key = rawKey.trim()
+        val value = rawValue.trim()
+        if (key.isEmpty() || value.isEmpty()) return@forEach
+        if (key.equals("User-Agent", ignoreCase = true)) {
+            userAgent = value
+        } else {
+            otherHeaders[key] = value
+        }
+    }
+    return (userAgent ?: PlayerMediaSourceFactory.DEFAULT_USER_AGENT) to otherHeaders
 }
