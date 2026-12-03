@@ -3,7 +3,9 @@ package com.nuvio.tv.ui.screens.search
 import android.content.Context
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.data.local.LayoutPreferenceDataStore
+import com.nuvio.tv.data.local.SearchFilterSettings
 import com.nuvio.tv.data.local.SearchHistoryDataStore
+import com.nuvio.tv.data.local.SearchSettingsDataStore
 import com.nuvio.tv.data.local.WatchedSeriesStateHolder
 import com.nuvio.tv.domain.model.Addon
 import com.nuvio.tv.domain.model.CatalogDescriptor
@@ -132,6 +134,13 @@ class SearchViewModelConcurrencyTest {
         val watchedSeries = mockk<WatchedSeriesStateHolder>()
         every { watchedSeries.fullyWatchedSeriesIds } returns MutableStateFlow(emptySet())
 
+        val searchSettings = mockk<SearchSettingsDataStore>(relaxed = true) {
+            every { searchFilterSettings } returns flowOf(SearchFilterSettings())
+            every { disabledSearchAddonUrls } returns flowOf(emptySet())
+            every { isAddonSearchEnabled(any(), any()) } returns true
+            every { isCatalogSearchEnabled(any(), any(), any(), any(), any()) } returns true
+        }
+
         return SearchViewModel(
             addonRepository = addonRepository,
             catalogRepository = catalogRepository,
@@ -139,6 +148,7 @@ class SearchViewModelConcurrencyTest {
             discoverSelectionDataStore = mockk(relaxed = true),
             layoutPreferenceDataStore = layoutPreferences,
             searchHistoryDataStore = history,
+            searchSettingsDataStore = searchSettings,
             watchProgressRepository = watchProgress,
             watchedSeriesStateHolder = watchedSeries,
             posterOptions = mockk<PosterOptionsController>(relaxed = true),

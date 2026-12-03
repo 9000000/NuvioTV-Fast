@@ -8,18 +8,22 @@ import com.nuvio.tv.R
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.data.local.DiscoverSelectionDataStore
 import com.nuvio.tv.data.local.LayoutPreferenceDataStore
+import com.nuvio.tv.data.local.SearchFilterSettings
 import com.nuvio.tv.data.local.SearchHistoryDataStore
+import com.nuvio.tv.data.local.SearchSettingsDataStore
 import com.nuvio.tv.data.mediaserver.ServerCatalog
 import com.nuvio.tv.domain.model.Addon
 import com.nuvio.tv.domain.model.CatalogDescriptor
 import com.nuvio.tv.domain.model.CatalogRow
 import com.nuvio.tv.domain.model.DiscoverLocation
 import com.nuvio.tv.domain.model.catalogRowStableKey
+import com.nuvio.tv.domain.model.isSearchable
 import com.nuvio.tv.domain.model.mergeCatalogPage
 import com.nuvio.tv.domain.model.nextCatalogSkip
 import com.nuvio.tv.domain.model.skipStep
 import com.nuvio.tv.domain.model.stableKey
 import com.nuvio.tv.domain.model.supportsExtra
+import com.nuvio.tv.domain.model.supportsSearch
 import com.nuvio.tv.core.util.filterReleasedItems
 import com.nuvio.tv.core.util.isUnreleased
 import com.nuvio.tv.domain.repository.AddonRepository
@@ -55,6 +59,7 @@ class SearchViewModel @Inject constructor(
     private val discoverSelectionDataStore: DiscoverSelectionDataStore,
     private val layoutPreferenceDataStore: LayoutPreferenceDataStore,
     private val searchHistoryDataStore: SearchHistoryDataStore,
+    private val searchSettingsDataStore: SearchSettingsDataStore,
     private val watchProgressRepository: com.nuvio.tv.domain.repository.WatchProgressRepository,
     private val watchedSeriesStateHolder: com.nuvio.tv.data.local.WatchedSeriesStateHolder,
     val posterOptions: com.nuvio.tv.ui.components.posteroptions.PosterOptionsController,
@@ -102,6 +107,8 @@ class SearchViewModel @Inject constructor(
     private var lastNonEmptyQuery: String = ""
     private var revealBatchAfterNextDiscoverFetch = false
     private var hideUnreleasedContent = false
+    private var hasObservedSearchFilterSettings = false
+    private var searchFilterSettings: SearchFilterSettings = SearchFilterSettings()
 
     private companion object {
         const val DISCOVER_INITIAL_LIMIT = 100
@@ -192,6 +199,29 @@ class SearchViewModel @Inject constructor(
             searchHistoryDataStore.recentSearches.collectLatest { recent ->
                 _uiState.update { it.copy(recentSearches = recent.take(MAX_RECENT_SEARCHES)) }
             }
+        }
+        viewModelScope.launch {
+            searchSettingsDataStore.searchFilterSettings
+                .distinctUntilChanged()
+                .collectLatest { settings ->
+                    val changed = hasObservedSearchFilterSettings && settings != searchFilterSettings
+                    searchFilterSettings = settings
+                    hasObservedSearchFilterSettings = true
+                    if (!changed) return@collectLatest
+                    lastRequestKey = null
+                    lastCompletedRequestKey = null
+                    val currentQuery = activeSearchQuery
+                        ?: _uiState.value.submittedQuery.trim().takeIf { it.length >= MIN_SEARCH_QUERY_LENGTH }
+                    if (currentQuery != null) {
+                        cancelSearchRun()
+                        performSearch(currentQuery, rememberToHistory = false, keepSuggestions = false)
+                    } else {
+                        val liveQuery = _uiState.value.query.trim()
+                        if (liveQuery.length >= MIN_SEARCH_QUERY_LENGTH) {
+                            fetchSuggestions(liveQuery)
+                        }
+                    }
+                }
         }
     }
 
@@ -427,13 +457,15 @@ class SearchViewModel @Inject constructor(
         suggestionJob = viewModelScope.launch {
             kotlinx.coroutines.delay(SUGGESTION_DEBOUNCE_MS)
 
-            val addons = try {
-                searchAddons()
+            val (addons, filterSettings) = try {
+                searchAddons() to searchSettingsDataStore.searchFilterSettings.first()
             } catch (_: Exception) {
                 return@launch
             }
+            searchFilterSettings = filterSettings
+            hasObservedSearchFilterSettings = true
 
-            val allTargets = buildSearchTargets(addons)
+            val allTargets = buildSearchTargets(addons, filterSettings)
             val firstAddonId = allTargets.firstOrNull()?.first?.id
             val searchTargets = if (firstAddonId != null) allTargets.filter { it.first.id == firstAddonId } else emptyList()
             if (searchTargets.isEmpty()) {
@@ -640,8 +672,8 @@ class SearchViewModel @Inject constructor(
         activeSearchQuery = query
 
         val job = viewModelScope.launch {
-            val addons = try {
-                searchAddons()
+            val (addons, filterSettings) = try {
+                searchAddons() to searchSettingsDataStore.searchFilterSettings.first()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -653,7 +685,9 @@ class SearchViewModel @Inject constructor(
 
             if (generation != searchGeneration || activeSearchQuery != query) return@launch
 
-            val searchTargets = buildSearchTargets(addons)
+            searchFilterSettings = filterSettings
+            hasObservedSearchFilterSettings = true
+            val searchTargets = buildSearchTargets(addons, filterSettings)
 
             // Same query against the same catalogs, and that run either finished or is still
             // arriving, so there is nothing new to fetch. Without this, pressing Done after live
@@ -687,10 +721,17 @@ class SearchViewModel @Inject constructor(
             _uiState.update { it.copy(isSearching = true, error = null, installedAddons = addons) }
 
             if (searchTargets.isEmpty()) {
+                val allSearchAddonsDisabled = addons.any { it.supportsSearch() }
                 _uiState.update {
                     it.copy(
                         isSearching = false,
-                        error = context.getString(R.string.search_error_no_catalogs),
+                        error = context.getString(
+                            if (allSearchAddonsDisabled) {
+                                R.string.search_error_all_addons_disabled
+                            } else {
+                                R.string.search_error_no_catalogs
+                            }
+                        ),
                         catalogRows = emptyList()
                     )
                 }
@@ -1325,26 +1366,31 @@ class SearchViewModel @Inject constructor(
         return filtered.firstOrNull { it.key == preferredKey } ?: filtered.firstOrNull()
     }
 
-    private fun buildSearchTargets(addons: List<Addon>): List<Pair<Addon, CatalogDescriptor>> {
-        val allSearchTargets = addons.flatMap { addon ->
-            addon.catalogs
-                .filter { catalog -> catalog.isSearchable() }
-                .map { catalog -> addon to catalog }
-        }
+    private fun buildSearchTargets(
+        addons: List<Addon>,
+        settings: SearchFilterSettings = searchFilterSettings
+    ): List<Pair<Addon, CatalogDescriptor>> {
+        val allSearchTargets = addons
+            .filter { addon ->
+                searchSettingsDataStore.isAddonSearchEnabled(addon.baseUrl, settings.disabledAddonUrls)
+            }
+            .flatMap { addon ->
+                addon.catalogs
+                    .filter { catalog ->
+                        catalog.isSearchable() &&
+                            searchSettingsDataStore.isCatalogSearchEnabled(
+                                addonBaseUrl = addon.baseUrl,
+                                catalogType = catalog.apiType,
+                                catalogId = catalog.id,
+                                settings = settings,
+                                addonId = addon.id
+                            )
+                    }
+                    .map { catalog -> addon to catalog }
+            }
 
         return allSearchTargets
     }
-
-    /**
-     * A catalog is only searchable if a search is all it needs. One that also requires something we
-     * cannot supply, a mandatory genre for instance, answers with an error or nothing at all, so
-     * querying it just costs a request per keystroke and leaves a row that never fills in.
-     */
-    private fun CatalogDescriptor.isSearchable(): Boolean =
-        supportsExtra("search") &&
-            extra.none { property ->
-                property.isRequired && !property.name.equals("search", ignoreCase = true)
-            }
 
     private fun catalogKey(addonId: String, addonBaseUrl: String, type: String, catalogId: String): String {
         return catalogRowStableKey(addonId, addonBaseUrl, type, catalogId)

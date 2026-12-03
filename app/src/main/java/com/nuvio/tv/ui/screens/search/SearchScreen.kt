@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -137,7 +138,8 @@ fun SearchScreen(
     viewModel: SearchViewModel = hiltViewModel(),
     onNavigateToDetail: (String, String, String) -> Unit,
     onNavigateToSeeAll: (catalogId: String, addonId: String, type: String) -> Unit = { _, _, _ -> },
-    onOpenDiscover: () -> Unit = {}
+    onOpenDiscover: () -> Unit = {},
+    onOpenSearchSettings: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
@@ -155,6 +157,7 @@ fun SearchScreen(
     val recentClearHistoryFocusRequester = remember { FocusRequester() }
     val recentFirstSearchFocusRequester = remember { FocusRequester() }
     val discoverButtonFocusRequester = remember { FocusRequester() }
+    val settingsButtonFocusRequester = remember { FocusRequester() }
     var isSearchFieldFocused by remember { mutableStateOf(false) }
     // Track the whole input row, including voice and Discover.
     var inputRowHasFocus by remember { mutableStateOf(false) }
@@ -168,6 +171,8 @@ fun SearchScreen(
     var discoverFocusedItemIndex by rememberSaveable { mutableStateOf(0) }
     var restoreDiscoverFocus by rememberSaveable { mutableStateOf(false) }
     var pendingDiscoverRestoreOnResume by rememberSaveable { mutableStateOf(false) }
+    var restoreSearchSettingsFocus by rememberSaveable { mutableStateOf(false) }
+    var pendingSearchSettingsRestoreOnResume by rememberSaveable { mutableStateOf(false) }
     val restoringSearchFocus = remember { mutableStateOf(viewModel.hasSavedSearchFocus) }
     val didRestoreSearchFocus = remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -494,7 +499,12 @@ fun SearchScreen(
 
     LaunchedEffect(Unit) {
         if (viewModel.hasSavedSearchFocus) return@LaunchedEffect
-        if (pendingDiscoverRestoreOnResume || restoreDiscoverFocus) return@LaunchedEffect
+        if (
+            pendingDiscoverRestoreOnResume ||
+            restoreDiscoverFocus ||
+            pendingSearchSettingsRestoreOnResume ||
+            restoreSearchSettingsFocus
+        ) return@LaunchedEffect
         repeat(2) { withFrameNanos { } }
         runCatching { initialFocusRequester.requestFocus() }
     }
@@ -505,6 +515,14 @@ fun SearchScreen(
         repeat(2) { withFrameNanos { } }
         runCatching { discoverButtonFocusRequester.requestFocus() }
         restoreDiscoverFocus = false
+    }
+
+    // Restore the Search Settings button after returning.
+    LaunchedEffect(restoreSearchSettingsFocus) {
+        if (!restoreSearchSettingsFocus) return@LaunchedEffect
+        repeat(2) { withFrameNanos { } }
+        runCatching { settingsButtonFocusRequester.requestFocus() }
+        restoreSearchSettingsFocus = false
     }
 
     // Push search suggestions to the native keyboard suggestion bar. Keyed on the query as well
@@ -521,6 +539,7 @@ fun SearchScreen(
 
     var isScreenActive by remember { mutableStateOf(true) }
     val latestPendingDiscoverRestore by rememberUpdatedState(pendingDiscoverRestoreOnResume)
+    val latestPendingSearchSettingsRestore by rememberUpdatedState(pendingSearchSettingsRestoreOnResume)
     val latestInitialFocusRequester by rememberUpdatedState(initialFocusRequester)
     val latestShouldKeepSearchFocus by rememberUpdatedState(
         pendingMoveToFirstResult || uiState.isSearching || isVoiceListening
@@ -532,6 +551,9 @@ fun SearchScreen(
                 if (latestPendingDiscoverRestore) {
                     restoreDiscoverFocus = true
                     pendingDiscoverRestoreOnResume = false
+                } else if (latestPendingSearchSettingsRestore) {
+                    restoreSearchSettingsFocus = true
+                    pendingSearchSettingsRestoreOnResume = false
                 } else if (viewModel.hasSavedSearchFocus || didRestoreSearchFocus.value) {
                     // Returning from details — don't steal focus, CatalogRowSection
                     // already restored it or will restore it via focusedItemIndex.
@@ -658,6 +680,11 @@ fun SearchScreen(
                     },
                     discoverFocusRequester = discoverButtonFocusRequester,
                     showDiscoverButton = uiState.discoverLocation == DiscoverLocation.IN_SEARCH,
+                    onOpenSearchSettings = {
+                        pendingSearchSettingsRestoreOnResume = true
+                        onOpenSearchSettings()
+                    },
+                    settingsFocusRequester = settingsButtonFocusRequester,
                     keyboardController = keyboardController,
                     clearHistoryFocusRequester = if (showRecentSearches) recentClearHistoryFocusRequester else null,
                     firstRecentSearchFocusRequester = if (showRecentSearches) recentFirstSearchFocusRequester else null,
@@ -1283,6 +1310,8 @@ private fun SearchInputField(
     onOpenDiscover: () -> Unit,
     discoverFocusRequester: FocusRequester? = null,
     showDiscoverButton: Boolean,
+    onOpenSearchSettings: () -> Unit = {},
+    settingsFocusRequester: FocusRequester? = null,
     keyboardController: androidx.compose.ui.platform.SoftwareKeyboardController?,
     clearHistoryFocusRequester: FocusRequester?,
     firstRecentSearchFocusRequester: FocusRequester? = null,
@@ -1563,6 +1592,33 @@ private fun SearchInputField(
                     tint = NuvioTheme.colors.TextPrimary
                 )
             }
+        }
+
+        var isSettingsButtonFocused by remember { mutableStateOf(false) }
+        Spacer(modifier = Modifier.width(NuvioTheme.spacing.md))
+        IconButton(
+            onClick = onOpenSearchSettings,
+            modifier = Modifier
+                .then(
+                    settingsFocusRequester?.let { Modifier.focusRequester(it) } ?: Modifier
+                )
+                .onFocusChanged { isSettingsButtonFocused = it.isFocused }
+                .size(NuvioTheme.spacing.huge)
+                .border(
+                    width = if (isSettingsButtonFocused) NuvioTheme.spacing.xxs else NuvioTheme.spacing.hairline,
+                    color = if (isSettingsButtonFocused) NuvioTheme.colors.FocusRing else NuvioTheme.colors.Border,
+                    shape = RoundedCornerShape(NuvioTheme.radii.md)
+                )
+                .background(
+                    color = NuvioTheme.colors.BackgroundCard,
+                    shape = RoundedCornerShape(NuvioTheme.radii.md)
+                )
+        ) {
+            Icon(
+                imageVector = Icons.Default.Settings,
+                contentDescription = stringResource(R.string.cd_search_settings),
+                tint = NuvioTheme.colors.TextPrimary
+            )
         }
     }
 }

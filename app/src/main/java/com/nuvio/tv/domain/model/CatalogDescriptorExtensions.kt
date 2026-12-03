@@ -19,6 +19,23 @@ fun CatalogDescriptor.supportsExtra(name: String): Boolean {
     return false
 }
 
+/**
+ * A catalog is only searchable if a plain keyword search is all it needs. Catalogs that also
+ * require another extra (such as a mandatory genre) fail or stay empty for keyword searches.
+ */
+fun CatalogDescriptor.isSearchable(): Boolean =
+    supportsExtra("search") &&
+        extra.none { property ->
+            property.isRequired && !property.name.equals("search", ignoreCase = true)
+        } &&
+        extraRequired.none { requiredName ->
+            !requiredName.equals("search", ignoreCase = true)
+        }
+
+fun Addon.supportsSearch(): Boolean = catalogs.any { it.isSearchable() }
+
+fun List<Addon>.searchableAddons(): List<Addon> = filter { it.supportsSearch() }
+
 fun CatalogDescriptor.skipStep(defaultStep: Int = DEFAULT_SKIP_STEP): Int {
     if (pageSize != null && pageSize > 0) return pageSize
     // Prefer step inferred from skip extra options when present (e.g. ["0","50","100"]).

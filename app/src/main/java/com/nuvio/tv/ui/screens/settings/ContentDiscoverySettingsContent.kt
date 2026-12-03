@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Power
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,53 +34,73 @@ internal fun ContentDiscoverySettingsContent(
     showPlugins: Boolean,
     initialFocusRequester: FocusRequester?
 ) {
-    var serverPage by rememberSaveable { mutableStateOf<String?>(null) }
+    var subPage by rememberSaveable { mutableStateOf<String?>(null) }
     var focusPluginsOnReturn by rememberSaveable { mutableStateOf(false) }
+    val hubSearchRequester = remember { FocusRequester() }
     val hubServersRequester = remember { FocusRequester() }
+    val searchSettingsRequester = remember { FocusRequester() }
     val serversRequester = remember { FocusRequester() }
     val serverRequester = remember { FocusRequester() }
-    var returningToHub by remember { mutableStateOf(false) }
+    var returningFromSubPage by remember { mutableStateOf<String?>(null) }
 
-    BackHandler(enabled = serverPage != null) {
-        serverPage = if (serverPage == SERVERS_PAGE) null else SERVERS_PAGE
-        if (serverPage == null) returningToHub = true
+    BackHandler(enabled = subPage != null) {
+        val current = subPage
+        subPage = when (current) {
+            SEARCH_PAGE, SERVERS_PAGE -> null
+            else -> SERVERS_PAGE
+        }
+        if (subPage == null) returningFromSubPage = current
     }
 
-    LaunchedEffect(serverPage) {
-        val requester = when (serverPage) {
-            null -> hubServersRequester.takeIf { returningToHub }
+    LaunchedEffect(subPage) {
+        val requester = when (subPage) {
+            null -> when (returningFromSubPage) {
+                SEARCH_PAGE -> hubSearchRequester
+                SERVERS_PAGE -> hubServersRequester
+                else -> null
+            }
+            SEARCH_PAGE -> searchSettingsRequester
             SERVERS_PAGE -> serversRequester
             else -> serverRequester
         } ?: return@LaunchedEffect
-        returningToHub = false
+        returningFromSubPage = null
         runCatching { requester.requestFocus() }
     }
 
-    when (val page = serverPage) {
+    when (val page = subPage) {
         null -> ContentDiscoveryHub(
             onNavigateToAddons = {
                 focusPluginsOnReturn = false
                 onNavigateToAddons()
             },
+            onNavigateToSearch = { subPage = SEARCH_PAGE },
+            onNavigateToServers = { subPage = SERVERS_PAGE },
             onNavigateToPlugins = {
                 focusPluginsOnReturn = true
                 onNavigateToPlugins()
             },
-            onNavigateToServers = { serverPage = SERVERS_PAGE },
             showPlugins = showPlugins,
             initialFocusRequester = initialFocusRequester,
             focusPluginsOnReturn = focusPluginsOnReturn && showPlugins,
+            searchFocusRequester = hubSearchRequester,
             serversFocusRequester = hubServersRequester
+        )
+        SEARCH_PAGE -> SearchSettingsContent(
+            initialFocusRequester = searchSettingsRequester,
+            onNavigateToAddons = {
+                focusPluginsOnReturn = false
+                onNavigateToAddons()
+            }
         )
         SERVERS_PAGE -> MediaServersSettingsContent(
             initialFocusRequester = serversRequester,
-            onOpenServer = { serverPage = it }
+            onOpenServer = { subPage = it }
         )
         else -> MediaServerSettingsContent(
             connectionId = page,
             initialFocusRequester = serverRequester,
-            onOpenServer = { serverPage = it },
-            onBack = { serverPage = SERVERS_PAGE }
+            onOpenServer = { subPage = it },
+            onBack = { subPage = SERVERS_PAGE }
         )
     }
 }
@@ -87,11 +108,13 @@ internal fun ContentDiscoverySettingsContent(
 @Composable
 private fun ContentDiscoveryHub(
     onNavigateToAddons: () -> Unit,
-    onNavigateToPlugins: () -> Unit,
+    onNavigateToSearch: () -> Unit,
     onNavigateToServers: () -> Unit,
+    onNavigateToPlugins: () -> Unit,
     showPlugins: Boolean,
     initialFocusRequester: FocusRequester?,
     focusPluginsOnReturn: Boolean,
+    searchFocusRequester: FocusRequester,
     serversFocusRequester: FocusRequester
 ) {
     Column(
@@ -113,6 +136,13 @@ private fun ContentDiscoveryHub(
                 } else {
                     Modifier
                 }
+            )
+            SettingsActionRow(
+                title = stringResource(R.string.settings_search_title),
+                subtitle = stringResource(R.string.settings_search_hub_subtitle),
+                onClick = onNavigateToSearch,
+                leadingIcon = Icons.Default.Search,
+                modifier = Modifier.focusRequester(searchFocusRequester)
             )
             SettingsActionRow(
                 title = stringResource(R.string.settings_media_servers),
@@ -138,4 +168,5 @@ private fun ContentDiscoveryHub(
     }
 }
 
+private const val SEARCH_PAGE = "search"
 private const val SERVERS_PAGE = "servers"

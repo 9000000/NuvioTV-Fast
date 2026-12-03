@@ -50,6 +50,7 @@ internal fun SettingsCollapsibleSection(
     expanded: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
+    value: String = stringResource(if (expanded) R.string.layout_open else R.string.layout_closed),
     icon: ImageVector? = null,
     focusRequester: FocusRequester? = null,
     onFocused: () -> Unit = {},
@@ -62,7 +63,7 @@ internal fun SettingsCollapsibleSection(
         SettingsActionRow(
             title = title,
             subtitle = description,
-            value = stringResource(if (expanded) R.string.layout_open else R.string.layout_closed),
+            value = value,
             onClick = onToggle,
             leadingIcon = icon,
             trailingIcon = if (expanded) Icons.Default.ExpandMore else Icons.AutoMirrored.Filled.KeyboardArrowRight,

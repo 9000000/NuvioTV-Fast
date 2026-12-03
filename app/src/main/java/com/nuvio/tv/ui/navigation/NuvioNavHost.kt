@@ -60,6 +60,7 @@ import com.nuvio.tv.ui.screens.settings.AboutScreen
 import com.nuvio.tv.ui.screens.settings.LayoutSettingsScreen
 import com.nuvio.tv.ui.screens.settings.LicensesAttributionsScreen
 import com.nuvio.tv.ui.screens.settings.PlaybackSettingsScreen
+import com.nuvio.tv.ui.screens.settings.SearchSettingsScreen
 import com.nuvio.tv.ui.screens.settings.SettingsScreen
 import com.nuvio.tv.ui.screens.settings.SupportersContributorsScreen
 import com.nuvio.tv.ui.screens.settings.ThemeSettingsScreen
@@ -1361,7 +1362,8 @@ private fun PlaybackNavHost(
                         Screen.CatalogSeeAll.createRoute(catalogId, addonId, type, fromSearch = true)
                     )
                 },
-                onOpenDiscover = { navController.navigate(Screen.Discover.route) }
+                onOpenDiscover = { navController.navigate(Screen.Discover.route) },
+                onOpenSearchSettings = { navController.navigate(Screen.SearchSettings.route) }
             )
         }
 
@@ -1596,6 +1598,13 @@ private fun PlaybackNavHost(
         composable(Screen.LayoutSettings.route) {
             LayoutSettingsScreen(
                 onBackPress = { navController.popBackStack() }
+            )
+        }
+
+        composable(Screen.SearchSettings.route) {
+            SearchSettingsScreen(
+                onBackPress = { navController.popBackStack() },
+                onNavigateToAddons = { navController.navigate(Screen.AddonManager.route) }
             )
         }
 

@@ -509,6 +509,21 @@
     <string name="settings_content_discovery_subtitle">Add-ons, plugins, catalogs, and discovery sources</string>
     <string name="settings_content_discovery_addons_subtitle">Manage add-ons, catalog order, and collections</string>
     <string name="settings_content_discovery_plugins_subtitle">Manage repositories and stream providers</string>
+    <string name="settings_search_title">Search</string>
+    <string name="settings_search_hub_subtitle">Choose which add-ons are queried during keyword search</string>
+    <string name="settings_search_subtitle">Choose which searchable add-ons participate in keyword search. Home, Discover, Details, and Streams stay unaffected.</string>
+    <string name="settings_search_addons_section">Searchable Add-ons</string>
+    <string name="settings_search_all_addons">Search all add-ons</string>
+    <string name="settings_search_enabled_count">%1$d of %2$d add-ons enabled</string>
+    <string name="settings_search_enabled_catalogs_count">%1$d of %2$d search catalogs enabled</string>
+    <string name="settings_search_addon_all_catalogs">All search catalogs</string>
+    <string name="settings_search_addon_all_catalogs_subtitle">Enable or disable every search catalog in %1$s</string>
+    <string name="settings_search_addon_catalog_ratio">%1$d/%2$d</string>
+    <string name="settings_search_addon_default_subtitle">Search catalog</string>
+    <string name="settings_search_loading">Loading searchable add-ons\u2026</string>
+    <string name="settings_search_empty_title">No searchable add-ons available</string>
+    <string name="settings_search_empty_subtitle">Install or enable an add-on with search catalogs to customize keyword search sources.</string>
+    <string name="settings_search_open_addons">Manage Add-ons</string>
     <string name="settings_plugins">Plugins</string>
     <string name="settings_plugins_subtitle">Repositories and providers</string>
     <string name="settings_integration">Integrations</string>
@@ -2297,6 +2312,7 @@
     <string name="search_no_results_title">No Results</string>
     <string name="search_no_results_subtitle">Try searching with different keywords</string>
     <string name="search_error_no_catalogs">No searchable catalogs found in installed addons</string>
+    <string name="search_error_all_addons_disabled">All searchable add-ons are disabled in Search Settings</string>
 
     <string name="library_syncing">Syncing Trakt library\u2026</string>
     <string name="library_title">Library</string>
@@ -2935,6 +2951,7 @@
     <string name="cd_open_discover">Open discover</string>
     <string name="cd_clear_search">Clear search</string>
     <string name="cd_voice_search">Voice search</string>
+    <string name="cd_search_settings">Search settings</string>
     <string name="cd_donation_qr">Donation QR code</string>
     <string name="cd_contributor_qr">Contributor support QR code</string>
     <string name="cd_expand">Expand %1$s</string>
