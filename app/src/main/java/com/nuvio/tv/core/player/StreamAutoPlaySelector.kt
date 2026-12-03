@@ -38,7 +38,7 @@ object StreamAutoPlaySelector {
         return directDebridEntries + orderedAddons + pluginEntries
     }
 
-    private fun isPlayable(stream: Stream): Boolean {
+    internal fun isPlayable(stream: Stream): Boolean {
         // External URL streams (e.g. error pages, web links) are not playable,
         // except nuvio:// links, which open a page inside Nuvio.
         if (stream.isExternal()) return stream.externalUrl?.startsWith("nuvio://", ignoreCase = true) == true
@@ -58,6 +58,76 @@ object StreamAutoPlaySelector {
             // A YouTube id is resolved to a playable URL on the device when the stream is played.
             // Builds without in-app YouTube playback open the watch page instead, an external link.
             (AppFeaturePolicy.inAppTrailerPlaybackEnabled && stream.youTubeIdToResolve() != null)
+    }
+
+    internal fun filterCandidateStreams(
+        streams: List<Stream>,
+        source: StreamAutoPlaySource,
+        installedAddonNames: Set<String>,
+        selectedAddons: Set<String>,
+        selectedPlugins: Set<String>
+    ): List<Stream> {
+        if (streams.isEmpty()) return emptyList()
+        val effectiveSource = if (!AppFeaturePolicy.pluginsEnabled && source == StreamAutoPlaySource.ENABLED_PLUGINS_ONLY) {
+            StreamAutoPlaySource.INSTALLED_ADDONS_ONLY
+        } else {
+            source
+        }
+
+        // Built-in Usenet is a source the user set up like an addon, not a plugin.
+        fun isAddonStream(stream: Stream) =
+            stream.addonName in installedAddonNames || stream.addonName == BuiltInUsenetService.GROUP_NAME
+        val sourceScopedStreams = when (effectiveSource) {
+            StreamAutoPlaySource.ALL_SOURCES -> streams
+            StreamAutoPlaySource.INSTALLED_ADDONS_ONLY -> streams.filter { it.serverTarget != null || isAddonStream(it) }
+            StreamAutoPlaySource.ENABLED_PLUGINS_ONLY -> streams.filter { !isAddonStream(it) }
+        }
+        return sourceScopedStreams.filter { stream ->
+            if (stream.serverTarget != null) {
+                true
+            } else if (isAddonStream(stream)) {
+                selectedAddons.isEmpty() || stream.addonName in selectedAddons
+            } else {
+                selectedPlugins.isEmpty() || stream.addonName in selectedPlugins
+            }
+        }
+    }
+
+    internal fun filterRegexMatchingStreams(
+        streams: List<Stream>,
+        regexPattern: String
+    ): List<Stream> {
+        val pattern = regexPattern.trim()
+        val userRegex = runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }.getOrNull()
+            ?: return emptyList()
+
+        // Auto-extract exclusion patterns from negative lookaheads
+        val exclusionMatches = Regex("\\(\\?![^)]*?\\(([^)]+)\\)").findAll(pattern)
+        val exclusionWords = exclusionMatches
+            .flatMap { match -> match.groupValues[1].split("|") }
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toList()
+        val excludeRegex = if (exclusionWords.isNotEmpty()) {
+            Regex("\\b(${exclusionWords.joinToString("|")})\\b", RegexOption.IGNORE_CASE)
+        } else null
+
+        return streams.filter { stream ->
+            if (!isPlayable(stream)) return@filter false
+
+            val searchableText = buildString {
+                append(stream.addonName).append(' ')
+                append(stream.name.orEmpty()).append(' ')
+                append(stream.title.orEmpty()).append(' ')
+                append(stream.description.orEmpty()).append(' ')
+                append(stream.getStreamUrl().orEmpty())
+                if (stream.isTorrent()) append(' ').append(stream.infoHash.orEmpty())
+            }
+
+            if (!userRegex.containsMatchIn(searchableText)) return@filter false
+            if (excludeRegex != null && excludeRegex.containsMatchIn(searchableText)) return@filter false
+            true
+        }
     }
 
     /**
@@ -109,29 +179,13 @@ object StreamAutoPlaySelector {
     ): Stream? {
         if (streams.isEmpty()) return null
 
-        val effectiveSource = if (!AppFeaturePolicy.pluginsEnabled && source == StreamAutoPlaySource.ENABLED_PLUGINS_ONLY) {
-            StreamAutoPlaySource.INSTALLED_ADDONS_ONLY
-        } else {
-            source
-        }
-
-        // Built-in Usenet is a source the user set up like an addon, not a plugin.
-        fun isAddonStream(stream: Stream) =
-            stream.addonName in installedAddonNames || stream.addonName == BuiltInUsenetService.GROUP_NAME
-        val sourceScopedStreams = when (effectiveSource) {
-            StreamAutoPlaySource.ALL_SOURCES -> streams
-            StreamAutoPlaySource.INSTALLED_ADDONS_ONLY -> streams.filter { it.serverTarget != null || isAddonStream(it) }
-            StreamAutoPlaySource.ENABLED_PLUGINS_ONLY -> streams.filter { !isAddonStream(it) }
-        }
-        val candidateStreams = sourceScopedStreams.filter { stream ->
-            if (stream.serverTarget != null) {
-                true
-            } else if (isAddonStream(stream)) {
-                selectedAddons.isEmpty() || stream.addonName in selectedAddons
-            } else {
-                selectedPlugins.isEmpty() || stream.addonName in selectedPlugins
-            }
-        }
+        val candidateStreams = filterCandidateStreams(
+            streams = streams,
+            source = source,
+            installedAddonNames = installedAddonNames,
+            selectedAddons = selectedAddons,
+            selectedPlugins = selectedPlugins
+        )
 
         // In MANUAL mode, only match bingeGroup if caller explicitly enabled bingeGroupOnly (e.g., player next-episode fallback).
         // Otherwise, MANUAL mode must never auto-select any stream.
@@ -162,54 +216,7 @@ object StreamAutoPlaySelector {
         return when (mode) {
             StreamAutoPlayMode.MANUAL -> null
             StreamAutoPlayMode.FIRST_STREAM -> candidateStreams.firstOrNull { isPlayable(it) }
-            StreamAutoPlayMode.REGEX_MATCH -> {
-                val pattern = regexPattern.trim()
-
-                // Try to compile the user regex
-                val userRegex = runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }.getOrNull()
-                if (userRegex == null) return null
-
-                // Auto-extract exclusion patterns from negative lookaheads
-                val exclusionMatches = Regex("\\(\\?![^)]*?\\(([^)]+)\\)").findAll(pattern)
-
-                val exclusionWords = exclusionMatches
-                    .flatMap { match -> match.groupValues[1].split("|") }
-                    .map { it.trim() }
-                    .filter { it.isNotBlank() }
-                    .toList()
-
-                val excludeRegex = if (exclusionWords.isNotEmpty()) {
-                    Regex("\\b(${exclusionWords.joinToString("|")})\\b", RegexOption.IGNORE_CASE)
-                } else null
-
-                // 1. Build list of ALL regex‑matching streams
-                val matchingStreams = candidateStreams.filter { stream ->
-                    if (!isPlayable(stream)) return@filter false
-
-                    val searchableText = buildString {
-                        append(stream.addonName).append(' ')
-                        append(stream.name.orEmpty()).append(' ')
-                        append(stream.title.orEmpty()).append(' ')
-                        append(stream.description.orEmpty()).append(' ')
-                        append(stream.getStreamUrl().orEmpty())
-                        if (stream.isTorrent()) append(' ').append(stream.infoHash.orEmpty())
-                    }
-
-                    // Must match include pattern
-                    if (!userRegex.containsMatchIn(searchableText)) return@filter false
-
-                    // Must NOT match exclusion pattern
-                    if (excludeRegex != null && excludeRegex.containsMatchIn(searchableText)) {
-                        return@filter false
-                    }
-
-                    true
-                }
-
-                if (matchingStreams.isEmpty()) return null
-                matchingStreams.firstOrNull { isPlayable(it) }
-            }
-
+            StreamAutoPlayMode.REGEX_MATCH -> filterRegexMatchingStreams(candidateStreams, regexPattern).firstOrNull()
         }
     }
 }

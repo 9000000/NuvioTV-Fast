@@ -1129,7 +1129,7 @@
     <string name="sub_org_by_addon_desc">Group subtitles by addon source.</string>
 
     <string name="autoplay_preload_next_episode">Preload Next Episode Sources</string>
-    <string name="autoplay_preload_next_episode_sub">Start searching for sources in the background before the next episode button appears.</string>
+    <string name="autoplay_preload_next_episode_sub">Start searching for sources in the background 10 minutes before the current episode ends.</string>
 
     <string name="autoplay_reuse_last_link">Reuse Last Link</string>
     <string name="autoplay_reuse_last_link_sub">Auto-play your last working stream for this same movie/episode when cache is still valid</string>
@@ -1149,8 +1149,8 @@
     <string name="autoplay_post_play_movie_threshold_sub">Choose when movie recommendations appear. Episodes follow the Next Episode Threshold setting.</string>
     <string name="autoplay_next_episode">Auto-play Next Episode</string>
     <string name="autoplay_next_episode_sub">Start next episode automatically when prompt appears.</string>
-    <string name="autoplay_next_episode_fallback">Fallback when binge group fails</string>
-    <string name="autoplay_next_episode_fallback_sub">Auto-select first available stream if binge group is not found. When off, shows the stream picker instead.</string>
+    <string name="autoplay_next_episode_fallback">Fall back to another add-on</string>
+    <string name="autoplay_next_episode_fallback_sub">Next episode stays on the add-on you are watching and its closest matching stream profile. When that add-on has no matching stream, pick the closest match from another add-on. When off, the stream picker opens instead.</string>
     <string name="autoplay_prefer_binge_group">Prefer Binge Group (Next Episode)</string>
     <string name="autoplay_prefer_binge_group_sub">Try the same source profile first (same addon/quality group) before normal auto-play rules.</string>
     <string name="autoplay_reuse_binge_group">Reuse Binge Group</string>

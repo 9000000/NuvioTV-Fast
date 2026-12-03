@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.player
 
+import com.nuvio.tv.core.player.NextEpisodeSourceReference
 import com.nuvio.tv.data.local.PlayerPreference
 import com.nuvio.tv.data.local.PlayerSettings
 import com.nuvio.tv.data.local.StreamAutoPlayMode
@@ -88,6 +89,69 @@ class SourceFallbackTest {
         val regexSettings = settings.copy(streamAutoPlayMode = StreamAutoPlayMode.REGEX_MATCH, streamAutoPlayRegex = "Source 3")
 
         assertEquals(candidates[2], next(candidates, settings = regexSettings))
+    }
+
+    @Test
+    fun sourceReferencePrefersMatchingAddonAndSpecsBeforeSwitchingAddons() {
+        val failedFromAddonA = Stream(
+            name = "1080p",
+            title = null,
+            description = "Show.S01E02.1080p.WEB-DL.Vietsub",
+            url = "https://a.example.com/failed.mkv",
+            ytId = null,
+            infoHash = null,
+            fileIdx = null,
+            externalUrl = null,
+            behaviorHints = null,
+            addonName = "AddonA",
+            addonLogo = null
+        )
+        val otherAddonFirst = Stream(
+            name = "4K",
+            title = null,
+            description = "Show.S01E02.2160p.REMUX",
+            url = "https://b.example.com/first.mkv",
+            ytId = null,
+            infoHash = null,
+            fileIdx = null,
+            externalUrl = null,
+            behaviorHints = null,
+            addonName = "AddonB",
+            addonLogo = null
+        )
+        val sameAddonBackup = Stream(
+            name = "1080p",
+            title = null,
+            description = "Show.S01E02.1080p.WEB-DL.Vietsub Backup",
+            url = "https://a.example.com/backup.mkv",
+            ytId = null,
+            infoHash = null,
+            fileIdx = null,
+            externalUrl = null,
+            behaviorHints = null,
+            addonName = "AddonA",
+            addonLogo = null
+        )
+        val reference = NextEpisodeSourceReference(
+            addonName = "AddonA",
+            stream = failedFromAddonA,
+            currentSeason = 1,
+            currentEpisode = 1,
+            nextSeason = 1,
+            nextEpisode = 2
+        )
+
+        val picked = nextSourceFallbackCandidate(
+            streams = listOf(failedFromAddonA, otherAddonFirst, sameAddonBackup),
+            settings = settings,
+            installedAddonNames = setOf("AddonA", "AddonB"),
+            triedKeys = setOf(failedFromAddonA.sourceFallbackKey()),
+            failedAddonName = "AddonA",
+            failedInfoHash = null,
+            sourceReference = reference
+        )
+
+        assertEquals(sameAddonBackup, picked)
     }
 
     private fun next(

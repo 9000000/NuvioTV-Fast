@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+private const val NEXT_EPISODE_PRELOAD_LEAD_MS = 10 * 60 * 1_000L
+
 internal fun PlayerRuntimeController.fetchMetaDetails(id: String?, type: String?) {
     if (id.isNullOrBlank() || type.isNullOrBlank()) return
 
@@ -297,6 +299,7 @@ private fun PlayerRuntimeController.clearNextEpisodeAndCancelPostPlay() {
         resetPostPlayOverlayState(clearEpisode = true)
         return
     }
+    cancelNextEpisodePreload()
     _uiState.update {
         it.copy(
             nextEpisode = null,
@@ -318,6 +321,9 @@ private fun PlayerRuntimeController.applyRecomputedNextEpisode(
     ) {
         resetPostPlayOverlayState(clearEpisode = true)
         return
+    }
+    if (nextEpisodePreloadVideoId != null && nextEpisodePreloadVideoId != nextInfo.videoId) {
+        cancelNextEpisodePreload()
     }
     _uiState.update { state ->
         val sameEpisode = state.nextEpisode?.videoId == nextInfo.videoId
@@ -350,6 +356,7 @@ internal fun PlayerRuntimeController.resetPostPlayOverlayState(clearEpisode: Boo
         )
     }
     if (clearEpisode) {
+        cancelNextEpisodePreload()
         nextEpisodeVideo = null
     }
 }
@@ -361,6 +368,24 @@ internal fun PlayerRuntimeController.evaluatePostPlayOverlayVisibility(positionM
     // Prefer the largest known duration; the per-poll value can drop transiently.
     val effectiveDurationEarly = maxOf(durationMs, lastKnownDuration)
     if (isShortPlaceholderDuration(effectiveDurationEarly)) return
+    val preloadState = _uiState.value
+    val preloadEpisode = preloadState.nextEpisode
+    val effectiveDuration = effectiveDurationEarly
+    val remainingMs = effectiveDuration - positionMs.coerceAtLeast(0L)
+    if (
+        preloadNextEpisodeSourcesSetting &&
+        nextEpisodePreloadVideoId != nextEpisodeVideo?.id &&
+        preloadState.error.isNullOrBlank() &&
+        !preloadState.postPlayDismissedForCurrentEpisode &&
+        preloadEpisode?.hasAired == true &&
+        nextEpisodeVideo != null &&
+        effectiveDuration > 0L &&
+        remainingMs <= NEXT_EPISODE_PRELOAD_LEAD_MS &&
+        !isPlayingDiscExtra()
+    ) {
+        preloadNextEpisodeSources()
+    }
+
     // Act only after this stream has reported a position away from its end.
     if (!endDetectionArmed) {
         if (!PlayerNextEpisodeRules.isAwayFromEnd(
@@ -386,27 +411,6 @@ internal fun PlayerRuntimeController.evaluatePostPlayOverlayVisibility(positionM
         return
     }
     if (state.postPlayMode != null || state.postPlayDismissedForCurrentEpisode) return
-
-    val effectiveDuration = effectiveDurationEarly
-
-    // Preload: start fetching sources for next episode before the button appears.
-    if (preloadNextEpisodeSourcesSetting && !nextEpisodePreloadTriggered && state.nextEpisode != null) {
-        val preloadLeadMs = maxOf(streamAutoPlayTimeoutSecondsSetting.toLong() * 1_000L, 10_000L)
-            .coerceAtMost(30_000L)
-        val shouldPreloadByCard = PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
-            positionMs = positionMs + preloadLeadMs,
-            durationMs = effectiveDuration,
-            skipIntervals = skipIntervals,
-            thresholdMode = nextEpisodeThresholdModeSetting,
-            thresholdPercent = nextEpisodeThresholdPercentSetting,
-            thresholdMinutesBeforeEnd = nextEpisodeThresholdMinutesBeforeEndSetting
-        )
-        val shouldPreloadByEnd = effectiveDuration > 0L &&
-            (effectiveDuration - positionMs) <= preloadLeadMs
-        if (shouldPreloadByCard || shouldPreloadByEnd) {
-            preloadNextEpisodeSources()
-        }
-    }
 
     val shouldShow = PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
         positionMs = positionMs,

@@ -3,6 +3,8 @@ package com.nuvio.tv.ui.screens.player
 import android.util.Log
 import com.nuvio.tv.R
 import com.nuvio.tv.core.debrid.DirectDebridPlayableResult
+import com.nuvio.tv.core.player.NextEpisodeSourceMatcher
+import com.nuvio.tv.core.player.NextEpisodeSourceReference
 import com.nuvio.tv.core.player.StreamAutoPlaySelector
 import com.nuvio.tv.data.local.PlayerSettings
 import com.nuvio.tv.domain.model.Stream
@@ -53,6 +55,8 @@ internal fun PlayerRuntimeController.restartSourceFallback(
     sourceFallbackAttempts = autoSelection?.attempts ?: 0
     sourceFallbackTriedKeys.clear()
     autoSelection?.let { tried -> sourceFallbackTriedKeys += tried.keys }
+    sourceFallbackReference = autoSelection?.sourceReference
+    sourceFallbackAllowsCrossAddon = autoSelection?.allowCrossAddonFallback ?: true
 }
 
 /** Shows [errorMessage] as the playback error unless the next matching source is tried instead. */
@@ -111,7 +115,9 @@ internal fun PlayerRuntimeController.tryFallbackToNextSourceAfterError(errorMess
                 installedAddonNames = installedAddonNames,
                 triedKeys = sourceFallbackTriedKeys,
                 failedAddonName = failedAddonName,
-                failedInfoHash = failedInfoHash
+                failedInfoHash = failedInfoHash,
+                sourceReference = sourceFallbackReference,
+                allowCrossAddonFallback = sourceFallbackAllowsCrossAddon
             )
             if (next == null) {
                 val searchDone = !sources.isLoadingSourceStreams &&
@@ -158,6 +164,10 @@ internal fun PlayerRuntimeController.tryFallbackToNextSourceAfterError(errorMess
 /**
  * The best stream auto source selection would pick from [streams], leaving out the sources
  * already tried and other copies of the torrent that failed.
+ *
+ * When [sourceReference] is given, the failed add-on is retried first with its closest matching
+ * stream profile before any other add-on is considered, so the fallback stays on the same source
+ * the viewer was watching.
  */
 internal fun nextSourceFallbackCandidate(
     streams: List<Stream>,
@@ -165,12 +175,28 @@ internal fun nextSourceFallbackCandidate(
     installedAddonNames: Set<String>,
     triedKeys: Set<String>,
     failedAddonName: String?,
-    failedInfoHash: String?
+    failedInfoHash: String?,
+    sourceReference: NextEpisodeSourceReference? = null,
+    allowCrossAddonFallback: Boolean = true
 ): Stream? {
     val untried = streams.filterNot { stream ->
         stream.sourceFallbackKey() in triedKeys ||
             (failedInfoHash != null && stream.addonName == failedAddonName &&
                 stream.getEffectiveInfoHash().equals(failedInfoHash, ignoreCase = true))
+    }
+    if (sourceReference != null && untried.isNotEmpty()) {
+        val ranked = NextEpisodeSourceMatcher.rankAllCandidates(
+            streams = untried,
+            reference = sourceReference,
+            mode = settings.streamAutoPlayMode,
+            regexPattern = settings.streamAutoPlayRegex,
+            source = settings.streamAutoPlaySource,
+            installedAddonNames = installedAddonNames,
+            selectedAddons = settings.streamAutoPlaySelectedAddons,
+            selectedPlugins = settings.streamAutoPlaySelectedPlugins,
+            allowCrossAddonFallback = allowCrossAddonFallback
+        ).firstOrNull { !it.isExternal() && StreamAutoPlaySelector.isPlayable(it) }
+        return ranked
     }
     return StreamAutoPlaySelector.selectAutoPlayStream(
         streams = untried,

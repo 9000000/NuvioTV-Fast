@@ -1080,7 +1080,7 @@
     <string name="sub_org_by_addon_desc">Nhóm phụ đề theo nguồn của tiện ích.</string>
 
     <string name="autoplay_preload_next_episode">Tải trước nguồn tập tiếp theo</string>
-    <string name="autoplay_preload_next_episode_sub">Bắt đầu tìm kiếm nguồn phát trong nền trước khi nút tập tiếp theo xuất hiện.</string>
+    <string name="autoplay_preload_next_episode_sub">Tự động tìm nguồn phát trong nền từ 10 phút trước khi tập hiện tại kết thúc.</string>
 
     <string name="autoplay_reuse_last_link">Dùng lại liên kết cuối</string>
     <string name="autoplay_reuse_last_link_sub">Tự động phát luồng hoạt động gần nhất cho cùng một phim điện ảnh/tập phim khi bộ nhớ đệm vẫn còn hiệu lực.</string>
@@ -1100,8 +1100,8 @@
     <string name="autoplay_post_play_movie_threshold_sub">Chọn thời điểm hiển thị đề xuất phim. Các tập phim tuân theo cài đặt Ngưỡng tập tiếp theo.</string>
     <string name="autoplay_next_episode">Tự động phát tập tiếp theo</string>
     <string name="autoplay_next_episode_sub">Tự động phát tập tiếp theo khi lời nhắc xuất hiện.</string>
-    <string name="autoplay_next_episode_fallback">Dự phòng khi nhóm phát liên tục bị lỗi</string>
-    <string name="autoplay_next_episode_fallback_sub">Tự động chọn luồng đầu tiên có sẵn nếu không tìm thấy nhóm phát liên tục. Khi tắt, trình chọn luồng sẽ được hiển thị.</string>
+    <string name="autoplay_next_episode_fallback">Dự phòng sang addon khác</string>
+    <string name="autoplay_next_episode_fallback_sub">Tập tiếp theo giữ đúng addon đang xem và luồng có thông số giống nhất. Khi addon đó không có luồng phù hợp, chọn luồng giống nhất từ addon khác. Khi tắt, trình chọn luồng sẽ mở ra.</string>
     <string name="autoplay_prefer_binge_group">Ưu tiên nhóm phát liên tục (Tập tiếp theo)</string>
     <string name="autoplay_prefer_binge_group_sub">Ưu tiên cùng cấu hình nguồn (cùng tiện ích/nhóm chất lượng) trước các quy tắc tự động phát thông thường.</string>
     <string name="autoplay_reuse_binge_group">Dùng lại nhóm phát liên tục</string>

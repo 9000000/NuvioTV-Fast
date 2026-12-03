@@ -53,7 +53,7 @@ internal class StreamSearchSessionCache(
         lateinit var job: Job
         @Volatile var invalidated: Boolean = false
         var completedAtMs: Long? = null
-        var lastSuccessfulResult: NetworkResult.Success<List<AddonStreams>>? = null
+        @Volatile var lastSuccessfulResult: NetworkResult.Success<List<AddonStreams>>? = null
     }
 
     private val mutex = Mutex()
@@ -116,7 +116,18 @@ internal class StreamSearchSessionCache(
             if (forceRefresh) {
                 sessions.remove(key)?.cancelAndComplete()
             } else {
-                sessions[key]?.let { return@withLock it }
+                val existing = sessions[key]
+                if (existing != null &&
+                    existing.state.value.result is NetworkResult.Error &&
+                    existing.lastSuccessfulResult == null
+                ) {
+                    // A no-result error is terminal here; don't let a new observer join
+                    // during the brief window before the failed session is removed.
+                    sessions.remove(key)
+                    existing.cancelAndComplete()
+                } else {
+                    existing?.let { return@withLock it }
+                }
             }
 
             createSession(key, producer).also { session ->
