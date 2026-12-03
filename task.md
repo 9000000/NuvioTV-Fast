@@ -1,3 +1,45 @@
+# Danh Sách Task - Đồng Bộ `upstream/dev` → `tet2` (02-12-2026 – 03-12-2026: `f03b74c75` → `47ab676ed`) (`sync-upstream-dev-2026-12-03`)
+
+> **Kế hoạch tương ứng**: [PLAN-sync-upstream-dev-2026-12-03.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-sync-upstream-dev-2026-12-03.md)
+> **Phạm vi**: Hợp nhất 8 commit mới nhất (`c980194ec`, PR `#4995`, `#4997`, `#4999`) từ `upstream/dev` (`47ab676ed`) sang `tet2`; giải quyết 1 tệp `CONFLICT` ở `AuthManager.kt` (giữ nguyên tối ưu cold-start `AuthState.FullAccount` của `tet2` trong khi gỡ `AuthDiagnostics` theo upstream); kiểm toán 4 tệp auto-merge giao cắt (`NetworkModule.kt`, `PlayerSettingsDataStore.kt`, `NuvioMpvSurfaceView.kt`, `values-it/strings.xml`) và xác minh Moshi codegen (`MDBListRatingDtos.kt`) + đa flavor build/tests.
+
+---
+
+## 📋 Task Breakdown (`SYNC1203`)
+
+### Phase 1: Sao Lưu, Đồng Bộ Nhánh `dev` & Khởi Tạo Merge
+- [x] **SYNC1203-01**: Tạo nhánh dự phòng `backup-tet2-before-merge-20261203` tại `2a6d19bfd`, fast-forward `dev` cục bộ lên `47ab676ed` và chạy `git merge --no-commit --no-ff upstream/dev`
+  - **Vai trò**: Git Release Architect
+  - **Mô tả**: Đã tạo điểm khôi phục `backup-tet2-before-merge-20261203` tại `2a6d19bfd`, fast-forward `dev` cục bộ lên `47ab676ed` và khởi tạo merge không tự commit.
+
+### Phase 2: Giải Quyết Xung Đột & Kiểm Toán Auto-Merge
+- [x] **SYNC1203-02**: Giải quyết xung đột `AuthManager.kt`
+  - **Vai trò**: Auth & Cold-Start Engineer
+  - **Mô tả**: Đã nhận đầy đủ việc gỡ bỏ `AuthDiagnostics` / `AuthDiagnosticReportRepository` + dọn tệp `auth_diagnostics_queue.jsonl` của commit `c980194ec`, đồng thời giữ nguyên khối tối ưu cold-start xuất sớm `_authState.value = AuthState.FullAccount(...)` trước `validateAuthenticatedSession(force = false)` của `tet2`.
+  - **File**: [AuthManager.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/core/auth/AuthManager.kt)
+
+- [x] **SYNC1203-03**: Kiểm toán 4 tệp auto-merge giao cắt (`NetworkModule.kt`, `PlayerSettingsDataStore.kt`, `NuvioMpvSurfaceView.kt`, `values-it/strings.xml`) & kiểm tra 0 tham chiếu dead-code
+  - **Vai trò**: Architecture & Merge Audit Inspector
+  - **Mô tả**: Đã kiểm tra `NetworkModule.kt` giữ `Dispatcher(32/12)` + `ArcDns.onChange`; `PlayerSettingsDataStore.kt` & `NuvioMpvSurfaceView.kt` nhận mặc định `HARDWARE_DIRECT` (PR #4999) đồng thời giữ nguyên `SubtitleFontOption`/TTS/Surround/`markMediaRequested` → `applyHeaders`/IPTV; `values-it/strings.xml` giữ `Nuvio TV`; `git grep` xác nhận 0 tham chiếu code chết tới `AuthDiagnostics*`/`AuthDiagnosticReport*`.
+  - **File**: [NetworkModule.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/core/di/NetworkModule.kt), [PlayerSettingsDataStore.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/data/local/PlayerSettingsDataStore.kt), [NuvioMpvSurfaceView.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/player/NuvioMpvSurfaceView.kt), [strings.xml (it)](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/res/values-it/strings.xml)
+
+### Phase 3: Quét Tài Nguyên XML & Biên Dịch Đa Flavor
+- [x] **SYNC1203-04**: Quét 0 khóa XML trùng trên toàn bộ `app/src/main/res/values*/*.xml` & biên dịch `FullDebug`, `PlaystoreDebug`, `FullDebugUnitTestKotlin`, `mergeFullDebugResources`
+  - **Vai trò**: Build & Resource Verification Engineer
+  - **Mô tả**: Quét 186 tệp XML trên 42 thư mục ngôn ngữ (`errors=0`, 0 conflict marker); biên dịch `FullDebug` (4m 25s) và `PlaystoreDebug` (3m 16s) bao gồm Moshi codegen trên `MDBListRatingDtos.kt` đạt `BUILD SUCCESSFUL` (0 lỗi).
+
+### Phase 4: Kiểm Thử Tự Động
+- [x] **SYNC1203-05**: Chạy các bộ Unit Test liên quan (`core.auth.*`, `data.remote.dto.mdblist.*`, `data.mdblist.*`, `data.local.*`, `UserAgentFallbackTest`, `PlaybackNetworkingSslVerificationTest`, `core.tts.*`, `features.livetv.*`)
+  - **Vai trò**: QA & Verification Engineer
+  - **Mô tả**: Chạy 59 suite / 497 unit test đạt **497/497 PASS (0 fail, 0 skip)** (`BUILD SUCCESSFUL in 1m 12s`).
+
+### Phase 5: Hoàn Tất Merge Commit & Báo Cáo Chi Tiết
+- [x] **SYNC1203-06**: Đóng gói commit merge sạch trên `tet2`, cập nhật `task.md` và xuất báo cáo chi tiết
+  - **Vai trò**: Release Coordinator
+  - **Mô tả**: Đã tạo commit merge chuẩn trên `tet2` + commit `docs:` cho `PLAN-sync-upstream-dev-2026-12-03.md` & `task.md` (không tự push), xuất báo cáo chi tiết bằng Tiếng Việt.
+
+---
+
 # Danh Sách Task - Đồng Bộ `upstream/dev` → `tet2` (02-12-2026 — Đợt 2: `b1ee225d5` → `f03b74c75`) (`sync-upstream-dev-2026-12-02-r2`)
 
 > **Kế hoạch tương ứng**: [PLAN-sync-upstream-dev-2026-12-02-r2.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-sync-upstream-dev-2026-12-02-r2.md)
