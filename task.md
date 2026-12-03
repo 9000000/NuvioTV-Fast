@@ -1,3 +1,52 @@
+# Danh Sách Task - Đồng Bộ `origin/dev` → `tet2` (03-12-2026, đợt 2) (`sync-origin-dev-2026-12-03-r2`)
+
+> **Kế hoạch tương ứng**: [PLAN-sync-origin-dev-2026-12-03-r2.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-sync-origin-dev-2026-12-03-r2.md)
+> **Phạm vi**: Tích hợp mọi commit reachable từ `origin/dev` mà `tet2` chưa có, bằng merge commit có backup; giữ nguyên tùy chỉnh `tet2`, chỉ nhận thay đổi upstream sau khi audit và ghi rõ quyết định. Sau fetch cuối, `origin/dev`=`feb23fefc9b1e5eea08446869bc66aa7865157ad`, HEAD cũ `tet2`=`8e3aa008ee3fdfd7b50d0057dd680b986f4c8515`; delta 7 commit. Đã tạo merge commit `b8af070d83df9e50e90d63a1ad82299339d950d8` (parent 1 là HEAD cũ, parent 2 là `origin/dev`) và xác nhận remote là ancestor. Patch tùy chỉnh `app/build.gradle.kts` SHA-256 `463A49EE7CF15C56D820BBE530A0AE28BCF12CCB072CE025DF84CB55D444BE20` đã được khôi phục nguyên trạng ngoài commit. Unit test đạt 72/72; hai variant build thành công. Không có thiết bị Android kết nối nên smoke test chưa chạy. Báo cáo: `docs/merges/2026-12-03-origin-dev-sync-r2-report.md`; chưa push.
+
+---
+
+## 📋 Task Breakdown (`SYNC1203-R2`)
+
+### Phase 1: Làm Mới Nguồn, Sao Lưu và Khởi Tạo Merge
+- [x] **SYNC1203-R2-01**: Fetch `origin/dev`, xác nhận delta, ghi status, tạo backup và khởi tạo merge
+  - **Vai trò**: Git Release Architect
+  - **Mô tả**: Đã xác nhận `tet2`=`8e3aa008ee3fdfd7b50d0057dd680b986f4c8515`, `origin/dev`=`feb23fefc9b1e5eea08446869bc66aa7865157ad`, merge-base=`47ab676ed4bbd1066ddc4eaa02aaa7c1ca26b951`; 7 commit/7 tệp source-only, merge-tree sạch. Đã lưu patch Gradle checksum `463A49EE7CF15C56D820BBE530A0AE28BCF12CCB072CE025DF84CB55D444BE20`, tạo backup branch `backup-tet2-before-merge-20261203-r2` tại HEAD, stash riêng Gradle có hash `796e6cd54ccc3afd8c0ec5617e542ec657e51f80`, rồi khởi tạo merge `--no-commit --no-ff` không conflict. Tài liệu và nhật ký lỗi vẫn ngoài index.
+
+### Phase 2: Hòa Trộn Usenet, Native Engine và MPV
+- [x] **SYNC1203-R2-02**: Hòa trộn logic phân biệt Usenet namesake/ngày tập và hai regression test
+  - **Vai trò**: Usenet Domain Engineer
+  - **Phụ thuộc**: `SYNC1203-R2-01`
+  - **Mô tả**: Đã audit các nhánh title, ngày phát sóng, repost, thiếu metadata, timeout/cancellation/fallback. Reviewer độc lập không thấy lỗi chặn; ghi nhận tradeoff repost trong 90 ngày sau tập namesake mới. Hai test class Usenet đạt 72/72.
+
+- [x] **SYNC1203-R2-03**: Cập nhật Usenet engine source/manifest và đánh giá nâng MPV có điều kiện
+  - **Vai trò**: Native Build & Playback Engineer
+  - **Phụ thuộc**: `SYNC1203-R2-01`
+  - **Mô tả**: Đối chiếu revision và manifest native. HEAD `tet2` đã dùng `mpv-android-lib` `0.2.2` như upstream, nên merge không đổi `app/build.gradle.kts`; patch/stash đã giữ riêng tùy chỉnh người dùng hạ version làm việc xuống `0.2.1`. Kiểm chứng trên `0.2.2`, rồi khôi phục đúng thay đổi cục bộ sau khi chốt merge và báo cáo kết quả. Không tự tạo prebuilt ngoài quy trình dự án.
+
+### Phase 3: Audit Và Kiểm Chứng
+- [x] **SYNC1203-R2-04**: Audit toàn bộ merge diff, conflict và tùy chỉnh `tet2`
+  - **Vai trò**: Quality Inspector
+  - **Phụ thuộc**: `SYNC1203-R2-02`, `SYNC1203-R2-03`
+  - **Mô tả**: Đã rà merge diff và xác nhận staged chỉ gồm 6 tệp dự kiến; không có conflict marker/unmerged. Native manifest khớp cả bốn prebuilt hash sau khi chạy script chính thức. `app/build.gradle.kts` không đổi trong merge, giữ cấu hình `tet2`; patch người dùng vẫn khôi phục được.
+
+- [x] **SYNC1203-R2-05**: Chạy unit test Usenet và compile hai flavor
+  - **Vai trò**: Build Verification Engineer
+  - **Phụ thuộc**: `SYNC1203-R2-04`
+  - **Mô tả**: Đã chạy `:app:testFullDebugUnitTest` lọc hai class (72 test, 0 failure/error/skip), `:app:assembleFullDebug` và `:app:assemblePlaystoreDebug` thành công; prebuilt checker và `git diff --cached --check` đạt. Build có warning AndroidManifest/Kotlin/dependency, không có lỗi.
+
+- [x] **SYNC1203-R2-06**: Smoke test Usenet và MPV trên thiết bị phù hợp
+  - **Vai trò**: Playback QA Engineer
+  - **Phụ thuộc**: `SYNC1203-R2-05`
+  - **Mô tả**: Đã kiểm tra `adb devices -l` bằng ADB từ Android SDK; danh sách trống nên không có thiết bị để cài app hoặc thao tác playback. Smoke test Usenet reconnect và MPV phát/seek/đổi stream chưa chạy; môi trường không có thiết bị.
+
+### Phase 4: Hoàn Tất Và Báo Cáo
+- [x] **SYNC1203-R2-07**: Tạo merge commit, hoàn tất task và báo cáo quyết định từng tệp
+  - **Vai trò**: Release Coordinator
+  - **Phụ thuộc**: `SYNC1203-R2-05`, `SYNC1203-R2-06`
+  - **Mô tả**: Đã tạo merge commit `b8af070d83df9e50e90d63a1ad82299339d950d8`; parent thứ hai là `feb23fefc9b1e5eea08446869bc66aa7865157ad` và `origin/dev` là ancestor của HEAD. Đã tạo báo cáo tại `docs/merges/2026-12-03-origin-dev-sync-r2-report.md`, liệt kê đủ 7 commit, quyết định cho từng tệp, tùy chỉnh được giữ và bằng chứng kiểm chứng. Tài liệu được commit riêng; không push.
+
+---
+
 # Danh Sách Task - Đồng Bộ `upstream/dev` → `tet2` (02-12-2026 – 03-12-2026: `f03b74c75` → `47ab676ed`) (`sync-upstream-dev-2026-12-03`)
 
 > **Kế hoạch tương ứng**: [PLAN-sync-upstream-dev-2026-12-03.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-sync-upstream-dev-2026-12-03.md)

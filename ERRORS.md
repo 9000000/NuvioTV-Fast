@@ -455,3 +455,261 @@
 - **Status**: Fixed
 
 ---
+
+
+## [2026-12-03 20:52] - Agent Error: Sai khoảng dòng khi đọc build.gradle.kts
+
+- **Type**: Agent / Process
+- **Severity**: Low
+- **File**: `app/build.gradle.kts (diagnostic read)`
+- **Agent**: mon
+- **Root Cause**: Tham số `StartLine` là 95 nhưng `EndLine` là 40, nên yêu cầu đọc bị từ chối.
+- **Error Message**:
+  ```
+  invalid line range: StartLine 95 is greater than EndLine 40
+  ```
+- **Fix Applied**: Không có nội dung nào được đọc hoặc thay đổi bởi lệnh lỗi; chuyển sang đối chiếu danh sách tệp và diff Git.
+- **Prevention**: Kiểm tra `StartLine <= EndLine` trước khi gọi công cụ đọc tệp.
+- **Status**: Fixed
+
+---
+
+
+## [2026-12-03 21:14] - Agent Error: Biểu thức PowerShell kiểm tra worktree không hợp lệ
+
+- **Type**: Agent / Process
+- **Severity**: Low
+- **File**: `diagnostic command (worktree preflight)`
+- **Agent**: mon
+- **Root Cause**: Biểu thức gộp lệnh `git check-ignore` với `$LASTEXITCODE` trong subexpression không hợp lệ trong Windows PowerShell 5.1; parser từ chối toàn bộ command trước khi thực thi.
+- **Error Message**:
+  ```
+  ParserError: Missing closing ')' in expression; Unexpected token ')'
+  ```
+- **Fix Applied**: Tách lệnh `git check-ignore` và việc đọc `$LASTEXITCODE` thành các statement riêng.
+- **Prevention**: Tránh gộp external command có side-effect/exit-code vào biểu thức; kiểm tra PowerShell 5.1 syntax trước khi chạy.
+- **Status**: Fixed
+
+---
+
+
+## [2026-12-03 21:14] - Agent Error: Đọc output rỗng như chuỗi trong PowerShell
+
+- **Type**: Agent / Process
+- **Severity**: Low
+- **File**: `diagnostic command (worktree preflight)`
+- **Agent**: mon
+- **Root Cause**: `git rev-parse --show-superproject-working-tree` trả output rỗng; gọi `.Trim()` trên `$null` tạo non-terminating error trong PowerShell. Các lệnh sau vẫn chạy, nhưng giá trị submodule cần xác nhận lại an toàn.
+- **Error Message**:
+  ```
+  You cannot call a method on a null-valued expression.
+  ```
+- **Fix Applied**: Chuyển output qua `Out-String` trước khi trim và xác nhận lại trạng thái submodule.
+- **Prevention**: Chuẩn hóa output rỗng của tiến trình ngoài trước khi gọi phương thức trên chuỗi.
+- **Status**: Fixed
+
+---
+
+## [2026-12-03 21:25] - Usenet prebuilt hash mismatch after manifest merge
+
+- **Type**: Process
+- **Severity**: Medium
+- **File**: `native/usenet/prebuilt/manifest.json`; `native/usenet/scripts/check_prebuilts.py`
+- **Agent**: mon
+- **Root Cause**: The merged manifest pins four new Usenet release hashes, while the ignored local `.so` sidecars still contain the previous release. The repository checker therefore rejects all four ABI binaries.
+- **Error Message**:
+  ```
+  Android Usenet sidecar digests do not match the manifest. Run scripts/fetch_prebuilts.py to fetch the pinned release.
+  ```
+- **Fix Applied**: Chạy `native/usenet/scripts/fetch_prebuilts.py`; script xác minh SHA-256 và tải đủ bốn ABI. `native/usenet/scripts/check_prebuilts.py` chạy lại đạt: `All four Android sidecar digests match the pinned release`.
+- **Prevention**: Sau khi thay manifest đã ghim, chạy workflow fetch/check prebuilt của repo trước khi compile Android variants.
+- **Status**: Fixed
+
+---
+
+## [2026-12-03 21:46] - Agent Error: Android CLI skill path not found
+
+- **Type**: Agent / Process
+- **Severity**: Low
+- **File**: `C:\Users\NongTuan\.gemini\config\plugins\android-cli-plugin\skills\android-cli\SKILL.md`
+- **Agent**: mon
+- **Root Cause**: The skill catalog points to a filesystem path that does not exist in this environment; the requested read returned a file-not-found error before any device action.
+- **Error Message**:
+  ```
+  file does not exist
+  ```
+- **Fix Applied**: Đã tìm thấy hướng dẫn Android CLI chung tại `C:\Users\NongTuan\.gemini\config\plugins\android-cli-plugin\skills\SKILL.md` và đọc thành công. Tệp mục con `skills/android-cli/SKILL.md` không tồn tại; không cần cài thêm công cụ. Tiếp tục kiểm tra ADB bằng đường dẫn SDK/CLI có sẵn.
+
+---
+
+## [2026-12-03 21:48] - Android device helper could not resolve adb from PATH
+
+- **Type**: Agent / Process
+- **Severity**: Low
+- **File**: `REA list_adb_devices`; Android SDK `platform-tools/adb.exe`
+- **Agent**: mon
+- **Root Cause**: REA was configured with the executable name `adb`, which is not on PATH, although the project SDK contains `platform-tools/adb.exe`.
+- **Error Message**:
+  ```
+  capability_unavailable: The selected adb binary was not found: adb. Set REA_ADB_PATH to an absolute path to an existing adb binary.
+  ```
+- **Fix Applied**: Used the SDK `adb.exe` resolved from `local.properties`; `adb devices -l` ran successfully and reported no attached devices. No install or device interaction was performed.
+- **Prevention**: Resolve ADB from the project SDK path before using REA when the executable is not on PATH.
+- **Status**: Fixed
+
+---
+
+## [2026-12-03 21:50] - Agent Error: Checklist edit target did not match
+
+- **Type**: Agent / Process
+- **Severity**: Low
+- **File**: `PLAN-sync-origin-dev-2026-12-03-r2.md`; `task.md`
+- **Agent**: mon
+- **Root Cause**: Hai yêu cầu `edit_file` dùng một target nhiều dòng không khớp byte-for-byte với nội dung tài liệu; công cụ từ chối nguyên batch và không áp dụng chỉnh sửa nào.
+- **Error Message**:
+  ```
+  target content not found in the file; no edits were applied
+  ```
+- **Fix Applied**: Đọc lại các đoạn hiện tại; chia cập nhật thành target một dòng chính xác và sẽ xác minh lại sau khi sửa.
+- **Prevention**: Với tài liệu có CRLF hoặc nội dung đã thay đổi, đọc lại đoạn hiện tại và dùng target ngắn, duy nhất.
+- **Status**: Fixed
+
+---
+
+## [2026-12-03 21:51] - Agent Error: PowerShell guard syntax blocked Gradle restore command
+
+- **Type**: Agent / Process
+- **Severity**: Low
+- **File**: `diagnostic command (restore saved Gradle patch)`
+- **Agent**: mon
+- **Root Cause**: A native `git diff` command and `$LASTEXITCODE` were placed together inside an `if` expression, which is invalid PowerShell 5.1 syntax. The parser rejected the entire command before it executed.
+- **Error Message**:
+  ```
+  ParserError: Missing closing ')' after expression in 'if' statement; Unexpected token ')'
+  ```
+- **Fix Applied**: Split the Git command and exit-code check into separate statements; reran the restore only after confirming the working file was clean.
+- **Prevention**: Store native command exit codes before using them in PowerShell conditionals.
+- **Status**: Fixed
+
+---
+
+---
+
+## [2026-12-03 22:00] - Agent Error: Requested merge report path is ignored
+
+- **Type**: Agent / Process
+- **Severity**: Low
+- **File**: `.gitignore:70`; `docs/merges/2026-12-03-origin-dev-sync-r2-report.md`
+- **Agent**: mon
+- **Root Cause**: The repository ignores the whole `docs/` directory for new files, so `git add` rejected the explicitly requested report path. The command partially staged only the other named documentation files.
+- **Error Message**:
+  ```
+  The following paths are ignored by one of your .gitignore files: docs
+  ```
+- **Fix Applied**: Confirmed the exact ignore rule and that existing merge reports are tracked; force-added only the requested report path, leaving `.gitignore` unchanged.
+- **Prevention**: Check ignore rules for requested new documentation paths and verify the exact staged path list before committing.
+- **Status**: Fixed
+
+---
+
+## [2026-12-03 22:00] - Agent Error: ripgrep unavailable in shell
+
+- **Type**: Agent / Process
+- **Severity**: Low
+- **File**: `diagnostic command (ignore-rule inspection)`
+- **Agent**: mon
+- **Root Cause**: `rg` is not installed or available on PATH in this PowerShell environment; the search command failed before listing ignore files.
+- **Error Message**:
+  ```
+  The term 'rg' is not recognized as the name of a cmdlet, function, script file, or operable program.
+  ```
+- **Fix Applied**: Used `Get-ChildItem -Recurse -Filter .gitignore` and `git check-ignore -v` to identify the repository rule.
+- **Prevention**: When `rg` is unavailable, switch directly to PowerShell file enumeration and Git's ignore diagnostics.
+- **Status**: Fixed
+
+---
+
+## [2026-12-03 22:00] - Process Error: Documentation whitespace check failed
+
+- **Type**: Process
+- **Severity**: Low
+- **File**: `PLAN-sync-origin-dev-2026-12-03-r2.md`; `docs/merges/2026-12-03-origin-dev-sync-r2-report.md`
+- **Agent**: mon
+- **Root Cause**: The report used Markdown hard-break trailing spaces, and the plan had an extra blank line at end of file; `git diff --cached --check` rejected these additions.
+- **Error Message**:
+  ```
+  new blank line at EOF
+  trailing whitespace
+  ```
+- **Fix Applied**: Removed trailing spaces from the report metadata and normalized the plan's final newline.
+- **Prevention**: Run `git diff --cached --check` on all staged docs, including newly force-added files, before committing.
+- **Status**: Fixed
+
+---
+
+## [2026-12-03 22:01] - Agent Error: Documentation edit target mismatch
+
+- **Type**: Agent / Process
+- **Severity**: Low
+- **File**: `docs/merges/2026-12-03-origin-dev-sync-r2-report.md`; `PLAN-sync-origin-dev-2026-12-03-r2.md`
+- **Agent**: mon
+- **Root Cause**: A batch `edit_file` request included a multi-line target whose trailing blank-line boundary did not match the existing plan file; the tool rejected the batch atomically.
+- **Error Message**:
+  ```
+  no edits were applied; target content not found in the file
+  ```
+- **Fix Applied**: Re-read the exact document lines, used short unique targets for the report, and normalized the plan ending with a bounded PowerShell edit.
+- **Prevention**: Re-read text immediately before editing; prefer short unique targets and verify with `git diff --cached --check` before commit.
+- **Status**: Fixed
+
+---
+
+## [2026-12-03 22:03] - Process Error: Plan EOF whitespace remained after checklist edit
+
+- **Type**: Process
+- **Severity**: Low
+- **File**: `PLAN-sync-origin-dev-2026-12-03-r2.md`
+- **Agent**: mon
+- **Root Cause**: Inserting the retrospective checklist after normalizing the file reintroduced an extra blank line at EOF; the next staged whitespace check caught it.
+- **Error Message**:
+  ```
+  PLAN-sync-origin-dev-2026-12-03-r2.md:166: new blank line at EOF
+  ```
+- **Fix Applied**: Trimmed trailing CR/LF characters, restored one final newline, restaged the four intended docs, and reran `git diff --cached --check` successfully.
+- **Prevention**: Perform all edits before EOF normalization, then stage and run the whitespace check as the final document gate.
+- **Status**: Fixed
+
+---
+
+## [2026-12-03 22:04] - Agent Error: Invalid Git parent selector during final verification
+
+- **Type**: Agent / Process
+- **Severity**: Low
+- **File**: `diagnostic command (merge parent verification)`
+- **Agent**: mon
+- **Root Cause**: The revision expression `HEAD^^^2` contained one extra first-parent operator, so `git rev-parse` could not resolve the requested parent. Later commands in the same PowerShell block ran, so the overall process exit code did not reflect this subcommand failure.
+- **Error Message**:
+  ```
+  fatal: ambiguous argument 'HEAD^^^2': unknown revision or path not in the working tree.
+  ```
+- **Fix Applied**: Replaced chained parent selection with `git show -s --format=%H%n%P <merge-commit>` and separately checked the known expected SHA values and ancestor relation.
+- **Prevention**: Read both parent hashes directly from the merge commit metadata instead of composing nested revision operators.
+- **Status**: Fixed
+
+---
+
+## [2026-12-03 22:05] - Agent Error: PowerShell single-path output treated as scalar
+
+- **Type**: Agent / Process
+- **Severity**: Low
+- **File**: `diagnostic command (documentation commit path guard)`
+- **Agent**: mon
+- **Root Cause**: `git diff --cached --name-only` returned one string because only one file was staged; indexing `$stagedPaths[0]` selected its first character instead of the path. The guard stopped before commit and made no commit or file changes.
+- **Error Message**:
+  ```
+  Unexpected staged paths:
+  ERRORS.md
+  ```
+- **Fix Applied**: Wrapped command output in `@(...)` so PowerShell treats it as an array, then rechecked the exact one-file stage before amending.
+- **Prevention**: Wrap native command output in an array when a PowerShell check relies on `.Count` or indexing and may receive a single result.
+- **Status**: Fixed
