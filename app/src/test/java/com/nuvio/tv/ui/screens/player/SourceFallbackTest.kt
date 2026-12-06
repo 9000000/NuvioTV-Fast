@@ -154,6 +154,21 @@ class SourceFallbackTest {
         assertEquals(sameAddonBackup, picked)
     }
 
+    @Test
+    fun preRankedCandidatesServesNextUntriedCandidateDirectly() {
+        val picked = nextSourceFallbackCandidate(
+            streams = candidates,
+            settings = settings,
+            installedAddonNames = setOf("Test"),
+            triedKeys = setOf(candidates[0].sourceFallbackKey()),
+            failedAddonName = "Test",
+            failedInfoHash = null,
+            preRankedCandidates = listOf(candidates[0], candidates[3], candidates[2])
+        )
+
+        assertEquals(candidates[3], picked)
+    }
+
     private fun next(
         streams: List<Stream>,
         settings: PlayerSettings = this.settings,

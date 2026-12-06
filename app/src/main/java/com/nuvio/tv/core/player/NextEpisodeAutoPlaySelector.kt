@@ -95,9 +95,12 @@ internal fun evaluateNextEpisodeSelection(
     installedAddonNames: Set<String>,
     selectedAddons: Set<String>,
     selectedPlugins: Set<String>,
-    allowCrossAddonFallback: Boolean
+    allowCrossAddonFallback: Boolean,
+    referenceFingerprint: StreamSpecFingerprint = NextEpisodeSourceMatcher.referenceFingerprint(reference),
+    includeCrossAddonWhenTargetSelected: Boolean = true,
+    settledAddonNames: Set<String> = emptySet(),
+    waitElapsedForFallback: Boolean = false
 ): NextEpisodeSelectionDecision {
-    val allStreams = groups.flatMap { it.streams }
     val regex = if (mode == StreamAutoPlayMode.REGEX_MATCH) regexPattern else ""
     val hasReferenceAddon = reference.addonName.isNotBlank() || !reference.serverConnectionId.isNullOrBlank()
     val targetGroup = if (hasReferenceAddon) {
@@ -105,12 +108,16 @@ internal fun evaluateNextEpisodeSelection(
     } else {
         null
     }
+    val targetAddonSettled = hasReferenceAddon &&
+        reference.addonName.isNotBlank() &&
+        settledAddonNames.any { it.trim().equals(reference.addonName.trim(), ignoreCase = true) }
 
     if (targetGroup != null) {
         val targetPlayable = NextEpisodeSourceMatcher.rankSameAddonCandidates(
             streams = targetGroup.streams,
             reference = reference,
-            regexPattern = regex
+            regexPattern = regex,
+            referenceFingerprint = referenceFingerprint
         )
         val targetHasPendingDebrid = targetGroup.streams.any { it.isPendingDebridCheck() }
 
@@ -119,6 +126,10 @@ internal fun evaluateNextEpisodeSelection(
         }
 
         if (targetPlayable.isNotEmpty()) {
+            if (!includeCrossAddonWhenTargetSelected || !allowCrossAddonFallback) {
+                return NextEpisodeSelectionDecision.Selected(targetPlayable)
+            }
+            val allStreams = groups.flatMap { it.streams }
             val crossAddon = NextEpisodeSourceMatcher.rankFallbackCandidates(
                 streams = allStreams,
                 reference = reference,
@@ -128,7 +139,8 @@ internal fun evaluateNextEpisodeSelection(
                 installedAddonNames = installedAddonNames,
                 selectedAddons = selectedAddons,
                 selectedPlugins = selectedPlugins,
-                allowCrossAddonFallback = allowCrossAddonFallback
+                allowCrossAddonFallback = true,
+                referenceFingerprint = referenceFingerprint
             )
             return NextEpisodeSelectionDecision.Selected(targetPlayable + crossAddon)
         }
@@ -137,9 +149,10 @@ internal fun evaluateNextEpisodeSelection(
         if (!allowCrossAddonFallback) {
             return NextEpisodeSelectionDecision.ManualSelectionRequired
         }
-        if (!searchCompleted && !waitElapsedOverall) {
+        if (!searchCompleted && !waitElapsedOverall && !waitElapsedForFallback) {
             return NextEpisodeSelectionDecision.Waiting
         }
+        val allStreams = groups.flatMap { it.streams }
         val crossAddon = NextEpisodeSourceMatcher.rankFallbackCandidates(
             streams = allStreams,
             reference = reference,
@@ -149,32 +162,36 @@ internal fun evaluateNextEpisodeSelection(
             installedAddonNames = installedAddonNames,
             selectedAddons = selectedAddons,
             selectedPlugins = selectedPlugins,
-            allowCrossAddonFallback = true
+            allowCrossAddonFallback = true,
+            referenceFingerprint = referenceFingerprint
         )
         return if (crossAddon.isNotEmpty()) {
             NextEpisodeSelectionDecision.Selected(crossAddon)
-        } else {
-            NextEpisodeSelectionDecision.ManualSelectionRequired
-        }
-    }
-
-    // Target add-on has not responded yet (or has no reference add-on name).
-    if (hasReferenceAddon && !searchCompleted && !waitElapsedForTargetAddon) {
-        return NextEpisodeSelectionDecision.Waiting
-    }
-
-    if (hasReferenceAddon && !allowCrossAddonFallback) {
-        return if (searchCompleted || waitElapsedForTargetAddon) {
+        } else if (searchCompleted || waitElapsedOverall) {
             NextEpisodeSelectionDecision.ManualSelectionRequired
         } else {
             NextEpisodeSelectionDecision.Waiting
         }
     }
 
-    if (!searchCompleted && !waitElapsedOverall) {
+    // Target add-on has not responded yet (or has no reference add-on name).
+    if (hasReferenceAddon && !targetAddonSettled && !searchCompleted && !waitElapsedForTargetAddon) {
         return NextEpisodeSelectionDecision.Waiting
     }
 
+    if (hasReferenceAddon && !allowCrossAddonFallback) {
+        return if (targetAddonSettled || searchCompleted || waitElapsedForTargetAddon) {
+            NextEpisodeSelectionDecision.ManualSelectionRequired
+        } else {
+            NextEpisodeSelectionDecision.Waiting
+        }
+    }
+
+    if (!searchCompleted && !waitElapsedOverall && !waitElapsedForFallback) {
+        return NextEpisodeSelectionDecision.Waiting
+    }
+
+    val allStreams = groups.flatMap { it.streams }
     val crossAddon = NextEpisodeSourceMatcher.rankFallbackCandidates(
         streams = allStreams,
         reference = reference,
@@ -184,11 +201,14 @@ internal fun evaluateNextEpisodeSelection(
         installedAddonNames = installedAddonNames,
         selectedAddons = selectedAddons,
         selectedPlugins = selectedPlugins,
-        allowCrossAddonFallback = if (hasReferenceAddon) allowCrossAddonFallback else true
+        allowCrossAddonFallback = if (hasReferenceAddon) allowCrossAddonFallback else true,
+        referenceFingerprint = referenceFingerprint
     )
     return if (crossAddon.isNotEmpty()) {
         NextEpisodeSelectionDecision.Selected(crossAddon)
-    } else {
+    } else if (searchCompleted || waitElapsedOverall) {
         NextEpisodeSelectionDecision.ManualSelectionRequired
+    } else {
+        NextEpisodeSelectionDecision.Waiting
     }
 }

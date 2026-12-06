@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 private const val NEXT_EPISODE_PRELOAD_LEAD_MS = 10 * 60 * 1_000L
+private const val NEXT_EPISODE_WARM_PREPARE_LEAD_MS = 45 * 1_000L
+private const val NEXT_EPISODE_WARM_PREPARE_CANCEL_BEYOND_MS = 90 * 1_000L
 
 internal fun PlayerRuntimeController.fetchMetaDetails(id: String?, type: String?) {
     if (id.isNullOrBlank() || type.isNullOrBlank()) return
@@ -403,6 +405,36 @@ internal fun PlayerRuntimeController.evaluatePostPlayOverlayVisibility(positionM
             } == true
         if (shouldPreloadByRemaining || shouldPreloadByCard || shouldPreloadByPostCreditsSkip) {
             preloadNextEpisodeSources()
+        }
+    }
+
+    // Tier-2 warm prepare: only near the very end of the episode once playback is away from a stale end.
+    if (
+        endDetectionArmed &&
+        preloadNextEpisodeSourcesSetting &&
+        nextEpisodeVideo != null &&
+        nextEpisodePreloadVideoId == nextEpisodeVideo?.id &&
+        preloadState.error.isNullOrBlank() &&
+        !preloadState.postPlayDismissedForCurrentEpisode &&
+        preloadEpisode?.hasAired == true &&
+        effectiveDuration > 0L &&
+        !isPlayingDiscExtra()
+    ) {
+        val shouldWarmPrepare = remainingMs <= NEXT_EPISODE_WARM_PREPARE_LEAD_MS ||
+            PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
+                positionMs = positionMs + 15_000L,
+                durationMs = effectiveDuration,
+                skipIntervals = skipIntervals,
+                thresholdMode = nextEpisodeThresholdModeSetting,
+                thresholdPercent = nextEpisodeThresholdPercentSetting,
+                thresholdMinutesBeforeEnd = nextEpisodeThresholdMinutesBeforeEndSetting
+            )
+        if (shouldWarmPrepare) {
+            warmPrepareNextEpisodeStreamIfEligible()
+        } else if (remainingMs > NEXT_EPISODE_WARM_PREPARE_CANCEL_BEYOND_MS &&
+            (nextEpisodeWarmPrepareJob != null || nextEpisodeWarmPrepared != null)
+        ) {
+            cancelNextEpisodeWarmPrepare()
         }
     }
 

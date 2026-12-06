@@ -333,6 +333,55 @@ class NextEpisodeSourceMatcherTest {
         assertEquals(listOf(regexPreferred, nonRegexExact), ranked)
     }
 
+    @Test
+    fun `ranks large candidate list accurately and preserves tie-breaker order`() {
+        val previous = stream(
+            addonName = "Torrentio",
+            name = "Torrentio 1080p",
+            description = "Show.S01E01.1080p.WEB-DL.HEVC.DDP5.1.Vietsub-NTG",
+            filename = "Show.S01E01.1080p.WEB-DL.HEVC.DDP5.1.Vietsub-NTG.mkv",
+            bingeGroup = "torrentio-ntg-1080"
+        )
+        val reference = NextEpisodeSourceReference(
+            addonName = "Torrentio",
+            stream = previous,
+            bingeGroup = "torrentio-ntg-1080",
+            currentSeason = 1,
+            currentEpisode = 1,
+            nextSeason = 1,
+            nextEpisode = 2
+        )
+        val noise = (1..298).map { idx ->
+            stream(
+                addonName = "Torrentio",
+                name = "Torrentio 720p",
+                description = "Show.S01E02.720p.HDTV.x264-NOISE$idx",
+                url = "https://cdn.example.com/noise-$idx.mkv"
+            )
+        }
+        val bestFirst = stream(
+            addonName = "Torrentio",
+            name = "Torrentio 1080p",
+            description = "Show.S01E02.1080p.WEB-DL.HEVC.DDP5.1.Vietsub-NTG",
+            filename = "Show.S01E02.1080p.WEB-DL.HEVC.DDP5.1.Vietsub-NTG.mkv",
+            bingeGroup = "torrentio-ntg-1080",
+            url = "https://cdn.example.com/best-1.mkv"
+        )
+        val bestSecondTie = bestFirst.copy(url = "https://cdn.example.com/best-2.mkv")
+        val input = noise.take(150) + bestFirst + noise.drop(150) + bestSecondTie
+
+        val refFp = NextEpisodeSourceMatcher.referenceFingerprint(reference)
+        val ranked = NextEpisodeSourceMatcher.rankSameAddonCandidates(
+            streams = input,
+            reference = reference,
+            referenceFingerprint = refFp
+        )
+
+        assertEquals(300, ranked.size)
+        assertEquals(bestFirst, ranked[0])
+        assertEquals(bestSecondTie, ranked[1])
+    }
+
     private fun stream(
         addonName: String,
         name: String? = null,

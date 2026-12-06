@@ -372,6 +372,157 @@ class StreamRepositoryPluginIsolationTest {
         assertTrue(groups.single { it.addonName == "Fast Addon" }.streams.all { it.pluginSourceName == null })
     }
 
+    @Test
+    fun `skips meta fallback request when empty addon does not declare meta resource`() = runTest {
+        val harness = newHarness(emptyList())
+        coEvery { harness.api.getStreams(any()) } returns Response.success(
+            StreamResponseDto(streams = emptyList())
+        )
+
+        val results = harness.repository.getStreamsFromAllAddons(
+            type = "movie",
+            videoId = "tt1341338",
+            season = null,
+            episode = null
+        ).toList()
+
+        assertTrue(results.last() is NetworkResult.Error)
+        coVerify(exactly = 1) { harness.api.getStreams(any()) }
+        coVerify(exactly = 0) { harness.api.getMeta(any()) }
+    }
+
+    @Test
+    fun `getStreamsWithProgressFromAllAddons reports settled empty addon while sibling addon is still pending`() = runBlocking {
+        val emptyTargetAddon = compatibleAddon()
+        val slowAddon = compatibleAddon().copy(
+            id = "slow-addon",
+            name = "Slow Addon",
+            displayName = "Slow Addon",
+            baseUrl = "https://slow.example"
+        )
+        val harness = newHarness(emptyList(), addons = listOf(emptyTargetAddon, slowAddon))
+        val releaseSlow = CompletableDeferred<Unit>()
+        coEvery { harness.api.getStreams("https://addon.example/stream/movie/tt1341338.json") } returns
+            Response.success(StreamResponseDto(streams = emptyList()))
+        coEvery { harness.api.getStreams("https://slow.example/stream/movie/tt1341338.json") } coAnswers {
+            releaseSlow.await()
+            Response.success(
+                StreamResponseDto(
+                    streams = listOf(StreamDto(name = "Slow Stream", url = "https://slow.example/video.m3u8"))
+                )
+            )
+        }
+
+        val settledProgress = withTimeout(1_000) {
+            harness.repository.getStreamsWithProgressFromAllAddons(
+                type = "movie",
+                videoId = "tt1341338",
+                priorityAddonName = "Fast Addon"
+            ).first { "Fast Addon" in it.settledAddonNames }
+        }
+
+        assertTrue("Fast Addon" in settledProgress.settledAddonNames)
+        assertTrue(releaseSlow.isActive)
+        releaseSlow.complete(Unit)
+        Unit
+    }
+
+    @Test
+    fun `fast HTTP addon emits without waiting for sibling torrent addon debrid cache check`() = runBlocking {
+        val torrentAddon = compatibleAddon().copy(
+            id = "torrent-addon",
+            name = "Torrent Addon",
+            displayName = "Torrent Addon",
+            baseUrl = "https://torrent.example"
+        )
+        val httpAddon = compatibleAddon().copy(
+            id = "http-addon",
+            name = "HTTP Addon",
+            displayName = "HTTP Addon",
+            baseUrl = "https://http.example"
+        )
+        val debridGate = CompletableDeferred<Unit>()
+        val api = mockk<AddonApi>()
+        coEvery { api.getStreams("https://torrent.example/stream/movie/tt1341338.json") } returns Response.success(
+            StreamResponseDto(
+                streams = listOf(
+                    StreamDto(
+                        name = "Torrent Stream",
+                        infoHash = "0123456789abcdef0123456789abcdef01234567"
+                    )
+                )
+            )
+        )
+        coEvery { api.getStreams("https://http.example/stream/movie/tt1341338.json") } returns Response.success(
+            StreamResponseDto(
+                streams = listOf(
+                    StreamDto(
+                        name = "Direct Stream",
+                        url = "https://http.example/video.m3u8"
+                    )
+                )
+            )
+        )
+        val addonRepository = mockk<AddonRepository>()
+        every { addonRepository.getInstalledAddons() } returns flowOf(listOf(torrentAddon, httpAddon))
+        val pluginManager = mockk<PluginManager>(relaxed = true)
+        every { pluginManager.pluginsEnabled } returns flowOf(false)
+        every { pluginManager.enabledScrapers } returns flowOf(emptyList())
+        every { pluginManager.groupStreamsByRepository } returns flowOf(false)
+        every { pluginManager.repositories } returns flowOf(emptyList())
+        val profileManager = mockk<ProfileManager>(relaxed = true)
+        every { profileManager.activeProfileId } returns MutableStateFlow(1)
+        val debridSettingsDataStore = mockk<DebridSettingsDataStore>()
+        every { debridSettingsDataStore.settings } returns flowOf(DebridSettings())
+        val presentation = mockk<DebridStreamPresentation>()
+        every { presentation.apply(any(), any<DebridSettings>(), any(), any()) } answers {
+            firstArg<List<AddonStreams>>()
+        }
+        val availability = mockk<LocalDebridAvailabilityService>()
+        coEvery { availability.markChecking(any()) } coAnswers { firstArg<List<AddonStreams>>() }
+        coEvery { availability.annotateCachedAvailability(any()) } coAnswers {
+            debridGate.await()
+            firstArg<List<AddonStreams>>()
+        }
+        val torrServerStreamProvider = mockk<com.nuvio.tv.core.torrent.TorrServerStreamProvider>(relaxed = true)
+        coEvery { torrServerStreamProvider.isEnabled() } returns false
+
+        val repo = StreamRepositoryImpl(
+            context = mockk<Context>(relaxed = true),
+            api = api,
+            addonRepository = addonRepository,
+            pluginManager = pluginManager,
+            profileManager = profileManager,
+            debridSettingsDataStore = debridSettingsDataStore,
+            tmdbService = mockk(relaxed = true),
+            debridStreamPresentation = presentation,
+            localDebridAvailabilityService = availability,
+            torrServerStreamProvider = torrServerStreamProvider,
+            usenetSourceSettings = mockk<UsenetSourceSettings> {
+                every { read(any()) } returns UsenetSourceConfiguration()
+            },
+            builtInUsenetService = mockk<BuiltInUsenetService> {
+                every { search(any(), any(), any(), any(), any(), any(), any()) } returns emptyFlow()
+            },
+            serverStreams = mockk {
+                every { isNativeRequest(any()) } returns false
+                every { revision } returns 0
+                every { sources(any(), any(), any(), any(), any(), any()) } returns emptyList()
+            }
+        )
+
+        val result = withTimeout(1_000) {
+            repo.getStreamsFromAllAddons(type = "movie", videoId = "tt1341338")
+                .first { it is NetworkResult.Success && it.data.any { group -> group.addonName == "HTTP Addon" } }
+        }
+
+        val groups = (result as NetworkResult.Success).data
+        assertTrue(groups.any { it.addonName == "HTTP Addon" })
+        assertTrue(debridGate.isActive)
+        debridGate.complete(Unit)
+        Unit
+    }
+
     private fun newHarness(enabledScrapers: List<ScraperInfo>,
         sources: MutableStateFlow<UsenetSourceConfiguration> = MutableStateFlow(UsenetSourceConfiguration()),
         usenetResults: Flow<BuiltInUsenetResult> = emptyFlow(),

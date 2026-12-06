@@ -297,6 +297,34 @@ object NextEpisodeSourceMatcher {
         return score
     }
 
+    private data class ScoredStream(
+        val stream: Stream,
+        val score: Int,
+        val index: Int
+    )
+
+    private fun rankBySimilarity(
+        candidates: List<Stream>,
+        reference: NextEpisodeSourceReference,
+        refFp: StreamSpecFingerprint
+    ): List<Stream> {
+        if (candidates.size <= 1) return candidates
+        // Precompute similarity once per candidate (Schwartzian transform) to avoid O(N log N) regex work.
+        return candidates
+            .mapIndexed { index, stream ->
+                ScoredStream(
+                    stream = stream,
+                    score = scoreSimilarity(stream, reference, refFp),
+                    index = index
+                )
+            }
+            .sortedWith(
+                compareByDescending<ScoredStream> { it.score }
+                    .thenBy { it.index }
+            )
+            .map { it.stream }
+    }
+
     /**
      * Ranks playable streams from the reference add-on by similarity descending (keeping original
      * index as tie-breaker). When [regexPattern] is configured, only matching streams are candidates.
@@ -304,14 +332,14 @@ object NextEpisodeSourceMatcher {
     fun rankSameAddonCandidates(
         streams: List<Stream>,
         reference: NextEpisodeSourceReference,
-        regexPattern: String = ""
+        regexPattern: String = "",
+        referenceFingerprint: StreamSpecFingerprint = referenceFingerprint(reference)
     ): List<Stream> {
-        val refFp = referenceFingerprint(reference)
         val sameAddonPlayable = streams.filter { stream ->
             matchesReferenceAddon(stream, reference) &&
                 !stream.isExternal() &&
                 StreamAutoPlaySelector.isPlayable(stream) &&
-                isSafePackEpisodeCandidate(stream, refFp)
+                isSafePackEpisodeCandidate(stream, referenceFingerprint)
         }
         if (sameAddonPlayable.isEmpty()) return emptyList()
 
@@ -323,16 +351,7 @@ object NextEpisodeSourceMatcher {
         }
         if (candidates.isEmpty()) return emptyList()
 
-        return candidates
-            .withIndex()
-            .sortedWith(
-                compareByDescending<IndexedValue<Stream>> { indexed ->
-                    scoreSimilarity(indexed.value, reference, refFp)
-                }.thenBy { indexed ->
-                    indexed.index
-                }
-            )
-            .map { it.value }
+        return rankBySimilarity(candidates, reference, referenceFingerprint)
     }
 
     /**
@@ -348,13 +367,13 @@ object NextEpisodeSourceMatcher {
         installedAddonNames: Set<String>,
         selectedAddons: Set<String>,
         selectedPlugins: Set<String>,
-        allowCrossAddonFallback: Boolean
+        allowCrossAddonFallback: Boolean,
+        referenceFingerprint: StreamSpecFingerprint = referenceFingerprint(reference)
     ): List<Stream> {
         if (!allowCrossAddonFallback) return emptyList()
 
-        val refFp = referenceFingerprint(reference)
         val otherStreams = streams.filter { stream ->
-            !matchesReferenceAddon(stream, reference) && isSafePackEpisodeCandidate(stream, refFp)
+            !matchesReferenceAddon(stream, reference) && isSafePackEpisodeCandidate(stream, referenceFingerprint)
         }
         if (otherStreams.isEmpty()) return emptyList()
 
@@ -380,16 +399,7 @@ object NextEpisodeSourceMatcher {
         }
         if (modeFiltered.isEmpty()) return emptyList()
 
-        return modeFiltered
-            .withIndex()
-            .sortedWith(
-                compareByDescending<IndexedValue<Stream>> { indexed ->
-                    scoreSimilarity(indexed.value, reference, refFp)
-                }.thenBy { indexed ->
-                    indexed.index
-                }
-            )
-            .map { it.value }
+        return rankBySimilarity(modeFiltered, reference, referenceFingerprint)
     }
 
     fun rankAllCandidates(
@@ -401,12 +411,14 @@ object NextEpisodeSourceMatcher {
         installedAddonNames: Set<String>,
         selectedAddons: Set<String>,
         selectedPlugins: Set<String>,
-        allowCrossAddonFallback: Boolean
+        allowCrossAddonFallback: Boolean,
+        referenceFingerprint: StreamSpecFingerprint = referenceFingerprint(reference)
     ): List<Stream> {
         val sameAddon = rankSameAddonCandidates(
             streams = streams,
             reference = reference,
-            regexPattern = if (mode == StreamAutoPlayMode.REGEX_MATCH) regexPattern else ""
+            regexPattern = if (mode == StreamAutoPlayMode.REGEX_MATCH) regexPattern else "",
+            referenceFingerprint = referenceFingerprint
         )
         val crossAddon = rankFallbackCandidates(
             streams = streams,
@@ -417,7 +429,8 @@ object NextEpisodeSourceMatcher {
             installedAddonNames = installedAddonNames,
             selectedAddons = selectedAddons,
             selectedPlugins = selectedPlugins,
-            allowCrossAddonFallback = allowCrossAddonFallback
+            allowCrossAddonFallback = allowCrossAddonFallback,
+            referenceFingerprint = referenceFingerprint
         )
         return sameAddon + crossAddon
     }
@@ -556,12 +569,37 @@ object NextEpisodeSourceMatcher {
     }
 
     private fun tokenJaccardSimilarity(left: String, right: String): Double {
-        val leftTokens = left.split(' ').filter { it.length > 1 }.toSet()
-        val rightTokens = right.split(' ').filter { it.length > 1 }.toSet()
-        if (leftTokens.isEmpty() || rightTokens.isEmpty()) return 0.0
-        val intersection = leftTokens.intersect(rightTokens).size.toDouble()
-        val union = leftTokens.union(rightTokens).size.toDouble()
-        return if (union == 0.0) 0.0 else intersection / union
+        val leftTokens = tokenizeSignificant(left)
+        if (leftTokens.isEmpty()) return 0.0
+        val rightTokens = tokenizeSignificant(right)
+        if (rightTokens.isEmpty()) return 0.0
+        val (smaller, larger) = if (leftTokens.size <= rightTokens.size) {
+            leftTokens to rightTokens
+        } else {
+            rightTokens to leftTokens
+        }
+        var intersection = 0
+        for (token in smaller) {
+            if (token in larger) intersection++
+        }
+        val union = leftTokens.size + rightTokens.size - intersection
+        return if (union == 0) 0.0 else intersection.toDouble() / union.toDouble()
+    }
+
+    private fun tokenizeSignificant(text: String): HashSet<String> {
+        val tokens = HashSet<String>()
+        var start = 0
+        val len = text.length
+        while (start < len) {
+            while (start < len && text[start] == ' ') start++
+            var end = start
+            while (end < len && text[end] != ' ') end++
+            if (end - start > 1) {
+                tokens.add(text.substring(start, end))
+            }
+            start = end
+        }
+        return tokens
     }
 
     private fun mergeUnknownFacts(

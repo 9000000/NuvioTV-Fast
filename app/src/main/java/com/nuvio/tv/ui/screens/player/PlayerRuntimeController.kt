@@ -611,6 +611,8 @@ class PlayerRuntimeController(
     internal var nextEpisodeVideo: Video? = null
     internal var nextEpisodePreloadJob: Job? = null
     internal var nextEpisodePreloadVideoId: String? = null
+    internal var nextEpisodeWarmPrepareJob: Job? = null
+    internal var nextEpisodeWarmPrepared: PreparedNextEpisodeCandidate? = null
     internal var userPausedManually = false
 
     @Volatile

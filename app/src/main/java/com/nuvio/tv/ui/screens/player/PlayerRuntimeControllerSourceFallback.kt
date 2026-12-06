@@ -177,14 +177,25 @@ internal fun nextSourceFallbackCandidate(
     failedAddonName: String?,
     failedInfoHash: String?,
     sourceReference: NextEpisodeSourceReference? = null,
-    allowCrossAddonFallback: Boolean = true
+    allowCrossAddonFallback: Boolean = true,
+    preRankedCandidates: List<Stream> = emptyList(),
+    referenceFingerprint: com.nuvio.tv.core.player.StreamSpecFingerprint? = null
 ): Stream? {
-    val untried = streams.filterNot { stream ->
-        stream.sourceFallbackKey() in triedKeys ||
-            (failedInfoHash != null && stream.addonName == failedAddonName &&
-                stream.getEffectiveInfoHash().equals(failedInfoHash, ignoreCase = true))
+    fun Stream.isExcluded(): Boolean =
+        sourceFallbackKey() in triedKeys ||
+            (failedInfoHash != null && addonName == failedAddonName &&
+                getEffectiveInfoHash().equals(failedInfoHash, ignoreCase = true))
+
+    if (preRankedCandidates.isNotEmpty()) {
+        val nextPreRanked = preRankedCandidates.firstOrNull { stream ->
+            !stream.isExcluded() && !stream.isExternal() && StreamAutoPlaySelector.isPlayable(stream)
+        }
+        if (nextPreRanked != null) return nextPreRanked
     }
+
+    val untried = streams.filterNot { it.isExcluded() }
     if (sourceReference != null && untried.isNotEmpty()) {
+        val refFp = referenceFingerprint ?: NextEpisodeSourceMatcher.referenceFingerprint(sourceReference)
         val ranked = NextEpisodeSourceMatcher.rankAllCandidates(
             streams = untried,
             reference = sourceReference,
@@ -194,7 +205,8 @@ internal fun nextSourceFallbackCandidate(
             installedAddonNames = installedAddonNames,
             selectedAddons = settings.streamAutoPlaySelectedAddons,
             selectedPlugins = settings.streamAutoPlaySelectedPlugins,
-            allowCrossAddonFallback = allowCrossAddonFallback
+            allowCrossAddonFallback = allowCrossAddonFallback,
+            referenceFingerprint = refFp
         ).firstOrNull { !it.isExternal() && StreamAutoPlaySelector.isPlayable(it) }
         return ranked
     }

@@ -335,6 +335,159 @@ class NextEpisodeAutoPlaySelectionTest {
         )
     }
 
+    @Test
+    fun `exits immediately when target addon settled empty and cross-addon fallback is off`() {
+        val reference = NextEpisodeSourceReference(
+            addonName = "AddonA",
+            stream = stream(
+                addonName = "AddonA",
+                name = "1080p",
+                description = "Show.S01E01.1080p",
+                url = "https://a.example.com/ep1.mkv"
+            ),
+            currentSeason = 1,
+            currentEpisode = 1,
+            nextSeason = 1,
+            nextEpisode = 2
+        )
+        val otherAddon = AddonStreams(
+            addonName = "AddonB",
+            addonLogo = null,
+            streams = listOf(
+                stream(
+                    addonName = "AddonB",
+                    name = "1080p",
+                    description = "Show.S01E02.1080p",
+                    url = "https://b.example.com/ep2.mkv"
+                )
+            )
+        )
+
+        val decision = evaluateNextEpisodeSelection(
+            groups = listOf(otherAddon),
+            reference = reference,
+            searchCompleted = false,
+            waitElapsedForTargetAddon = false,
+            waitElapsedOverall = false,
+            mode = StreamAutoPlayMode.FIRST_STREAM,
+            regexPattern = "",
+            source = StreamAutoPlaySource.ALL_SOURCES,
+            installedAddonNames = setOf("AddonA", "AddonB"),
+            selectedAddons = emptySet(),
+            selectedPlugins = emptySet(),
+            allowCrossAddonFallback = false,
+            settledAddonNames = setOf("AddonA")
+        )
+
+        assertEquals(NextEpisodeSelectionDecision.ManualSelectionRequired, decision)
+    }
+
+    @Test
+    fun `falls back after grace window when target addon settled empty without waiting for full completion`() {
+        val reference = NextEpisodeSourceReference(
+            addonName = "AddonA",
+            stream = stream(
+                addonName = "AddonA",
+                name = "1080p",
+                description = "Show.S01E01.1080p.WEB-DL.Vietsub",
+                url = "https://a.example.com/ep1.mkv"
+            ),
+            currentSeason = 1,
+            currentEpisode = 1,
+            nextSeason = 1,
+            nextEpisode = 2
+        )
+        val addonB = AddonStreams(
+            addonName = "AddonB",
+            addonLogo = null,
+            streams = listOf(
+                stream(
+                    addonName = "AddonB",
+                    name = "1080p",
+                    description = "Show.S01E02.1080p.WEB-DL.Vietsub",
+                    url = "https://b.example.com/ep2.mkv"
+                )
+            )
+        )
+
+        val decision = evaluateNextEpisodeSelection(
+            groups = listOf(addonB),
+            reference = reference,
+            searchCompleted = false,
+            waitElapsedForTargetAddon = false,
+            waitElapsedOverall = false,
+            mode = StreamAutoPlayMode.FIRST_STREAM,
+            regexPattern = "",
+            source = StreamAutoPlaySource.ALL_SOURCES,
+            installedAddonNames = setOf("AddonA", "AddonB", "SlowAddonC"),
+            selectedAddons = emptySet(),
+            selectedPlugins = emptySet(),
+            allowCrossAddonFallback = true,
+            settledAddonNames = setOf("AddonA", "AddonB"),
+            waitElapsedForFallback = true
+        )
+
+        assertTrue(decision is NextEpisodeSelectionDecision.Selected)
+        assertEquals(
+            listOf(addonB.streams.single()),
+            (decision as NextEpisodeSelectionDecision.Selected).orderedCandidates
+        )
+    }
+
+    @Test
+    fun `includeCrossAddonWhenTargetSelected false returns only target addon candidates`() {
+        val reference = NextEpisodeSourceReference(
+            addonName = "AddonA",
+            stream = stream(
+                addonName = "AddonA",
+                name = "1080p",
+                description = "Show.S01E01.1080p.WEB-DL.Vietsub",
+                url = "https://a.example.com/ep1.mkv"
+            ),
+            currentSeason = 1,
+            currentEpisode = 1,
+            nextSeason = 1,
+            nextEpisode = 2
+        )
+        val targetStream = stream(
+            addonName = "AddonA",
+            name = "1080p",
+            description = "Show.S01E02.1080p.WEB-DL.Vietsub",
+            url = "https://a.example.com/ep2.mkv"
+        )
+        val otherStream = stream(
+            addonName = "AddonB",
+            name = "1080p",
+            description = "Show.S01E02.1080p.WEB-DL.Vietsub",
+            url = "https://b.example.com/ep2.mkv"
+        )
+
+        val decision = evaluateNextEpisodeSelection(
+            groups = listOf(
+                AddonStreams("AddonB", null, listOf(otherStream)),
+                AddonStreams("AddonA", null, listOf(targetStream))
+            ),
+            reference = reference,
+            searchCompleted = false,
+            waitElapsedForTargetAddon = false,
+            waitElapsedOverall = false,
+            mode = StreamAutoPlayMode.FIRST_STREAM,
+            regexPattern = "",
+            source = StreamAutoPlaySource.ALL_SOURCES,
+            installedAddonNames = setOf("AddonA", "AddonB"),
+            selectedAddons = emptySet(),
+            selectedPlugins = emptySet(),
+            allowCrossAddonFallback = true,
+            includeCrossAddonWhenTargetSelected = false
+        )
+
+        assertTrue(decision is NextEpisodeSelectionDecision.Selected)
+        assertEquals(
+            listOf(targetStream),
+            (decision as NextEpisodeSelectionDecision.Selected).orderedCandidates
+        )
+    }
+
     private fun stream(
         addonName: String,
         name: String? = null,

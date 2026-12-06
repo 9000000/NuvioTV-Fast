@@ -2,6 +2,7 @@ package com.nuvio.tv.data.repository
 
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.domain.model.AddonStreams
+import com.nuvio.tv.domain.repository.StreamSearchProgress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -43,7 +44,9 @@ internal class StreamSearchSessionCache(
 ) {
     private data class Snapshot(
         val result: NetworkResult<List<AddonStreams>>,
+        val settledAddonNames: Set<String> = emptySet(),
         val version: Long,
+        val resultVersion: Long,
         val isComplete: Boolean
     )
 
@@ -64,13 +67,37 @@ internal class StreamSearchSessionCache(
         forceRefresh: Boolean,
         producer: () -> Flow<NetworkResult<List<AddonStreams>>>
     ): Flow<NetworkResult<List<AddonStreams>>> = flow {
+        val session = acquireSession(key, forceRefresh) {
+            producer().let { raw ->
+                flow {
+                    raw.collect { emit(StreamSearchProgress(result = it)) }
+                }
+            }
+        }
+        var emittedResultVersion = -1L
+        emitAll(
+            session.state.transformWhile { snapshot ->
+                if (snapshot.resultVersion != emittedResultVersion) {
+                    emittedResultVersion = snapshot.resultVersion
+                    emit(snapshot.result)
+                }
+                !snapshot.isComplete
+            }
+        )
+    }
+
+    fun observeProgress(
+        key: StreamSearchRequestKey,
+        forceRefresh: Boolean,
+        producer: () -> Flow<StreamSearchProgress>
+    ): Flow<StreamSearchProgress> = flow {
         val session = acquireSession(key, forceRefresh, producer)
         var emittedVersion = -1L
         emitAll(
             session.state.transformWhile { snapshot ->
                 if (snapshot.version != emittedVersion) {
                     emittedVersion = snapshot.version
-                    emit(snapshot.result)
+                    emit(StreamSearchProgress(snapshot.result, snapshot.settledAddonNames))
                 }
                 !snapshot.isComplete
             }
@@ -106,7 +133,7 @@ internal class StreamSearchSessionCache(
     private suspend fun acquireSession(
         key: StreamSearchRequestKey,
         forceRefresh: Boolean,
-        producer: () -> Flow<NetworkResult<List<AddonStreams>>>
+        producer: () -> Flow<StreamSearchProgress>
     ): Session {
         var created: Session? = null
         val selected = mutex.withLock {
@@ -144,29 +171,40 @@ internal class StreamSearchSessionCache(
 
     private fun createSession(
         key: StreamSearchRequestKey,
-        producer: () -> Flow<NetworkResult<List<AddonStreams>>>
+        producer: () -> Flow<StreamSearchProgress>
     ): Session {
         val session = Session(
             MutableStateFlow(
                 Snapshot(
                     result = NetworkResult.Loading,
+                    settledAddonNames = emptySet(),
                     version = 0L,
+                    resultVersion = 0L,
                     isComplete = false
                 )
             )
         )
         session.job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                producer().collect { result ->
+                producer().collect { progress ->
+                    val result = progress.result
                     if (result is NetworkResult.Success && result.data.isNotEmpty()) {
                         session.lastSuccessfulResult = result
                     }
                     session.state.update { current ->
-                        Snapshot(
-                            result = result,
-                            version = current.version + 1,
-                            isComplete = false
-                        )
+                        val resultChanged = current.result != result
+                        val settledChanged = current.settledAddonNames != progress.settledAddonNames
+                        if (!resultChanged && !settledChanged) {
+                            current
+                        } else {
+                            Snapshot(
+                                result = result,
+                                settledAddonNames = progress.settledAddonNames,
+                                version = current.version + 1,
+                                resultVersion = if (resultChanged) current.resultVersion + 1 else current.resultVersion,
+                                isComplete = false
+                            )
+                        }
                     }
                 }
             } catch (error: CancellationException) {
@@ -175,7 +213,9 @@ internal class StreamSearchSessionCache(
                 session.state.update { current ->
                     Snapshot(
                         result = NetworkResult.Error(error.message ?: "Failed to fetch streams"),
+                        settledAddonNames = current.settledAddonNames,
                         version = current.version + 1,
+                        resultVersion = current.resultVersion + 1,
                         isComplete = false
                     )
                 }
@@ -193,7 +233,9 @@ internal class StreamSearchSessionCache(
             if (lastSuccess != null && current.result !is NetworkResult.Success) {
                 Snapshot(
                     result = lastSuccess,
+                    settledAddonNames = current.settledAddonNames,
                     version = current.version + 1,
+                    resultVersion = current.resultVersion + 1,
                     isComplete = true
                 )
             } else {
