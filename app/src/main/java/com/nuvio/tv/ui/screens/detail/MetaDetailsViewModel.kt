@@ -1826,6 +1826,9 @@ class MetaDetailsViewModel @Inject constructor(
     private fun selectSeason(season: Int) {
         val meta = _uiState.value.meta ?: return
         suppressSeasonAutoSwitch = true
+        if (_uiState.value.selectedSeason == season && _uiState.value.episodesForSeason.isNotEmpty()) {
+            return
+        }
         val episodes = getEpisodesForSeason(meta, season)
         _uiState.update {
             it.copy(

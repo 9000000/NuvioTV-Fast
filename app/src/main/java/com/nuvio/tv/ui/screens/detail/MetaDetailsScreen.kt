@@ -1710,6 +1710,10 @@ private fun MetaDetailsContent(
     }
 
     fun clearPendingRestore() {
+        android.util.Log.d(
+            "ReturnFocusDbg",
+            "clearPendingRestore type=$pendingRestoreType ep=$pendingRestoreEpisodeId token=$restoreFocusToken consume=$consumeReturnEpisodeFocusOnClear"
+        )
         savedRestoreScrollIndex = -1
         savedRestoreScrollOffset = 0
         val shouldConsumeReturnFocus = consumeReturnEpisodeFocusOnClear
@@ -1948,6 +1952,10 @@ private fun MetaDetailsContent(
             return@LaunchedEffect
         }
         val request = detailReturnEpisodeFocusRequest
+        android.util.Log.d(
+            "ReturnFocusDbg",
+            "effect start meta=${meta.id} req=${request?.season}:${request?.episode} selectedSeason=$selectedSeason eps=${episodesForSeason.size} next=${nextToWatch?.nextSeason}:${nextToWatch?.nextVideoId} lastRestored=$lastReturnFocusRestoreId"
+        )
         if (request?.season == null || request.episode == null) {
             return@LaunchedEffect
         }
@@ -1962,6 +1970,7 @@ private fun MetaDetailsContent(
         }
 
         suspend fun applyReturnFocusStep(step: ReturnFocusStep) {
+            android.util.Log.d("ReturnFocusDbg", "applyStep step=$step selectedSeason=$selectedSeason")
             when (step) {
                 ReturnFocusStep.WaitForSeasonAdvance -> {
                     delay(RETURN_FOCUS_SEASON_ADVANCE_WAIT_MS)
@@ -1987,6 +1996,12 @@ private fun MetaDetailsContent(
                     onSeasonSelected(step.season)
                 }
                 is ReturnFocusStep.RestoreEpisode -> {
+                    // Lock the selected season in the ViewModel once we commit to restoring a
+                    // specific played episode so a late nextToWatch emission (e.g. a later season
+                    // on cold start) cannot auto-switch seasons and unmount the focused episode row.
+                    if (step.consumeRequest) {
+                        onSeasonSelected(selectedSeason)
+                    }
                     // Prevent default hero autofocus and keep sibling sections locked until
                     // the episode card actually receives focus.
                     initialHeroFocusRequested = true
@@ -2009,6 +2024,10 @@ private fun MetaDetailsContent(
                     // the restore in ReturnFocusStep.Idle with restoreFocusToken == 0.
                     lastReturnFocusRestoreId = step.episodeId
                     restoreFocusToken += 1
+                    android.util.Log.d(
+                        "ReturnFocusDbg",
+                        "bumped restoreFocusToken=$restoreFocusToken ep=${step.episodeId} visibleKeys=${listState.layoutInfo.visibleItemsInfo.map { it.key }}"
+                    )
                 }
                 ReturnFocusStep.Idle -> Unit
             }
@@ -3123,6 +3142,10 @@ private fun MetaDetailsContent(
                         playButtonDownFocusRequester = if (showSeasonTabs) (seasonFocusRequesters[selectedSeason] ?: selectedSeasonFocusRequester) else (seasonDownFocusRequester ?: episodesDownFocusRequester),
                         onNavigateDown = onHeroNavigateDown,
                         onHeroActionFocused = {
+                            android.util.Log.d(
+                                "ReturnFocusDbg",
+                                "onHeroActionFocused lock=$hasPendingEpisodeFocusLock type=$pendingRestoreType token=$restoreFocusToken"
+                            )
                             if (!hasPendingEpisodeFocusLock &&
                                 (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
                             ) {
@@ -3144,6 +3167,10 @@ private fun MetaDetailsContent(
                         restorePlayFocusToken = (if (pendingRestoreType == RestoreTarget.HERO) restoreFocusToken else 0) +
                                 restorePlayFocusAfterTrailerBackToken,
                         onPlayFocusRestored = {
+                            android.util.Log.d(
+                                "ReturnFocusDbg",
+                                "onPlayFocusRestored lock=$hasPendingEpisodeFocusLock type=$pendingRestoreType token=$restoreFocusToken"
+                            )
                             onPlayButtonFocused()
                             initialHeroFocusRequested = true
                             if (pendingRestoreType == RestoreTarget.HERO ||
@@ -3302,6 +3329,7 @@ private fun MetaDetailsContent(
                                     }
                                 },
                                 onEpisodeFocused = { episodeId ->
+                                    android.util.Log.d("ReturnFocusDbg", "onEpisodeFocused season=$rowSeason ep=$episodeId restoreId=$visibleEpisodeRestoreId token=$restoreFocusToken")
                                     lastFocusedEpisodeIdBySeason[rowSeason] = episodeId
                                     if (lastDetailDpadKey == KeyEvent.KEYCODE_DPAD_UP && !showSeasonTabs) {
                                         val episodeListItemIndex = 1 + if (showSeasonTabs) 1 else 0
@@ -3438,6 +3466,10 @@ private fun MetaDetailsContent(
                                         clearPendingRestore()
                                     },
                                     onCastMemberFocused = {
+                                        android.util.Log.d(
+                                            "ReturnFocusDbg",
+                                            "onCastMemberFocused member=${it.name} lock=$hasPendingEpisodeFocusLock type=$pendingRestoreType token=$restoreFocusToken"
+                                        )
                                         restorePinnedDetailPageIfNudge()
                                     },
                                     windowResetKey = meta.id,

@@ -244,6 +244,10 @@ fun LeanbackNativeRow(
         if (!isPendingFocus || items.isEmpty()) return@LaunchedEffect
         val safeIdx = pendingFocusIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
         val gridView = localGridViewRef ?: (rowGrids?.get(rowKey) as? InteropHorizontalGridView) ?: return@LaunchedEffect
+        android.util.Log.d(
+            "ReturnFocusDbg",
+            "LeanbackRow pendingFocus start row=$rowKey safeIdx=$safeIdx nonce=$pendingFocusNonce attached=${gridView.isAttachedToWindow} mayTake=${gridView.mayTakeFocus()}"
+        )
 
         if (!gridView.isAttachedToWindow) {
             suspendCancellableCoroutine<Unit> { cont ->
@@ -299,6 +303,7 @@ fun LeanbackNativeRow(
                     // adapter rebind/layout pass before unlocking sibling sections.
                     withFrameNanos { }
                     if (vh.itemView.hasFocus()) {
+                        android.util.Log.d("ReturnFocusDbg", "LeanbackRow pendingFocus SUCCESS row=$rowKey safeIdx=$safeIdx attempt=$attempt")
                         latestOnClearPendingFocus()
                         return@LaunchedEffect
                     }
@@ -310,6 +315,7 @@ fun LeanbackNativeRow(
                 }
             }
         }
+        android.util.Log.d("ReturnFocusDbg", "LeanbackRow pendingFocus EXHAUSTED row=$rowKey safeIdx=$safeIdx attached=${gridView.isAttachedToWindow} mayTake=${gridView.mayTakeFocus()} hasFocus=${gridView.hasFocus()}")
         latestOnClearPendingFocus()
     }
 

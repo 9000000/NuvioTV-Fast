@@ -248,6 +248,9 @@ class InteropHorizontalGridView @JvmOverloads constructor(
 
     override fun requestFocus(direction: Int, previouslyFocusedRect: Rect?): Boolean {
         if (clearFocusDepth > 0) return false
+        if (configuredFocusEnabled == false || !isFocusable || canTakeFocus?.invoke() == false) {
+            return false
+        }
         isNavigatingToSidebar = false
         isNavigatingOutOfRow = false
         descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
@@ -443,7 +446,9 @@ class InteropHorizontalGridView @JvmOverloads constructor(
                     isHoldingHorizontalKey = false
                     if (isNavigatingToSidebar) {
                         isNavigatingToSidebar = false
-                        descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+                        if (configuredFocusEnabled != false && isFocusable) {
+                            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+                        }
                         return true
                     }
                     if (!canReclaimFocus()) {

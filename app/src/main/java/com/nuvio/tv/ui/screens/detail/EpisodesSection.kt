@@ -704,9 +704,6 @@ fun EpisodesRow(
             val ep = cardItem.payload as? Video ?: return@LeanbackNativeRow
             focusedEpisodeId = ep.id
             onEpisodeFocused(ep.id)
-            if (!shouldRequestEpisodeFocus && ep.id == restoreEpisodeId && !restoreEpisodeId.isNullOrBlank()) {
-                onRestoreFocusHandled()
-            }
             if (ep.id == scrollToEpisodeId && !scrollToEpisodeId.isNullOrBlank()) {
                 onScrollToEpisodeHandled()
             }
