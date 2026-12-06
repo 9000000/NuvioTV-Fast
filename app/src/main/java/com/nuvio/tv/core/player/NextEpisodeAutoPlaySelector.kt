@@ -6,6 +6,67 @@ import com.nuvio.tv.domain.model.AddonStreams
 import com.nuvio.tv.domain.model.Stream
 import com.nuvio.tv.domain.model.StreamDebridCacheState
 
+internal fun buildCurrentNextEpisodeSourceReference(
+    playing: Stream?,
+    addonName: String?,
+    streamName: String?,
+    streamDescription: String?,
+    sourceFilename: String?,
+    bingeGroup: String?,
+    infoHash: String?,
+    fileIdx: Int?,
+    videoSize: Long?,
+    currentSeason: Int?,
+    currentEpisode: Int,
+    nextSeason: Int?,
+    nextEpisode: Int,
+    playbackTechnicalHints: String?
+): NextEpisodeSourceReference? {
+    val resolvedAddonName = playing?.addonName?.trim()?.takeIf { it.isNotEmpty() }
+        ?: addonName?.trim().orEmpty()
+    val resolvedStreamName = streamName?.takeIf { it.isNotBlank() }
+        ?: playing?.name?.takeIf { it.isNotBlank() }
+    val resolvedDescription = playing?.description?.takeIf { it.isNotBlank() }
+        ?: streamDescription?.takeIf { it.isNotBlank() }
+    val resolvedFilename = playing?.behaviorHints?.filename?.takeIf { it.isNotBlank() }
+        ?: sourceFilename?.takeIf { it.isNotBlank() }
+    val resolvedBingeGroup = playing?.behaviorHints?.bingeGroup?.takeIf { it.isNotBlank() }
+        ?: bingeGroup?.takeIf { it.isNotBlank() }
+    val resolvedInfoHash = playing?.getEffectiveInfoHash()?.takeIf { it.isNotBlank() }
+        ?: infoHash?.takeIf { it.isNotBlank() }
+    val resolvedFileIdx = playing?.getEffectiveFileIdx() ?: fileIdx
+    val resolvedVideoSize = playing?.behaviorHints?.videoSize ?: videoSize
+
+    if (playing == null &&
+        resolvedAddonName.isEmpty() &&
+        resolvedStreamName == null &&
+        resolvedDescription == null &&
+        resolvedFilename == null &&
+        resolvedBingeGroup == null &&
+        resolvedInfoHash == null
+    ) {
+        return null
+    }
+
+    return NextEpisodeSourceReference(
+        addonName = resolvedAddonName,
+        stream = playing,
+        streamName = resolvedStreamName,
+        streamDescription = resolvedDescription,
+        sourceFilename = resolvedFilename,
+        bingeGroup = resolvedBingeGroup,
+        infoHash = resolvedInfoHash,
+        fileIdx = resolvedFileIdx,
+        videoSize = resolvedVideoSize,
+        pluginSourceName = playing?.pluginSourceName,
+        currentSeason = currentSeason,
+        currentEpisode = currentEpisode,
+        nextSeason = nextSeason,
+        nextEpisode = nextEpisode,
+        playbackTechnicalHints = playbackTechnicalHints
+    )
+}
+
 internal sealed interface NextEpisodeSelectionDecision {
     data object Waiting : NextEpisodeSelectionDecision
     data class Selected(val orderedCandidates: List<Stream>) : NextEpisodeSelectionDecision

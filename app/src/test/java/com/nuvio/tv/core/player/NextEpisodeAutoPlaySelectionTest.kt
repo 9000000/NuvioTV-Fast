@@ -274,6 +274,67 @@ class NextEpisodeAutoPlaySelectionTest {
         )
     }
 
+    @Test
+    fun `initial playback without currentPlayingStream still builds reference and matches same addon without bingeGroup`() {
+        val reference = buildCurrentNextEpisodeSourceReference(
+            playing = null,
+            addonName = "yastream",
+            streamName = "KKPhim 1080p",
+            streamDescription = "Tap 2 - Vietsub",
+            sourceFilename = "index.m3u8",
+            bingeGroup = null,
+            infoHash = null,
+            fileIdx = null,
+            videoSize = null,
+            currentSeason = 1,
+            currentEpisode = 2,
+            nextSeason = 1,
+            nextEpisode = 3,
+            playbackTechnicalHints = "1080p h264"
+        )
+        assertTrue(reference != null)
+
+        val sameAddonNext = stream(
+            addonName = "yastream",
+            name = "KKPhim 1080p",
+            description = "Tap 3 - Vietsub",
+            url = "https://s4.phim1280.tv/20240912/next/index.m3u8"
+        )
+        val otherAddon = AddonStreams(
+            addonName = "AIO-6R",
+            addonLogo = null,
+            streams = listOf(
+                stream(
+                    addonName = "AIO-6R",
+                    name = "4K",
+                    description = "Show.S01E03.2160p",
+                    url = "https://other.example.com/ep3.mkv"
+                )
+            )
+        )
+
+        val decision = evaluateNextEpisodeSelection(
+            groups = listOf(otherAddon, AddonStreams("yastream", null, listOf(sameAddonNext))),
+            reference = reference!!,
+            searchCompleted = false,
+            waitElapsedForTargetAddon = false,
+            waitElapsedOverall = false,
+            mode = StreamAutoPlayMode.FIRST_STREAM,
+            regexPattern = "",
+            source = StreamAutoPlaySource.ALL_SOURCES,
+            installedAddonNames = setOf("yastream", "AIO-6R"),
+            selectedAddons = emptySet(),
+            selectedPlugins = emptySet(),
+            allowCrossAddonFallback = false
+        )
+
+        assertTrue(decision is NextEpisodeSelectionDecision.Selected)
+        assertEquals(
+            listOf(sameAddonNext),
+            (decision as NextEpisodeSelectionDecision.Selected).orderedCandidates
+        )
+    }
+
     private fun stream(
         addonName: String,
         name: String? = null,

@@ -10,6 +10,7 @@ import com.nuvio.tv.core.player.NextEpisodeSelectionDecision
 import com.nuvio.tv.core.player.NextEpisodeSourceMatcher
 import com.nuvio.tv.core.player.NextEpisodeSourceReference
 import com.nuvio.tv.core.player.StreamAutoPlaySelector
+import com.nuvio.tv.core.player.buildCurrentNextEpisodeSourceReference
 import com.nuvio.tv.core.player.evaluateNextEpisodeSelection
 import com.nuvio.tv.core.player.isPendingDebridCheck
 import com.nuvio.tv.data.local.PlayerSettings
@@ -2170,8 +2171,7 @@ internal fun PlayerRuntimeController.playNextEpisode(userInitiated: Boolean = fa
                         )
             val bingeGroupOnlyManualMode =
                 shouldAutoSelectInManualMode &&
-                    (!playerSettings.streamAutoPlayNextEpisodeEnabled ||
-                        !playerSettings.streamAutoPlayNextEpisodeFallbackEnabled) &&
+                    !playerSettings.streamAutoPlayNextEpisodeEnabled &&
                     playerSettings.streamAutoPlayPreferBingeGroupForNextEpisode
             if (playerSettings.streamAutoPlayMode == StreamAutoPlayMode.MANUAL && !shouldAutoSelectInManualMode) {
                 _uiState.update {
@@ -2230,28 +2230,26 @@ internal fun PlayerRuntimeController.playNextEpisode(userInitiated: Boolean = fa
             val searchSettled = CompletableDeferred<Unit>()
 
             // The add-on and stream profile the viewer is on: the next episode should stay there.
-            val reference = currentPlayingStream?.let { playing ->
-                NextEpisodeSourceReference(
-                    addonName = playing.addonName.ifBlank { currentAddonName.orEmpty() },
-                    stream = playing,
-                    streamName = _uiState.value.currentStreamName,
-                    streamDescription = playing.description ?: currentStreamDescription,
-                    sourceFilename = currentFilename,
-                    bingeGroup = currentStreamBingeGroup,
-                    infoHash = playing.getEffectiveInfoHash()
-                        ?: _uiState.value.currentStreamInfoHash,
-                    fileIdx = playing.getEffectiveFileIdx() ?: _uiState.value.currentStreamFileIdx,
-                    videoSize = currentVideoSize,
-                    pluginSourceName = playing.pluginSourceName,
-                    currentSeason = currentSeason,
-                    currentEpisode = currentEpisode ?: 0,
-                    nextSeason = nextVideo.season,
-                    nextEpisode = nextVideo.episode ?: 0,
-                    playbackTechnicalHints = runCatching {
-                        playbackMatchText(playerMediaInfo(), emptyList())
-                    }.getOrNull()?.takeIf { it.isNotBlank() }
-                )
-            }
+            // Build from currentPlayingStream when available, or fall back to PlayerNavigationArgs
+            // metadata for the initial episode launched from StreamScreen (where currentPlayingStream is null).
+            val reference = buildCurrentNextEpisodeSourceReference(
+                playing = currentPlayingStream,
+                addonName = currentAddonName,
+                streamName = _uiState.value.currentStreamName,
+                streamDescription = currentStreamDescription,
+                sourceFilename = currentFilename,
+                bingeGroup = currentStreamBingeGroup,
+                infoHash = _uiState.value.currentStreamInfoHash,
+                fileIdx = _uiState.value.currentStreamFileIdx,
+                videoSize = currentVideoSize,
+                currentSeason = currentSeason,
+                currentEpisode = currentEpisode ?: 0,
+                nextSeason = nextVideo.season,
+                nextEpisode = nextVideo.episode ?: 0,
+                playbackTechnicalHints = runCatching {
+                    playbackMatchText(playerMediaInfo(), emptyList())
+                }.getOrNull()?.takeIf { it.isNotBlank() }
+            )
             val allowCrossAddonFallback = playerSettings.streamAutoPlayNextEpisodeFallbackEnabled
             val useMatcher = reference != null
             var manualSelectionRequired = false
@@ -2267,17 +2265,31 @@ internal fun PlayerRuntimeController.playNextEpisode(userInitiated: Boolean = fa
                     }
                     val targetStreams = targetGroup?.streams.orEmpty()
                     val targetFingerprint = NextEpisodeSourceMatcher.referenceFingerprint(sourceReference)
+                    val targetBingeGroup = currentStreamBingeGroup?.trim().orEmpty()
                     val candidate = targetGroup?.let { group ->
-                        StreamAutoPlaySelector.selectBingeGroupMatch(
-                            streams = group.streams.filter { stream ->
-                                NextEpisodeSourceMatcher.isSafePackEpisodeCandidate(stream, targetFingerprint)
-                            },
-                            targetBingeGroup = currentStreamBingeGroup.orEmpty()
-                        )
+                        val safeStreams = group.streams.filter { stream ->
+                            NextEpisodeSourceMatcher.isSafePackEpisodeCandidate(stream, targetFingerprint)
+                        }
+                        val bingeMatch = if (targetBingeGroup.isNotEmpty()) {
+                            StreamAutoPlaySelector.selectBingeGroupMatch(
+                                streams = safeStreams,
+                                targetBingeGroup = targetBingeGroup
+                            )
+                        } else {
+                            null
+                        }
+                        bingeMatch ?: NextEpisodeSourceMatcher.rankSameAddonCandidates(
+                            streams = safeStreams,
+                            reference = sourceReference
+                        ).firstOrNull()
                     }
                     if (candidate != null) return NextEpisodeSelectionDecision.Selected(listOf(candidate))
-                    if (targetStreams.any { it.isPendingDebridCheck() } && !searchCompleted && !timeoutElapsed) {
-                        return NextEpisodeSelectionDecision.Waiting
+                    if (targetGroup != null) {
+                        return if (targetStreams.any { it.isPendingDebridCheck() } && !searchCompleted && !timeoutElapsed) {
+                            NextEpisodeSelectionDecision.Waiting
+                        } else {
+                            NextEpisodeSelectionDecision.ManualSelectionRequired
+                        }
                     }
                     return if (searchCompleted || timeoutElapsed) {
                         NextEpisodeSelectionDecision.ManualSelectionRequired
