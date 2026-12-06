@@ -413,6 +413,10 @@ class PlayerRuntimeController(
     internal val _playbackTimeline = MutableStateFlow(PlaybackTimelineState())
     val playbackTimeline: StateFlow<PlaybackTimelineState> = _playbackTimeline.asStateFlow()
 
+    internal val _streamingStats = MutableStateFlow(PlayerStreamingStatsState())
+    val streamingStats: StateFlow<PlayerStreamingStatsState> = _streamingStats.asStateFlow()
+    internal var lastTorrentUiStatsUpdateMs: Long = 0L
+
     internal val liveWatchClock = LivePlaybackWatchClock()
     internal var livePlaybackLatched: Boolean = false
     internal var mpvDurationGrowth = LivePlaybackUiPolicy.DurationGrowth()
@@ -477,6 +481,8 @@ class PlayerRuntimeController(
             _uiState.update { it.copy(isLive = false) }
         }
         _playbackTimeline.value = PlaybackTimelineState()
+        _streamingStats.value = PlayerStreamingStatsState()
+        lastTorrentUiStatsUpdateMs = 0L
     }
 
     internal var _exoPlayer: ExoPlayer? = null

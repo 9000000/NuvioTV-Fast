@@ -11,12 +11,44 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+internal data class LiveTvEpgSyncSignature(
+    val playlistKeys: List<String>,
+    val customEpgUrl: String,
+    val channelKeys: List<String>
+)
+
+internal fun LiveTvUiState.toEpgSyncSignature(): LiveTvEpgSyncSignature = LiveTvEpgSyncSignature(
+    playlistKeys = playlists.map {
+        "${it.id}|${it.type.name}|${it.isEnabled}|${it.source}|${it.epgUrl.orEmpty().trim()}"
+    },
+    customEpgUrl = settings.customEpgUrl.trim(),
+    channelKeys = channels.map { it.key }
+)
+
+internal fun shouldSyncEpgFromNetwork(
+    signature: LiveTvEpgSyncSignature,
+    lastSyncedSignature: LiveTvEpgSyncSignature?,
+    lastSyncedAtMs: Long,
+    nowMs: Long,
+    refreshIntervalMs: Long,
+    force: Boolean
+): Boolean {
+    if (signature.channelKeys.isEmpty()) return false
+    if (force) return true
+    if (signature != lastSyncedSignature) return true
+    if (lastSyncedAtMs <= 0L) return true
+    return (nowMs - lastSyncedAtMs) >= refreshIntervalMs
+}
 
 data class CatchupSession(
     val channel: LiveTvChannel,
@@ -102,6 +134,8 @@ class LiveTvViewModel @Inject constructor(
     private val _pictureShapes = MutableStateFlow<Map<String, String>>(emptyMap())
     val pictureShapes: StateFlow<Map<String, String>> = _pictureShapes.asStateFlow()
 
+    private val epgRefreshRequests = MutableStateFlow(0)
+
     init {
         LiveTvRepository.ensureLoaded()
 
@@ -115,25 +149,54 @@ class LiveTvViewModel @Inject constructor(
 
         // Sync user state with repository favorites and recents
         viewModelScope.launch {
-            uiState.collect { state ->
-                _userState.update { current ->
-                    current.copy(
-                        favorites = state.favoriteChannelIds.toList(),
-                        recent = state.recentChannelIds,
-                        lastChannelKey = state.lastWatchedChannelId
-                    )
+            uiState
+                .distinctUntilChangedBy { Triple(it.favoriteChannelIds, it.recentChannelIds, it.lastWatchedChannelId) }
+                .collect { state ->
+                    _userState.update { current ->
+                        current.copy(
+                            favorites = state.favoriteChannelIds.toList(),
+                            recent = state.recentChannelIds,
+                            lastChannelKey = state.lastWatchedChannelId
+                        )
+                    }
                 }
-            }
         }
 
-        // Auto trigger EPG sync and reload programs when channels or playlists change
+        // Auto trigger EPG sync only when playlists, custom EPG URL, or channel list change (not on zapping/favorites)
         viewModelScope.launch(Dispatchers.IO) {
-            uiState.collect { state ->
-                if (state.channels.isNotEmpty()) {
-                    loadEpgWindow(state.channels)
+            var lastSyncedSignature: LiveTvEpgSyncSignature? = null
+            var lastSyncedAtMs = 0L
+            var lastHandledRefreshGen = 0
+
+            val epgInputs = uiState
+                .map { it.toEpgSyncSignature() to it }
+                .distinctUntilChangedBy { it.first }
+
+            combine(epgInputs, epgRefreshRequests) { input, refreshGen ->
+                Triple(input.first, input.second, refreshGen)
+            }.collectLatest { (signature, state, refreshGen) ->
+                if (state.channels.isEmpty()) return@collectLatest
+
+                loadEpgWindowNow(state.channels)
+
+                val forceSync = refreshGen != lastHandledRefreshGen
+                val refreshIntervalMs = state.settings.epgRefreshHours.coerceAtLeast(1) * 3_600_000L
+                val nowMs = System.currentTimeMillis()
+                if (shouldSyncEpgFromNetwork(
+                        signature = signature,
+                        lastSyncedSignature = lastSyncedSignature,
+                        lastSyncedAtMs = lastSyncedAtMs,
+                        nowMs = nowMs,
+                        refreshIntervalMs = refreshIntervalMs,
+                        force = forceSync
+                    )
+                ) {
                     LiveTvEpgSyncService.syncAll(state.playlists, state.channels, epgDatabase) {
                         loadEpgWindow(state.channels)
                     }
+                    lastSyncedSignature = signature
+                    lastSyncedAtMs = System.currentTimeMillis()
+                    lastHandledRefreshGen = refreshGen
                 }
             }
         }
@@ -141,27 +204,31 @@ class LiveTvViewModel @Inject constructor(
 
     fun loadEpgWindow(channels: List<LiveTvChannel>) {
         viewModelScope.launch(Dispatchers.IO) {
-            val nowMs = System.currentTimeMillis()
-            val fromMs = nowMs - 24 * 3600 * 1000L
-            val toMs = nowMs + 24 * 3600 * 1000L
-            val keys = channels.map { it.key }
-            val loaded = epgDatabase.range(fromMs, toMs, channels = keys).toMutableMap()
+            loadEpgWindowNow(channels)
+        }
+    }
 
-            // Tự động sinh lịch phát sóng (Synthetic EPG) từ tên & mô tả cho các kênh không có dữ liệu XMLTV
-            for (ch in channels) {
-                if (loaded[ch.key].isNullOrEmpty()) {
-                    val synthetic = SyntheticEpgGenerator.generate(ch, nowMs)
-                    if (synthetic.isNotEmpty()) {
-                        loaded[ch.key] = synthetic
-                    }
+    private fun loadEpgWindowNow(channels: List<LiveTvChannel>) {
+        val nowMs = System.currentTimeMillis()
+        val fromMs = nowMs - 24 * 3600 * 1000L
+        val toMs = nowMs + 24 * 3600 * 1000L
+        val keys = channels.map { it.key }
+        val loaded = epgDatabase.range(fromMs, toMs, channels = keys).toMutableMap()
+
+        // Generate synthetic EPG schedules for channels without XMLTV entries
+        for (ch in channels) {
+            if (loaded[ch.key].isNullOrEmpty()) {
+                val synthetic = SyntheticEpgGenerator.generate(ch, nowMs)
+                if (synthetic.isNotEmpty()) {
+                    loaded[ch.key] = synthetic
                 }
             }
+        }
 
-            _programs.update { prev ->
-                val combined = prev.toMutableMap()
-                combined.putAll(loaded)
-                combined
-            }
+        _programs.update { prev ->
+            val combined = prev.toMutableMap()
+            combined.putAll(loaded)
+            combined
         }
     }
 
@@ -232,6 +299,7 @@ class LiveTvViewModel @Inject constructor(
     }
 
     fun refreshChannels() {
+        epgRefreshRequests.update { it + 1 }
         repository.refresh(force = true, showLoadingIfHasChannels = true)
     }
 

@@ -1290,18 +1290,18 @@ fun PlayerScreen(
             )
         }
 
-        LoadingOverlay(
+        PlayerLoadingOverlayHost(
             visible = (uiState.showLoadingOverlay || uiState.showEpisodeAutoPlayLoadingOverlay) &&
                 uiState.error == null && !postPlayRecommendationState.isVisible,
             backdropUrl = uiState.backdrop,
             logoUrl = uiState.logo,
             title = uiState.title,
-            message = if (uiState.isEpisodeAutoPlaySearching) {
-                stringResource(R.string.stream_finding_source).takeIf { uiState.showPlayerLoadingStatus }
-            } else {
-                uiState.loadingMessage.takeIf { uiState.showPlayerLoadingStatus || uiState.isTorrentStream || uiState.streamLoadedBytes > 0L }
-            },
-            progress = uiState.loadingProgress.takeUnless { uiState.isEpisodeAutoPlaySearching },
+            isEpisodeAutoPlaySearching = uiState.isEpisodeAutoPlaySearching,
+            showPlayerLoadingStatus = uiState.showPlayerLoadingStatus,
+            isTorrentStream = uiState.isTorrentStream,
+            loadingMessage = uiState.loadingMessage,
+            loadingProgress = uiState.loadingProgress,
+            viewModel = viewModel,
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(2f)
@@ -1382,15 +1382,12 @@ fun PlayerScreen(
                 .then(playerControlsDim)
         )
 
-        // Torrent stats overlay (top-right corner)
-        TorrentOverlay(
+        // Torrent stats overlay (top-right corner) — isolated in its own scope so periodic
+        // torrent speed/peer updates never recompose the root PlayerScreen tree.
+        PlayerTorrentOverlayHost(
             visible = uiState.isTorrentStream && uiState.showTorrentStats &&
                 !uiState.hideTorrentStats && uiState.error == null && !postPlayRecommendationState.isVisible,
-            downloadSpeed = uiState.torrentDownloadSpeed,
-            uploadSpeed = uiState.torrentUploadSpeed,
-            peers = uiState.torrentPeers,
-            seeds = uiState.torrentSeeds,
-            totalProgress = uiState.torrentTotalProgress,
+            viewModel = viewModel,
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = NuvioTheme.spacing.lg, end = NuvioTheme.spacing.lg)
@@ -1399,15 +1396,13 @@ fun PlayerScreen(
         )
 
         // Buffering indicator — isolated in its own composable scope so that
-        // isBuffering state changes only recompose this small subtree instead
-        // of the entire PlayerScreen.
+        // isBuffering and streaming stats changes only recompose this small subtree
+        // instead of the entire PlayerScreen.
         PlayerBufferingIndicator(
             isBuffering = uiState.isBuffering && !postPlayRecommendationState.isVisible,
             showLoadingOverlay = uiState.showLoadingOverlay,
             isTorrentStream = uiState.isTorrentStream,
-            torrentBufferingMessage = uiState.torrentBufferingMessage,
-            torrentBufferingProgress = uiState.torrentBufferingProgress,
-            bufferingMessage = uiState.bufferingMessage,
+            viewModel = viewModel,
             modifier = playerControlsDim
         )
 
@@ -3186,8 +3181,7 @@ private fun PlayerControlsOverlay(
     val customAspectPainter = rememberRawSvgPainter(R.raw.ic_player_aspect_ratio)
     val customEpisodesPainter = rememberRawSvgPainter(R.raw.ic_player_episodes)
     var showEngineSwitchConfirm by remember { mutableStateOf(false) }
-    val playbackTimeline by viewModel.playbackTimeline.collectAsState()
-    val isLivePlayback = playbackTimeline.isLive
+    val isLivePlayback = uiState.isLive
     val progressUpTarget = if (isLivePlayback) {
         progressBarUpFocusRequester ?: playPauseFocusRequester
     } else {
@@ -5052,24 +5046,80 @@ private fun formatSubtitleDelay(delayMs: Int): String {
     return String.format(Locale.US, "%+.3fs", delayMs / 1000f)
 }
 
+@Composable
+private fun PlayerLoadingOverlayHost(
+    visible: Boolean,
+    backdropUrl: String?,
+    logoUrl: String?,
+    title: String,
+    isEpisodeAutoPlaySearching: Boolean,
+    showPlayerLoadingStatus: Boolean,
+    isTorrentStream: Boolean,
+    loadingMessage: String?,
+    loadingProgress: Float?,
+    viewModel: PlayerViewModel,
+    modifier: Modifier = Modifier
+) {
+    val hasLoadedBytes = if (visible && !isEpisodeAutoPlaySearching && !showPlayerLoadingStatus && !isTorrentStream) {
+        viewModel.streamingStats.collectAsState().value.streamLoadedBytes > 0L
+    } else {
+        false
+    }
+    LoadingOverlay(
+        visible = visible,
+        backdropUrl = backdropUrl,
+        logoUrl = logoUrl,
+        title = title,
+        message = if (isEpisodeAutoPlaySearching) {
+            stringResource(R.string.stream_finding_source).takeIf { showPlayerLoadingStatus }
+        } else {
+            loadingMessage.takeIf { showPlayerLoadingStatus || isTorrentStream || hasLoadedBytes }
+        },
+        progress = loadingProgress.takeUnless { isEpisodeAutoPlaySearching },
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun PlayerTorrentOverlayHost(
+    visible: Boolean,
+    viewModel: PlayerViewModel,
+    modifier: Modifier = Modifier
+) {
+    val stats = if (visible) {
+        viewModel.streamingStats.collectAsState().value
+    } else {
+        PlayerStreamingStatsState()
+    }
+    TorrentOverlay(
+        visible = visible,
+        downloadSpeed = stats.torrentDownloadSpeed,
+        uploadSpeed = stats.torrentUploadSpeed,
+        peers = stats.torrentPeers,
+        seeds = stats.torrentSeeds,
+        totalProgress = stats.torrentTotalProgress,
+        modifier = modifier
+    )
+}
+
 /**
  * Buffering indicator extracted into its own composable to isolate
- * recomposition scope. When [isBuffering] toggles, only this subtree
- * is recomposed — the rest of [PlayerScreen] is skipped by Compose.
+ * recomposition scope. When [isBuffering] or streaming stats change, only this
+ * subtree is recomposed — the rest of [PlayerScreen] is skipped by Compose.
  */
 @Composable
 private fun PlayerBufferingIndicator(
     isBuffering: Boolean,
     showLoadingOverlay: Boolean,
     isTorrentStream: Boolean,
-    torrentBufferingMessage: String?,
-    torrentBufferingProgress: Float,
-    bufferingMessage: String? = null,
+    viewModel: PlayerViewModel,
     modifier: Modifier = Modifier
 ) {
     if (!isBuffering || showLoadingOverlay) return
 
-    val displayMessage = if (isTorrentStream) torrentBufferingMessage else bufferingMessage
+    val stats by viewModel.streamingStats.collectAsState()
+    val displayMessage = if (isTorrentStream) stats.torrentBufferingMessage else stats.bufferingMessage
+    val torrentBufferingProgress = stats.torrentBufferingProgress
 
     Box(
         modifier = modifier.fillMaxSize(),

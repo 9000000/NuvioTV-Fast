@@ -730,3 +730,21 @@
 - **Status**: Fixed
 
 ---
+
+## [2026-12-06 14:05] - Test Fail: `runCatching` trong `LiveTvPlaybackController.play()` nuốt `CancellationException` khi zapping nhanh
+
+- **Type**: Logic / Process
+- **Severity**: High
+- **File**: `app/src/main/java/com/nuvio/tv/features/livetv/LiveTvPlaybackController.kt:101`
+- **Agent**: mon
+- **Root Cause**: `LiveTvPlaybackController.play()` dùng `runCatching { prepareChannelForPlayback(...) }.getOrDefault(channel)` nên khi `playJob?.cancel()` ném `CancellationException` lúc zapping nhanh, khối `runCatching` bắt và nuốt mất ngoại lệ hủy, khiến coroutine kênh cũ tiếp tục chạy và ghi đè lên kênh mới.
+- **Error Message**:
+  ```
+  LiveTvPerformanceFixesTest > playbackController_fastZappingCancelsPreviousInFlightPlayJob FAILED
+      java.lang.AssertionError at LiveTvPerformanceFixesTest.kt:186
+  ```
+- **Fix Applied**: Thay `runCatching` bằng `try/catch` có `catch (e: CancellationException) { throw e }` và gọi `ensureActive()` sau khi prepare xong.
+- **Prevention**: Không bao giờ dùng `runCatching` bọc lời gọi `suspend` có thể bị cancel trong coroutine; luôn rethrow `CancellationException`.
+- **Status**: Fixed
+
+---

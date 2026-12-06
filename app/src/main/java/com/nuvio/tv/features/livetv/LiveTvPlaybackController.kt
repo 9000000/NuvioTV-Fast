@@ -12,11 +12,13 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -56,14 +58,30 @@ class LiveTvPlaybackController @Inject constructor(
     val playingUrl: String? get() = currentUrl
 
     private var attachCount = 0
+    internal val activeAttachCount: Int get() = attachCount
+    private var playJob: Job? = null
     private var releaseJob: Job? = null
     private var reconnectJob: Job? = null
     var autoReconnect: Boolean = true
 
-    fun attach(): ExoPlayer {
+    private val mediaSourceFactory by lazy {
+        com.nuvio.tv.ui.screens.player.PlayerMediaSourceFactory(context)
+    }
+
+    internal var playerFactory: (() -> ExoPlayer)? = null
+    internal var prepareChannelForPlayback: (suspend (LiveTvChannel) -> LiveTvChannel)? = null
+    internal var mediaSourceBinder: ((ExoPlayer, LiveTvChannel, String) -> Unit)? = null
+    internal var releaseDelayMs: Long = 1_000L
+
+    private fun ensurePlayer(): ExoPlayer {
         releaseJob?.cancel()
+        releaseJob = null
+        return _player ?: (playerFactory?.invoke() ?: buildPlayer()).also { _player = it }
+    }
+
+    fun attach(): ExoPlayer {
         attachCount++
-        return _player ?: buildPlayer().also { _player = it }
+        return ensurePlayer()
     }
 
     fun detach() {
@@ -71,7 +89,7 @@ class LiveTvPlaybackController @Inject constructor(
         if (attachCount == 0) {
             releaseJob?.cancel()
             releaseJob = scope.launch {
-                delay(1_000)
+                delay(releaseDelayMs)
                 if (attachCount == 0) release()
             }
         }
@@ -84,10 +102,17 @@ class LiveTvPlaybackController @Inject constructor(
         catchupStartMs: Long? = null,
         reconnectAttempt: Int = 0
     ) {
-        scope.launch {
-            val prepared = runCatching {
-                LiveTvRepository.prepareForPlayback(channel)
-            }.getOrDefault(channel)
+        playJob?.cancel()
+        playJob = scope.launch {
+            val prepared = try {
+                prepareChannelForPlayback?.invoke(channel)
+                    ?: LiveTvRepository.prepareForPlayback(channel)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                channel
+            }
+            ensureActive()
 
             val targetUrl = overrideUrl ?: prepared.streamUrl
             if (targetUrl.isBlank()) {
@@ -109,7 +134,7 @@ class LiveTvPlaybackController @Inject constructor(
             currentChannel = prepared
             currentUrl = targetUrl
 
-            val p = attach()
+            val p = ensurePlayer()
             _state.value = LivePlaybackState(
                 channelKey = prepared.id,
                 isBuffering = true,
@@ -118,29 +143,35 @@ class LiveTvPlaybackController @Inject constructor(
             )
 
             try {
-                val effectiveType = prepared.streamType?.takeIf(String::isNotBlank)
-                    ?: when {
-                        targetUrl.contains(".flv", ignoreCase = true) -> "flv"
-                        targetUrl.contains(".ts", ignoreCase = true) -> "ts"
-                        targetUrl.contains(".mp4", ignoreCase = true) -> "mp4"
-                        targetUrl.contains(".mkv", ignoreCase = true) -> "mkv"
-                        targetUrl.contains(".mpd", ignoreCase = true) -> "mpd"
-                        targetUrl.contains(".m3u8", ignoreCase = true) -> "m3u8"
-                        else -> "m3u8"
-                    }
-                val filename = "live.$effectiveType"
-                val factory = com.nuvio.tv.ui.screens.player.PlayerMediaSourceFactory(context)
-                val mediaSource = factory.createMediaSource(
-                    context = context,
-                    url = targetUrl,
-                    headers = prepared.headers,
-                    filename = filename,
-                    drmType = prepared.drmType,
-                    drmKey = prepared.drmKey
-                )
-                p.setMediaSource(mediaSource)
-                p.prepare()
-                p.playWhenReady = true
+                val binder = mediaSourceBinder
+                if (binder != null) {
+                    binder.invoke(p, prepared, targetUrl)
+                } else {
+                    val effectiveType = prepared.streamType?.takeIf(String::isNotBlank)
+                        ?: when {
+                            targetUrl.contains(".flv", ignoreCase = true) -> "flv"
+                            targetUrl.contains(".ts", ignoreCase = true) -> "ts"
+                            targetUrl.contains(".mp4", ignoreCase = true) -> "mp4"
+                            targetUrl.contains(".mkv", ignoreCase = true) -> "mkv"
+                            targetUrl.contains(".mpd", ignoreCase = true) -> "mpd"
+                            targetUrl.contains(".m3u8", ignoreCase = true) -> "m3u8"
+                            else -> "m3u8"
+                        }
+                    val filename = "live.$effectiveType"
+                    val mediaSource = mediaSourceFactory.createMediaSource(
+                        context = context,
+                        url = targetUrl,
+                        headers = prepared.headers,
+                        filename = filename,
+                        drmType = prepared.drmType,
+                        drmKey = prepared.drmKey
+                    )
+                    p.setMediaSource(mediaSource)
+                    p.prepare()
+                    p.playWhenReady = true
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _state.value = _state.value.copy(error = e.message ?: "Failed to play stream", isBuffering = false)
             }
@@ -171,7 +202,10 @@ class LiveTvPlaybackController @Inject constructor(
     }
 
     fun stop() {
+        playJob?.cancel()
+        playJob = null
         reconnectJob?.cancel()
+        reconnectJob = null
         _player?.playWhenReady = false
         _player?.stop()
         _player?.clearMediaItems()
@@ -330,7 +364,13 @@ class LiveTvPlaybackController @Inject constructor(
     }
 
     fun release() {
+        playJob?.cancel()
+        playJob = null
+        releaseJob?.cancel()
+        releaseJob = null
         reconnectJob?.cancel()
+        reconnectJob = null
+        attachCount = 0
         _player?.release()
         _player = null
         sourceChannel = null

@@ -535,11 +535,12 @@ internal fun PlayerRuntimeController.startProgressUpdates() {
                     val message = if (statsHidden) {
                         null
                     } else {
-                        val speed = formatTorrentSpeed(context, _uiState.value.torrentDownloadSpeed)
+                        val currentStats = _streamingStats.value
+                        val speed = formatTorrentSpeed(context, currentStats.torrentDownloadSpeed)
                         val peerInfo = context.getString(
                             R.string.player_torrent_peer_info,
-                            _uiState.value.torrentSeeds,
-                            _uiState.value.torrentPeers
+                            currentStats.torrentSeeds,
+                            currentStats.torrentPeers
                         )
                         val bufLabel = String.format("%.0fs", bufferedSec)
                         context.getString(
@@ -550,7 +551,7 @@ internal fun PlayerRuntimeController.startProgressUpdates() {
                         )
                     }
                     val progress = (bufferedSec / 10f).coerceIn(0f, 1f)
-                    _uiState.update {
+                    _streamingStats.update {
                         it.copy(
                             torrentBufferingMessage = message,
                             torrentBufferingProgress = progress

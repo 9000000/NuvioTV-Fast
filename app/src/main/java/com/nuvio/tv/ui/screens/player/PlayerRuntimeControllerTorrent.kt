@@ -14,6 +14,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TAG = "PlayerTorrent"
+internal const val TORRENT_UI_STATS_UPDATE_INTERVAL_MS = 1_000L
+
+internal fun shouldEmitTorrentPlaybackStats(
+    nowMs: Long,
+    lastUpdateMs: Long,
+    messageChanged: Boolean
+): Boolean = messageChanged || lastUpdateMs == 0L || (nowMs - lastUpdateMs) >= TORRENT_UI_STATS_UPDATE_INTERVAL_MS
 
 internal suspend fun PlayerRuntimeController.startTorrentStream(
     infoHash: String,
@@ -62,6 +69,8 @@ internal fun PlayerRuntimeController.stopTorrentStream() {
     isTorrServerStream = false
     currentInfoHash = null
     currentFileIdx = null
+    _streamingStats.value = PlayerStreamingStatsState()
+    lastTorrentUiStatsUpdateMs = 0L
 }
 
 internal fun PlayerRuntimeController.observeTorrentState() {
@@ -74,11 +83,13 @@ internal fun PlayerRuntimeController.observeTorrentState() {
                 is TorrentState.Streaming -> onTorrentStreaming(torrentState)
                 is TorrentState.Error -> {
                     Log.e(TAG, "Torrent error: ${torrentState.message}")
+                    _streamingStats.update {
+                        it.copy(torrentBufferingMessage = null, torrentBufferingProgress = 0f)
+                    }
                     _uiState.update {
                         it.copy(
                             error = context.getString(R.string.player_error_torrent, torrentState.message),
-                            showLoadingOverlay = false,
-                            torrentBufferingMessage = null
+                            showLoadingOverlay = false
                         )
                     }
                 }
@@ -110,12 +121,14 @@ private fun PlayerRuntimeController.onTorrentConnecting(torrentState: TorrentSta
         phase = "torrent_connecting_peers",
         message = message
     )
+    _streamingStats.update {
+        it.copy(torrentBufferingMessage = null, torrentBufferingProgress = 0f)
+    }
     _uiState.update {
         it.copy(
             showLoadingOverlay = true,
             loadingMessage = message,
-            loadingProgress = null,
-            torrentBufferingMessage = null
+            loadingProgress = null
         )
     }
 }
@@ -150,11 +163,8 @@ private fun PlayerRuntimeController.onTorrentStreaming(torrentState: TorrentStat
             progress = progress,
             detail = "${torrentState.seeds}/${torrentState.peers}"
         )
-        _uiState.update {
+        _streamingStats.update {
             it.copy(
-                showLoadingOverlay = true,
-                loadingMessage = message,
-                loadingProgress = progress,
                 torrentDownloadSpeed = torrentState.downloadSpeed,
                 torrentUploadSpeed = torrentState.uploadSpeed,
                 torrentPeers = torrentState.peers,
@@ -164,11 +174,19 @@ private fun PlayerRuntimeController.onTorrentStreaming(torrentState: TorrentStat
                 torrentBufferingMessage = null
             )
         }
+        _uiState.update {
+            it.copy(
+                showLoadingOverlay = true,
+                loadingMessage = message,
+                loadingProgress = progress
+            )
+        }
     } else {
         val currentState = _uiState.value
+        val currentStats = _streamingStats.value
         val isBuffering = currentState.isBuffering
         val statsOverlayVisible = currentState.showTorrentStats && !statsHidden
-        if (!isBuffering && !statsOverlayVisible && currentState.torrentBufferingMessage == null) {
+        if (!isBuffering && !statsOverlayVisible && currentStats.torrentBufferingMessage == null) {
             return
         }
         val message = if (isBuffering && !statsHidden) {
@@ -176,9 +194,17 @@ private fun PlayerRuntimeController.onTorrentStreaming(torrentState: TorrentStat
         } else {
             null
         }
-        _uiState.update {
+        val nowMs = System.currentTimeMillis()
+        val messagePresenceChanged = (message == null) != (currentStats.torrentBufferingMessage == null)
+        if (!shouldEmitTorrentPlaybackStats(nowMs, lastTorrentUiStatsUpdateMs, messagePresenceChanged)) {
+            return
+        }
+        lastTorrentUiStatsUpdateMs = nowMs
+        if (currentState.loadingProgress != null) {
+            _uiState.update { it.copy(loadingProgress = null) }
+        }
+        _streamingStats.update {
             it.copy(
-                loadingProgress = null,
                 torrentDownloadSpeed = torrentState.downloadSpeed,
                 torrentUploadSpeed = torrentState.uploadSpeed,
                 torrentPeers = torrentState.peers,
@@ -340,13 +366,8 @@ internal fun PlayerRuntimeController.startRemoteTorrServerStatsPolling(
                             stats.activePeers != lastActivePeers ||
                             stats.connectedSeeders != lastConnectedSeeders
                         if (changed) {
-                            _uiState.update {
+                            _streamingStats.update {
                                 it.copy(
-                                    isTorrentStream = true,
-                                    isTorrServerStream = true,
-                                    showLoadingOverlay = true,
-                                    loadingMessage = message,
-                                    loadingProgress = progress,
                                     torrentDownloadSpeed = stats.downloadSpeed,
                                     torrentUploadSpeed = stats.uploadSpeed,
                                     torrentPeers = stats.activePeers,
@@ -358,6 +379,17 @@ internal fun PlayerRuntimeController.startRemoteTorrServerStatsPolling(
                                     streamLoadedBytes = stats.loadedSize
                                 )
                             }
+                            if (message != lastLoadingMessage || progress != lastLoadingProgress || !_uiState.value.showLoadingOverlay) {
+                                _uiState.update {
+                                    it.copy(
+                                        isTorrentStream = true,
+                                        isTorrServerStream = true,
+                                        showLoadingOverlay = true,
+                                        loadingMessage = message,
+                                        loadingProgress = progress
+                                    )
+                                }
+                            }
                             lastLoadingMessage = message
                             lastLoadingProgress = progress
                             lastDownloadSpeed = stats.downloadSpeed
@@ -366,26 +398,27 @@ internal fun PlayerRuntimeController.startRemoteTorrServerStatsPolling(
                             lastConnectedSeeders = stats.connectedSeeders
                         }
                     } else {
-                        val isBuffering = _uiState.value.isBuffering
-                        val statsOverlayVisible = _uiState.value.showTorrentStats && !statsHidden
+                        val currentState = _uiState.value
+                        val isBuffering = currentState.isBuffering
+                        val statsOverlayVisible = currentState.showTorrentStats && !statsHidden
                         val rebufferingMessage = if (isBuffering && !statsHidden) {
                             context.getString(R.string.player_torrent_status, peerInfo, speed)
                         } else {
                             null
                         }
 
-                        // Avoid redundant state updates during smooth playback
-                        if (isBuffering || statsOverlayVisible || _uiState.value.torrentBufferingMessage != null) {
+                        // Avoid redundant state updates during smooth playback; never mutate root _uiState
+                        if (isBuffering || statsOverlayVisible || _streamingStats.value.torrentBufferingMessage != null) {
                             val changed = rebufferingMessage != lastBufferingMessage ||
                                 stats.downloadSpeed != lastDownloadSpeed ||
                                 stats.activePeers != lastActivePeers ||
                                 stats.connectedSeeders != lastConnectedSeeders
                             if (changed) {
-                                _uiState.update {
+                                if (currentState.loadingProgress != null) {
+                                    _uiState.update { it.copy(loadingProgress = null) }
+                                }
+                                _streamingStats.update {
                                     it.copy(
-                                        isTorrentStream = true,
-                                        isTorrServerStream = true,
-                                        loadingProgress = null,
                                         torrentDownloadSpeed = stats.downloadSpeed,
                                         torrentUploadSpeed = stats.uploadSpeed,
                                         torrentPeers = stats.activePeers,

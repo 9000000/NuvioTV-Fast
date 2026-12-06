@@ -264,23 +264,10 @@ data class PlayerUiState(
     val streamInfoData: StreamInfoData? = null,
     // Playback stats HUD overlay (Nuvio Arc style)
     val showPlaybackStats: Boolean = false,
-    // Torrent streaming state
+    // Torrent streaming state (high-frequency stats live in PlayerStreamingStatsState)
     val isTorrentStream: Boolean = false,
     val isTorrServerStream: Boolean = false,
-    val torrentDownloadSpeed: Long = 0L,
-    val torrentUploadSpeed: Long = 0L,
-    val torrentPeers: Int = 0,
-    val torrentSeeds: Int = 0,
-    val torrentBufferProgress: Float = 0f,
-    val torrentTotalProgress: Float = 0f,
     val showTorrentStats: Boolean = false,
-    // Generic stream buffering stats (used for both Torrent and HTTP streams)
-    val streamDownloadSpeed: Long = 0L,
-    val streamLoadedBytes: Long = 0L,
-    val bufferingMessage: String? = null,
-    // Torrent mid-playback rebuffering (shown on the buffering spinner, not loading overlay)
-    val torrentBufferingMessage: String? = null,
-    val torrentBufferingProgress: Float = 0f,
     // When true, suppress all torrent stats text (buffer, seeds, peers, speed)
     // from loading overlay, rebuffering indicator, and corner overlay.
     val hideTorrentStats: Boolean = false,
@@ -347,6 +334,24 @@ data class PlaybackTimelineState(
     val isLive: Boolean = false,
     /** Wall-clock time spent playing the current live stream. */
     val watchedDurationMs: Long = 0L
+)
+
+/**
+ * High-frequency torrent and stream buffering statistics isolated from [PlayerUiState]
+ * so periodic updates do not recompose the root [PlayerScreen] tree during playback.
+ */
+data class PlayerStreamingStatsState(
+    val torrentDownloadSpeed: Long = 0L,
+    val torrentUploadSpeed: Long = 0L,
+    val torrentPeers: Int = 0,
+    val torrentSeeds: Int = 0,
+    val torrentBufferProgress: Float = 0f,
+    val torrentTotalProgress: Float = 0f,
+    val streamDownloadSpeed: Long = 0L,
+    val streamLoadedBytes: Long = 0L,
+    val bufferingMessage: String? = null,
+    val torrentBufferingMessage: String? = null,
+    val torrentBufferingProgress: Float = 0f
 )
 
 data class TrackInfo(
