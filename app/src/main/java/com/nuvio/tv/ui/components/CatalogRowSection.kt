@@ -119,20 +119,20 @@ fun CatalogRowSection(
 
     val internalRowFocusRequester = remember { FocusRequester() }
     val resolvedRowFocusRequester = rowFocusRequester ?: internalRowFocusRequester
-    val lastFocusedItemIndex = remember { mutableIntStateOf(-1) }
+    val lastFocusedItemIndex = remember { IntArray(1) { -1 } }
     val previousRowItemKeys = remember { mutableStateOf<List<String>>(emptyList()) }
     val lastFocusResetToken = remember { mutableStateOf(focusResetToken) }
     if (lastFocusResetToken.value != focusResetToken) {
         lastFocusResetToken.value = focusResetToken
-        lastFocusedItemIndex.intValue = -1
+        lastFocusedItemIndex[0] = -1
     }
     if (previousRowItemKeys.value !== rowItemIdentities) {
-        val storedIndex = lastFocusedItemIndex.intValue
+        val storedIndex = lastFocusedItemIndex[0]
         val previousKeys = previousRowItemKeys.value
         if (storedIndex >= 0 && previousKeys.isNotEmpty()) {
             val wanted = previousKeys.getOrNull(storedIndex)
             val relocated = wanted?.let { rowItemIdentities.indexOf(it) } ?: -1
-            if (relocated != storedIndex) lastFocusedItemIndex.intValue = relocated
+            if (relocated != storedIndex) lastFocusedItemIndex[0] = relocated
         }
         previousRowItemKeys.value = rowItemIdentities
     }
@@ -166,56 +166,23 @@ fun CatalogRowSection(
     val expandedItemKeyState = remember(catalogRowKey) { mutableStateOf<String?>(null) }
     val expandInteractionNonce = remember(catalogRowKey) { mutableIntStateOf(0) }
 
-    LaunchedEffect(
-        focusedPosterBackdropExpandEnabled,
-        focusedPosterBackdropExpandDelaySeconds,
-        focusedItemKeyForExpand.value,
-        rowHasFocusRef.value,
-        isSidebarExpanded,
-        expandInteractionNonce.intValue
-    ) {
-        expandedItemKeyState.value = null
-        if (!focusedPosterBackdropExpandEnabled || !rowHasFocusRef.value || isSidebarExpanded) {
-            return@LaunchedEffect
-        }
-        val targetKey = focusedItemKeyForExpand.value ?: return@LaunchedEffect
-        val targetId = focusedItemIdForExpand.value ?: return@LaunchedEffect
-        if (targetId.startsWith("__placeholder_")) return@LaunchedEffect
-
-        val delayMs = LeanbackCardExpandSpec.computeBackdropExpandDelayMs(
-            delaySeconds = focusedPosterBackdropExpandDelaySeconds,
-            minDelayMs = LeanbackCardExpandSpec.MIN_CLASSIC_EXPAND_DELAY_MS
-        )
-        delay(delayMs)
-        if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
-        if (focusedPosterBackdropExpandEnabled &&
-            rowHasFocusRef.value &&
-            !isSidebarExpanded &&
-            focusedItemKeyForExpand.value == targetKey
-        ) {
-            expandedItemKeyState.value = targetKey
-        }
-    }
-
-    LaunchedEffect(
-        playTrailerInExpandedCard,
-        focusedMetaForExpand.value?.id,
-        rowHasFocusRef.value,
-        isSidebarExpanded
-    ) {
-        if (!playTrailerInExpandedCard || !rowHasFocusRef.value || isSidebarExpanded) return@LaunchedEffect
-        val meta = focusedMetaForExpand.value ?: return@LaunchedEffect
-        if (meta.id.startsWith("__placeholder_")) return@LaunchedEffect
-        if (trailerPreviewUrlsState.value.containsKey(meta.id)) return@LaunchedEffect
-        delay(LeanbackCardExpandSpec.TRAILER_REQUEST_FOCUS_DEBOUNCE_MS)
-        if (playTrailerInExpandedCard &&
-            rowHasFocusRef.value &&
-            !isSidebarExpanded &&
-            focusedMetaForExpand.value?.id == meta.id
-        ) {
-            latestOnRequestTrailerPreview(meta)
-        }
-    }
+    // Isolate focus-driven expand/trailer effects so horizontal D-pad movement does not
+    // recompose the entire CatalogRowSection or recompute watchedMaskHash / LeanbackNativeRow.
+    CatalogRowFocusEffects(
+        focusedPosterBackdropExpandEnabled = focusedPosterBackdropExpandEnabled,
+        focusedPosterBackdropExpandDelaySeconds = focusedPosterBackdropExpandDelaySeconds,
+        playTrailerInExpandedCard = playTrailerInExpandedCard,
+        isSidebarExpanded = isSidebarExpanded,
+        lifecycleOwner = lifecycleOwner,
+        rowHasFocusRef = rowHasFocusRef,
+        focusedItemKeyForExpand = focusedItemKeyForExpand,
+        focusedItemIdForExpand = focusedItemIdForExpand,
+        focusedMetaForExpand = focusedMetaForExpand,
+        expandedItemKeyState = expandedItemKeyState,
+        expandInteractionNonce = expandInteractionNonce,
+        trailerPreviewUrlsState = trailerPreviewUrlsState,
+        onRequestTrailerPreview = { latestOnRequestTrailerPreview(it) }
+    )
 
     LaunchedEffect(focusedItemIndex) {
         if (focusedItemIndex >= 0 && catalogRow.items.isNotEmpty()) {
@@ -344,7 +311,7 @@ fun CatalogRowSection(
         val targetFocusIndex = when {
             focusedItemIndex >= 0 -> focusedItemIndex
             restorerFocusedIndex in catalogRow.items.indices -> restorerFocusedIndex
-            lastFocusedItemIndex.intValue in catalogRow.items.indices -> lastFocusedItemIndex.intValue
+            lastFocusedItemIndex[0] in catalogRow.items.indices -> lastFocusedItemIndex[0]
             else -> 0
         }
 
@@ -397,20 +364,24 @@ fun CatalogRowSection(
             },
             onItemFocused = { index, cardItem ->
                 if (cardItem.payload == "SEE_ALL") {
-                    focusedItemKeyForExpand.value = null
-                    focusedItemIdForExpand.value = null
-                    focusedMetaForExpand.value = null
-                    expandedItemKeyState.value = null
-                    lastFocusedItemIndex.intValue = index
+                    if (focusedPosterBackdropExpandEnabled || playTrailerInExpandedCard) {
+                        focusedItemKeyForExpand.value = null
+                        focusedItemIdForExpand.value = null
+                        focusedMetaForExpand.value = null
+                        expandedItemKeyState.value = null
+                    }
+                    lastFocusedItemIndex[0] = index
                     latestOnItemFocused(index)
                     return@LeanbackNativeRow
                 }
                 val item = cardItem.payload as? MetaPreview ?: return@LeanbackNativeRow
-                focusedItemKeyForExpand.value = cardItem.key
-                focusedItemIdForExpand.value = item.id
-                focusedMetaForExpand.value = item
+                if (focusedPosterBackdropExpandEnabled || playTrailerInExpandedCard) {
+                    focusedItemKeyForExpand.value = cardItem.key
+                    focusedItemIdForExpand.value = item.id
+                    focusedMetaForExpand.value = item
+                }
                 latestOnItemFocus(item)
-                lastFocusedItemIndex.intValue = index
+                lastFocusedItemIndex[0] = index
                 latestOnItemFocused(index)
             },
             onItemClick = { cardItem ->
@@ -460,5 +431,80 @@ fun CatalogRowSection(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun CatalogRowFocusEffects(
+    focusedPosterBackdropExpandEnabled: Boolean,
+    focusedPosterBackdropExpandDelaySeconds: Int,
+    playTrailerInExpandedCard: Boolean,
+    isSidebarExpanded: Boolean,
+    lifecycleOwner: androidx.lifecycle.LifecycleOwner,
+    rowHasFocusRef: androidx.compose.runtime.State<Boolean>,
+    focusedItemKeyForExpand: androidx.compose.runtime.State<String?>,
+    focusedItemIdForExpand: androidx.compose.runtime.State<String?>,
+    focusedMetaForExpand: androidx.compose.runtime.State<MetaPreview?>,
+    expandedItemKeyState: androidx.compose.runtime.MutableState<String?>,
+    expandInteractionNonce: androidx.compose.runtime.IntState,
+    trailerPreviewUrlsState: androidx.compose.runtime.State<Map<String, String>>,
+    onRequestTrailerPreview: (MetaPreview) -> Unit
+) {
+    if (!focusedPosterBackdropExpandEnabled && !playTrailerInExpandedCard) return
+
+    val rowHasFocus = rowHasFocusRef.value
+    val focusedItemKey = focusedItemKeyForExpand.value
+    val interactionNonce = expandInteractionNonce.intValue
+
+    LaunchedEffect(
+        focusedPosterBackdropExpandEnabled,
+        focusedPosterBackdropExpandDelaySeconds,
+        focusedItemKey,
+        rowHasFocus,
+        isSidebarExpanded,
+        interactionNonce
+    ) {
+        expandedItemKeyState.value = null
+        if (!focusedPosterBackdropExpandEnabled || !rowHasFocus || isSidebarExpanded) {
+            return@LaunchedEffect
+        }
+        val targetKey = focusedItemKey ?: return@LaunchedEffect
+        val targetId = focusedItemIdForExpand.value ?: return@LaunchedEffect
+        if (targetId.startsWith("__placeholder_")) return@LaunchedEffect
+
+        val delayMs = LeanbackCardExpandSpec.computeBackdropExpandDelayMs(
+            delaySeconds = focusedPosterBackdropExpandDelaySeconds,
+            minDelayMs = LeanbackCardExpandSpec.MIN_CLASSIC_EXPAND_DELAY_MS
+        )
+        delay(delayMs)
+        if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
+        if (focusedPosterBackdropExpandEnabled &&
+            rowHasFocusRef.value &&
+            !isSidebarExpanded &&
+            focusedItemKeyForExpand.value == targetKey
+        ) {
+            expandedItemKeyState.value = targetKey
+        }
+    }
+
+    val focusedMetaId = focusedMetaForExpand.value?.id
+    LaunchedEffect(
+        playTrailerInExpandedCard,
+        focusedMetaId,
+        rowHasFocus,
+        isSidebarExpanded
+    ) {
+        if (!playTrailerInExpandedCard || !rowHasFocus || isSidebarExpanded) return@LaunchedEffect
+        val meta = focusedMetaForExpand.value ?: return@LaunchedEffect
+        if (meta.id.startsWith("__placeholder_")) return@LaunchedEffect
+        if (trailerPreviewUrlsState.value.containsKey(meta.id)) return@LaunchedEffect
+        delay(LeanbackCardExpandSpec.TRAILER_REQUEST_FOCUS_DEBOUNCE_MS)
+        if (playTrailerInExpandedCard &&
+            rowHasFocusRef.value &&
+            !isSidebarExpanded &&
+            focusedMetaForExpand.value?.id == meta.id
+        ) {
+            onRequestTrailerPreview(meta)
+        }
     }
 }

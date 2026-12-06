@@ -146,18 +146,20 @@ fun GridHomeContent(
     val activeCwRowKey = remember { mutableStateOf<String?>(null) }
     val cwPendingScrollToStart = remember { mutableIntStateOf(0) }
     val upcomingPendingScrollToStart = remember { mutableIntStateOf(0) }
-    BackHandler(enabled = contentHasFocus.value && run {
-        val key = activeCwRowKey.value ?: return@run false
-        val idx = if (key == "continue_watching") lastFocusedCwIndex.intValue else lastFocusedUpcomingIndex.intValue
-        idx > 0
-    }) {
-        val key = activeCwRowKey.value ?: return@BackHandler
-        if (key == "continue_watching") {
-            lastFocusedCwIndex.intValue = 0
-            cwPendingScrollToStart.intValue++
-        } else {
-            lastFocusedUpcomingIndex.intValue = 0
-            upcomingPendingScrollToStart.intValue++
+    HomeIsolatedReadScope {
+        BackHandler(enabled = contentHasFocus.value && run {
+            val key = activeCwRowKey.value ?: return@run false
+            val idx = if (key == "continue_watching") lastFocusedCwIndex.intValue else lastFocusedUpcomingIndex.intValue
+            idx > 0
+        }) {
+            val key = activeCwRowKey.value ?: return@BackHandler
+            if (key == "continue_watching") {
+                lastFocusedCwIndex.intValue = 0
+                cwPendingScrollToStart.intValue++
+            } else {
+                lastFocusedUpcomingIndex.intValue = 0
+                upcomingPendingScrollToStart.intValue++
+            }
         }
     }
 

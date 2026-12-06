@@ -82,6 +82,7 @@ private suspend fun HomeViewModel.batchFetchRatingsForRowAndNext(focusedRowKey: 
 private suspend fun HomeViewModel.batchFetchRatingsForItems(items: List<MetaPreview>) {
     if (items.isEmpty()) return
 
+    val collectedRatings = java.util.concurrent.ConcurrentHashMap<String, com.nuvio.tv.domain.model.MDBListRatings>()
     try {
         coroutineScope {
             items.map { item ->
@@ -94,7 +95,7 @@ private suspend fun HomeViewModel.batchFetchRatingsForItems(items: List<MetaPrev
                                 fallbackItemType = item.apiType
                             )
                             if (result != null) {
-                                updateCatalogItemMdbListRatings(item.id, result.ratings)
+                                collectedRatings[item.id] = result.ratings
                             } else {
                                 mdbBatchNegativeIds.add(item.id)
                             }
@@ -106,8 +107,15 @@ private suspend fun HomeViewModel.batchFetchRatingsForItems(items: List<MetaPrev
             }.awaitAll()
         }
     } catch (e: CancellationException) {
+        if (collectedRatings.isNotEmpty()) {
+            updateCatalogItemsMdbListRatingsBatch(collectedRatings)
+        }
         throw e
     } catch (_: Exception) { }
+
+    if (collectedRatings.isNotEmpty()) {
+        updateCatalogItemsMdbListRatingsBatch(collectedRatings)
+    }
 }
 
 private fun HomeViewModel.isMdbBatchPrefetchEnabled(): Boolean {

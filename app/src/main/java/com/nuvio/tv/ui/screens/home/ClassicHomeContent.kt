@@ -265,26 +265,28 @@ fun ClassicHomeContent(
     val activeRowKeyState = remember { mutableStateOf<String?>(null) }
     val cwPendingScrollToStart = remember { mutableIntStateOf(0) }
     val upcomingPendingScrollToStart = remember { mutableIntStateOf(0) }
-    BackHandler(enabled = contentHasFocus.value && run {
-        val rowKey = activeRowKeyState.value ?: return@run false
-        val isCwRow = rowKey == "continue_watching" || rowKey == "upcoming_section"
-        val itemIndex = if (isCwRow) cwFocusedIndex.intValue else (rowFocusedItemIndex[rowKey] ?: 0)
-        itemIndex > 0
-    }) {
-        val rowKey = activeRowKeyState.value ?: return@BackHandler
-        val isCw = rowKey == "continue_watching"
-        val isUpcoming = rowKey == "upcoming_section"
-        if (isCw || isUpcoming) {
-            cwFocusedIndex.intValue = 0
-            currentFocusSnapshot.itemIndex = 0
-            if (isCw) cwPendingScrollToStart.intValue++ else upcomingPendingScrollToStart.intValue++
-        } else {
-            val listState = rowStates[rowKey]
-            rowFocusedItemIndex[rowKey] = 0
-            currentFocusSnapshot.itemIndex = 0
-            scope.launch {
-                listState?.scrollToItem(0, 0)
-                rowFocusRequesters[rowKey]?.let { runCatching { it.requestFocus() } }
+    HomeIsolatedReadScope {
+        BackHandler(enabled = contentHasFocus.value && run {
+            val rowKey = activeRowKeyState.value ?: return@run false
+            val isCwRow = rowKey == "continue_watching" || rowKey == "upcoming_section"
+            val itemIndex = if (isCwRow) cwFocusedIndex.intValue else (rowFocusedItemIndex[rowKey] ?: 0)
+            itemIndex > 0
+        }) {
+            val rowKey = activeRowKeyState.value ?: return@BackHandler
+            val isCw = rowKey == "continue_watching"
+            val isUpcoming = rowKey == "upcoming_section"
+            if (isCw || isUpcoming) {
+                cwFocusedIndex.intValue = 0
+                currentFocusSnapshot.itemIndex = 0
+                if (isCw) cwPendingScrollToStart.intValue++ else upcomingPendingScrollToStart.intValue++
+            } else {
+                val listState = rowStates[rowKey]
+                rowFocusedItemIndex[rowKey] = 0
+                currentFocusSnapshot.itemIndex = 0
+                scope.launch {
+                    listState?.scrollToItem(0, 0)
+                    rowFocusRequesters[rowKey]?.let { runCatching { it.requestFocus() } }
+                }
             }
         }
     }
@@ -393,15 +395,19 @@ fun ClassicHomeContent(
     val latestOnItemFocus by rememberUpdatedState(onItemFocus)
     val latestOnRequestTrailerPreview by rememberUpdatedState(onRequestTrailerPreview)
 
-    // Track focused catalog item for trailer preview requests (mirrors ModernHomeContent behavior).
-    var focusedCatalogItem by remember { mutableStateOf<MetaPreview?>(null) }
+    // Track focused catalog item for trailer preview requests inside an isolated scope so
+    // D-pad focus changes never recompose the entire ClassicHomeContent root.
+    val focusedCatalogItemState = remember { mutableStateOf<MetaPreview?>(null) }
     if (uiState.focusedPosterBackdropTrailerEnabled) {
-        LaunchedEffect(focusedCatalogItem) {
-            val item = focusedCatalogItem ?: return@LaunchedEffect
-            if (trailerPreviewUrls.containsKey(item.id)) return@LaunchedEffect
-            delay(150)
-            if (focusedCatalogItem?.id != item.id) return@LaunchedEffect
-            latestOnRequestTrailerPreview(item)
+        HomeIsolatedReadScope {
+            val focusedItem = focusedCatalogItemState.value
+            LaunchedEffect(focusedItem) {
+                val item = focusedItem ?: return@LaunchedEffect
+                if (trailerPreviewUrls.containsKey(item.id)) return@LaunchedEffect
+                delay(150)
+                if (focusedCatalogItemState.value?.id != item.id) return@LaunchedEffect
+                latestOnRequestTrailerPreview(item)
+            }
         }
     }
 
@@ -411,7 +417,7 @@ fun ClassicHomeContent(
                 focusedArtwork = item.toClassicFocusArtwork(uiState.focusedPosterBackdropExpandEnabled, useLandscape = globalLandscape)
             }
             if (uiState.focusedPosterBackdropTrailerEnabled) {
-                focusedCatalogItem = item
+                focusedCatalogItemState.value = item
             }
             latestOnItemFocus(item)
         }
@@ -1227,3 +1233,8 @@ private fun CollectionFolder.toClassicFocusArtwork(useBackdrop: Boolean): Classi
 
 private fun MetaPreview.classicRowImageUrl(isLandscape: Boolean): String? =
     if (isLandscape) (landscapePoster ?: backdropUrl ?: poster) else (poster ?: backdropUrl)
+
+@Composable
+internal fun HomeIsolatedReadScope(content: @Composable () -> Unit) {
+    content()
+}

@@ -782,3 +782,21 @@
 - **Status**: Fixed
 
 ---
+
+## [2026-12-06 15:02] - Test Fail: `Phase3StoragePerfTest` chạy `ShadowCopyDataStore` trên `backgroundScope` không nhận kịp lần đọc đầu khi chưa collect
+
+- **Type**: Process / Test
+- **Severity**: Low
+- **File**: `app/src/test/java/com/nuvio/tv/data/local/Phase3StoragePerfTest.kt:53`
+- **Agent**: mon
+- **Root Cause**: Test khởi tạo `initial` bằng `emptyPreferences().toMutablePreferences()...` và gọi `repeat(20) { shadow.data }` trên `backgroundScope`; `ShadowCopyDataStore` so sánh `prefs != emptyPreferences()` thay vì `prefs.asMap().isNotEmpty()`.
+- **Error Message**:
+  ```
+  Phase3StoragePerfTest > shadowCopyDataStore_schedulesInitialBackupOnceAcrossConcurrentReaders FAILED
+      java.lang.AssertionError: expected:<1> but was:<0>
+  ```
+- **Fix Applied**: Đổi điều kiện trong `ShadowCopyDataStore` sang `prefs.asMap().isNotEmpty()` (tránh tạo `emptyPreferences()` mỗi lần kiểm tra), và trong test dùng `preferencesOf(key to "v")`, `scope = this`, `shadow.data.first()`.
+- **Prevention**: Ưu tiên `prefs.asMap().isNotEmpty()` và `preferencesOf(...)` trong test DataStore với `TestScope`.
+- **Status**: Fixed
+
+---

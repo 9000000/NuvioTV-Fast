@@ -351,6 +351,7 @@ private fun MonthGrid(
         slide.snapTo(direction.toFloat())
         slide.animateTo(0f, tween(MONTH_SLIDE_MS, easing = slideEasing))
     }
+    val weeks = remember(cells) { cells.chunked(7) }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -360,7 +361,7 @@ private fun MonthGrid(
             },
         verticalArrangement = Arrangement.spacedBy(CellGap)
     ) {
-        cells.chunked(7).forEachIndexed { weekIndex, week ->
+        weeks.forEachIndexed { weekIndex, week ->
             key(weekIndex) {
                 Row(
                     modifier = Modifier
@@ -395,7 +396,7 @@ private fun RowScope.MonthCell(
     onClick: (CalendarMonthCell) -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (focused) CELL_FOCUS_SCALE else 1f,
         animationSpec = NuvioMotion.focusTween(),
         label = "calendarCellScale"
@@ -417,8 +418,9 @@ private fun RowScope.MonthCell(
             .weight(1f)
             .fillMaxHeight()
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
             }
             .drawWithContent {
                 drawContent()
