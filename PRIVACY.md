@@ -6,6 +6,8 @@
 
 NuvioTV-Fast is a free, open-source Android TV media catalog and player client. This Privacy Policy explains how NuvioTV-Fast handles your information when you use the application.
 
+**Notice:** nuvioftv uses Trakt but is not endorsed or certified by Trakt.
+
 ---
 
 ## 1. Information Stored Locally on Your Device
