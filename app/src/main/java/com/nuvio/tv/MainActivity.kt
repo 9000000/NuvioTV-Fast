@@ -253,6 +253,7 @@ private data class MainUiPrefs(
     val modernSidebarBlurPref: Boolean = false,
     val discoverLocation: DiscoverLocation? = null,
     val startupTab: StartupTab = StartupTab.HOME,
+    val hideCalendar: Boolean = false,
     val smoothBringIntoViewEnabled: Boolean = true,
     val fastHorizontalNavigationEnabled: Boolean = false,
     val composeHighlighterEnabled: Boolean = false,
@@ -568,14 +569,19 @@ open class MainActivity : ComponentActivity() {
                     layoutPreferenceDataStore.sidebarCollapsedByDefault,
                     layoutPreferenceDataStore.modernSidebarEnabled,
                     layoutPreferenceDataStore.modernSidebarBlurEnabled,
-                    layoutPreferenceDataStore.discoverLocation,
+                    combine(
+                        layoutPreferenceDataStore.discoverLocation,
+                        layoutPreferenceDataStore.hideCalendar,
+                        ::Pair
+                    ),
                     layoutPreferenceDataStore.startupTab
-                ) { sidebarCollapsed, modernSidebarEnabled, modernSidebarBlurPref, discoverLocation, startupTab ->
+                ) { sidebarCollapsed, modernSidebarEnabled, modernSidebarBlurPref, (discoverLocation, hideCalendar), startupTab ->
                     MainUiPrefs(
                         sidebarCollapsed = sidebarCollapsed,
                         modernSidebarEnabled = modernSidebarEnabled,
                         modernSidebarBlurPref = modernSidebarBlurPref,
                         discoverLocation = discoverLocation,
+                        hideCalendar = hideCalendar,
                         startupTab = startupTab
                     )
                 }
@@ -633,6 +639,7 @@ open class MainActivity : ComponentActivity() {
                         modernSidebarBlurPref = layoutPrefs.modernSidebarBlurPref,
                         discoverLocation = layoutPrefs.discoverLocation,
                         startupTab = layoutPrefs.startupTab,
+                        hideCalendar = layoutPrefs.hideCalendar,
                         addonSetupSkipped = extraPrefs.addonSetupSkipped,
                         smoothBringIntoViewEnabled = extraPrefs.smoothBringIntoViewEnabled,
                         fastHorizontalNavigationEnabled = extraPrefs.fastHorizontalNavigationEnabled,
@@ -656,6 +663,7 @@ open class MainActivity : ComponentActivity() {
                 }.collectAsState(initial = null)
             }
             val discoverLocation = mainUiPrefs.discoverLocation
+            val hideCalendar = mainUiPrefs.hideCalendar
 
             NuvioTheme(
                 appTheme = mainUiPrefs.theme,
@@ -1172,7 +1180,16 @@ open class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    val rootRoutes = remember(discoverLocation, showLiveTvInDrawer) {
+                    LaunchedEffect(hideCalendar, currentRoute) {
+                        if (hideCalendar && currentRoute == Screen.Calendar.route) {
+                            navController.navigate(Screen.Home.route) {
+                                popUpTo(navController.graph.startDestinationId) { saveState = false }
+                                launchSingleTop = true
+                            }
+                        }
+                    }
+
+                    val rootRoutes = remember(discoverLocation, showLiveTvInDrawer, hideCalendar) {
                         buildSet {
                             add(Screen.Home.route)
                             if (showLiveTvInDrawer) {
@@ -1180,7 +1197,9 @@ open class MainActivity : ComponentActivity() {
                             }
                             add(Screen.Search.route)
                             add(Screen.Library.route)
-                            add(Screen.Calendar.route)
+                            if (!hideCalendar) {
+                                add(Screen.Calendar.route)
+                            }
                             add(Screen.Settings.route)
                             if (discoverLocation == DiscoverLocation.IN_SIDEBAR) {
                                 add(Screen.Discover.route)
@@ -1204,7 +1223,8 @@ open class MainActivity : ComponentActivity() {
                         strNavSettings,
                         strNavLiveTv,
                         showLiveTvInDrawer,
-                        discoverLocation
+                        discoverLocation,
+                        hideCalendar
                     ) {
                         buildList {
                             add(
@@ -1246,13 +1266,15 @@ open class MainActivity : ComponentActivity() {
                                     iconRes = R.raw.sidebar_library
                                 )
                             )
-                            add(
-                                DrawerItem(
-                                    route = Screen.Calendar.route,
-                                    label = strNavCalendar,
-                                    icon = Icons.Default.CalendarMonth
+                            if (!hideCalendar) {
+                                add(
+                                    DrawerItem(
+                                        route = Screen.Calendar.route,
+                                        label = strNavCalendar,
+                                        icon = Icons.Default.CalendarMonth
+                                    )
                                 )
-                            )
+                            }
                             add(
                                 DrawerItem(
                                     route = Screen.Settings.route,

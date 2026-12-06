@@ -12,6 +12,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nuvio.tv.R
+import com.nuvio.tv.core.build.AppFeaturePolicy
 import com.nuvio.tv.domain.model.MetaTrailer
 import com.nuvio.tv.ui.leanback.LeanbackNativeRow
 import com.nuvio.tv.ui.leanback.model.LeanbackCardItem
@@ -21,6 +22,7 @@ import com.nuvio.tv.ui.theme.NuvioTheme
 fun TrailerSection(
     trailers: List<MetaTrailer>,
     @Suppress("UNUSED_PARAMETER") listState: LazyListState? = null,
+    fallbackThumbnail: String? = null,
     posterCardCornerRadius: Dp = NuvioTheme.spacing.md,
     upFocusRequester: FocusRequester? = null,
     downFocusRequester: FocusRequester? = null,
@@ -37,10 +39,15 @@ fun TrailerSection(
     if (trailers.isEmpty()) return
 
     val trailerFallbackTitle = stringResource(R.string.detail_tab_trailer)
-    val leanbackItems = remember(trailers, trailerFallbackTitle) {
-        trailers.mapNotNull { trailer ->
-            val ytId = trailer.ytId?.trim().orEmpty()
-            if (ytId.isBlank()) return@mapNotNull null
+    val leanbackItems = remember(trailers, trailerFallbackTitle, fallbackThumbnail) {
+        val orderedTrailers = if (AppFeaturePolicy.youTubeTrailerPlaybackEnabled) {
+            trailers
+        } else {
+            trailers.sortedByDescending { it.ytId.isNullOrBlank() && !it.url.isNullOrBlank() }
+        }
+        orderedTrailers.mapNotNull { trailer ->
+            val key = trailer.playbackKey ?: return@mapNotNull null
+            val ytId = trailer.ytId?.trim()?.takeIf { it.isNotBlank() }
             val title = trailer.name?.takeIf { it.isNotBlank() }
                 ?: trailer.type?.takeIf { it.isNotBlank() }
                 ?: trailerFallbackTitle
@@ -50,9 +57,12 @@ fun TrailerSection(
             }.joinToString(" • ")
 
             LeanbackCardItem.Poster(
-                key = ytId,
+                key = key,
                 title = title,
-                imageUrl = "https://img.youtube.com/vi/$ytId/hqdefault.jpg",
+                imageUrl = ytId?.let { "https://img.youtube.com/vi/$it/hqdefault.jpg" }
+                    ?: trailer.thumbnail
+                    ?: fallbackThumbnail,
+                fallbackImageUrl = fallbackThumbnail,
                 subtitle = subtitle.ifBlank { null },
                 isLandscape = true,
                 payload = trailer

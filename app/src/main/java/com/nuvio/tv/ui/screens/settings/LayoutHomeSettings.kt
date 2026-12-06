@@ -249,6 +249,12 @@ internal fun LayoutSidebarSection(
         selectedTab = uiState.startupTab,
         onTabSelected = { tab -> onEvent(LayoutSettingsEvent.SetStartupTab(tab)) }
     )
+    SettingsToggleRow(
+        title = stringResource(R.string.layout_hide_calendar),
+        subtitle = stringResource(R.string.layout_hide_calendar_sub),
+        checked = uiState.hideCalendar,
+        onToggle = { onEvent(LayoutSettingsEvent.SetHideCalendar(!uiState.hideCalendar)) }
+    )
 }
 
 @Composable

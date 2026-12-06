@@ -380,10 +380,30 @@ internal fun PlayerRuntimeController.evaluatePostPlayOverlayVisibility(positionM
         preloadEpisode?.hasAired == true &&
         nextEpisodeVideo != null &&
         effectiveDuration > 0L &&
-        remainingMs <= NEXT_EPISODE_PRELOAD_LEAD_MS &&
         !isPlayingDiscExtra()
     ) {
-        preloadNextEpisodeSources()
+        val preloadLeadMs = maxOf(streamAutoPlayTimeoutSecondsSetting.toLong() * 1_000L, 10_000L)
+            .coerceAtMost(30_000L)
+        val shouldPreloadByRemaining = remainingMs <= NEXT_EPISODE_PRELOAD_LEAD_MS
+        val shouldPreloadByCard = !shouldPreloadByRemaining &&
+            PlayerNextEpisodeRules.shouldShowNextEpisodeCard(
+                positionMs = positionMs + preloadLeadMs,
+                durationMs = effectiveDuration,
+                skipIntervals = skipIntervals,
+                thresholdMode = nextEpisodeThresholdModeSetting,
+                thresholdPercent = nextEpisodeThresholdPercentSetting,
+                thresholdMinutesBeforeEnd = nextEpisodeThresholdMinutesBeforeEndSetting
+            )
+        val shouldPreloadByPostCreditsSkip = !shouldPreloadByRemaining && !shouldPreloadByCard &&
+            PlayerNextEpisodeRules.postCreditsSkipStartMs(
+                skipIntervals = skipIntervals,
+                durationMs = effectiveDuration
+            )?.let { postCreditsSkipStartMs ->
+                positionMs + preloadLeadMs >= postCreditsSkipStartMs
+            } == true
+        if (shouldPreloadByRemaining || shouldPreloadByCard || shouldPreloadByPostCreditsSkip) {
+            preloadNextEpisodeSources()
+        }
     }
 
     // Act only after this stream has reported a position away from its end.
