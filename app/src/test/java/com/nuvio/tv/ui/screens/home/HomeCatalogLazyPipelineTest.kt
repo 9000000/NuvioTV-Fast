@@ -467,6 +467,10 @@ class HomeCatalogLazyPipelineTest {
             simklSyncRepository = mockk(relaxed = true),
             simklRewatchWriter = mockk(relaxed = true),
             serverCatalog = mockk(relaxed = true),
+            calendarRepository = mockk(relaxed = true) {
+                every { premieres } returns flowOf(emptyList())
+                every { premiereRefreshIds } returns flowOf(emptySet())
+            },
             trailerPlayerPool = mockk(relaxed = true),
             backgroundTrailerController = mockk(relaxed = true)
         )
