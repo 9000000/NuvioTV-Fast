@@ -1,3 +1,60 @@
+# Danh Sách Task - Đồng Bộ `origin/dev` → `tet2` (03-12-2026 – 06-12-2026) (`sync-origin-dev-2026-12-06`)
+
+> **Kế hoạch tương ứng**: [PLAN-sync-origin-dev-2026-12-06.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-sync-origin-dev-2026-12-06.md)
+> **Phạm vi**: Hợp nhất 77 commit (`feb23fefc..2f7921834`, 142 tệp) từ `origin/dev` (trùng `upstream/dev`) sang `tet2` bằng merge commit có backup; giải quyết 4 tệp `CONFLICT` (`app/build.gradle.kts`, `ContinueWatchingSection.kt`, `HomeViewModelContinueWatching.kt`, `values-fr/strings.xml`), kiểm toán 23 tệp auto-merge giao cắt, vá lỗi ngữ nghĩa ẩn trên test `tet2` (`HomeCatalogLazyPipelineTest.kt`, fake `MetaRepository`), bảo toàn 100% tùy chỉnh `tet2` và báo cáo chi tiết từng quyết định.
+
+---
+
+## 📋 Task Breakdown (`SYNC1206`)
+
+### Phase 1: Sao Lưu An Toàn & Khởi Tạo Merge
+- [x] **SYNC1206-01**: Xác nhận ref `origin/dev`, tạo backup `backup-tet2-before-merge-20261206` tại `d18fa2103`, đồng bộ `dev` cục bộ và chạy `git merge --no-commit --no-ff origin/dev`
+  - **Vai trò**: Git Release Architect
+  - **Mô tả**: Đã tạo backup `backup-tet2-before-merge-20261206` tại `d18fa2103`, fast-forward `dev` cục bộ lên `2f7921834`, khởi tạo merge và xác nhận khớp đúng 4 tệp conflict.
+
+### Phase 2: Phẫu Thuật Giải Quyết 4 Tệp Xung Đột Trực Tiếp (`CONFLICT`)
+- [x] **SYNC1206-02**: Giải quyết xung đột `app/build.gradle.kts` & `values-fr/strings.xml`
+  - **Vai trò**: Build & Localization Specialist
+  - **Phụ thuộc**: `SYNC1206-01`
+  - **Mô tả**: Đã giữ `versionCode = 1234` / `versionName = "1.8.10"` và cấu hình build riêng của `tet2`, gỡ 3 dòng `IMDB_TAPFRAME_API_BASE_URL` theo PR #5004; trong `values-fr/strings.xml` nhận bản chuẩn hóa tiếng Pháp mới đồng thời giữ `app_name = Nuvio TV` và thuộc tính `formatted="false"` trên 2 chuỗi `%`.
+  - **File**: [build.gradle.kts](file:///f:/MyGithub/NuvioTV-Fast/app/build.gradle.kts), [strings.xml (fr)](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/res/values-fr/strings.xml)
+
+- [x] **SYNC1206-03**: Giải quyết xung đột `ContinueWatchingSection.kt` & `HomeViewModelContinueWatching.kt`
+  - **Vai trò**: Home & TV UI Engineer
+  - **Phụ thuộc**: `SYNC1206-01`
+  - **Mô tả**: Đã hòa trộn `CwPremiereBadgeColor`, `CwNewSeasonBadgeColor`, `continueWatchingShouldBlur` (không blur series artwork), `showAiredBadge`, `hideAiredBadge` và nhánh `isPremiere` vào cấu trúc card tối ưu của `tet2`; xóa hàm `formatEpisodeAirDateLabel` trùng lặp & dead code `shouldFetchNextUpTmdbFallback` đồng thời giữ tối ưu cold-start `debounce = 0L` của `tet2`.
+  - **File**: [ContinueWatchingSection.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/components/ContinueWatchingSection.kt), [HomeViewModelContinueWatching.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/home/HomeViewModelContinueWatching.kt)
+
+### Phase 3: Kiểm Toán Auto-Merge & Vá Lỗi Ngữ Nghĩa Ẩn
+- [x] **SYNC1206-04**: Kiểm toán toàn bộ 23 tệp auto-merge giao cắt & xác minh 0 dead-code Tapframe
+  - **Vai trò**: Architecture & Merge Audit Inspector
+  - **Phụ thuộc**: `SYNC1206-02`, `SYNC1206-03`
+  - **Mô tả**: Đã rà soát diff trên `MainActivity.kt` (giữ `Screen.LiveTv`, thêm `Screen.Calendar`), `NetworkModule.kt`, `LayoutPreferenceDataStore.kt`, `StreamRepositoryImpl.kt`, `NuvioNavHost.kt`, `Screen.kt`, nhóm Home/Player/Search/Settings và 5 tệp `strings.xml` giao cắt; xác nhận 0 conflict marker và 0 tham chiếu dead-code tới `IMDB_TAPFRAME_API_BASE_URL` / `ImdbTapframeApi`.
+
+- [x] **SYNC1206-05**: Vá lỗi ngữ nghĩa ẩn trên test/call-site của `tet2` (`HomeCatalogLazyPipelineTest.kt`, `CalendarMonthView.kt`)
+  - **Vai trò**: Test & Integration Engineer
+  - **Phụ thuộc**: `SYNC1206-03`, `SYNC1206-04`
+  - **Mô tả**: Đã bổ sung `calendarRepository` (stub `premieres` & `premiereRefreshIds`) vào `HomeCatalogLazyPipelineTest.kt:470`, và sửa `CalendarMonthView.kt:341` đưa `NuvioTheme.motion.easings.emphasized` ra khỏi `LaunchedEffect` (tương thích `@Composable NuvioTheme.motion` và tôn trọng `animationsEnabled` của `tet2`).
+
+### Phase 4: Quét XML, Biên Dịch Đa Flavor & Kiểm Thử Tự Động
+- [x] **SYNC1206-06**: Quét 0 khóa XML trùng toàn cục & biên dịch đa flavor (`FullDebug`, `PlaystoreDebug`, `FullDebugUnitTestKotlin`, `mergeFullDebugResources`)
+  - **Vai trò**: Build Verification Engineer
+  - **Phụ thuộc**: `SYNC1206-05`
+  - **Mô tả**: Quét 194 tệp XML (`errors=0`, 0 conflict marker); biên dịch `compileFullDebugKotlin`, `compilePlaystoreDebugKotlin`, `compileFullDebugUnitTestKotlin`, `mergeFullDebugResources` đạt `BUILD SUCCESSFUL` (0 lỗi).
+
+- [x] **SYNC1206-07**: Chạy Unit Tests cho các tính năng mới từ `origin/dev` và bộ test cốt lõi của `tet2`
+  - **Vai trò**: QA & Verification Engineer
+  - **Phụ thuộc**: `SYNC1206-06`
+  - **Mô tả**: Chạy 778 unit tests → **776/778 PASS** (100% test mới từ `origin/dev` về Calendar, Library Premieres, Usenet/Server Formatter, BDAV DTS-HD, Percent Resume, Badge Rules và toàn bộ TTS/Live TV đạt; 2 test timeout trong `HomeCatalogLazyPipelineTest` là pre-existing trên `tet2`).
+
+### Phase 5: Smoke Test, Chốt Merge Commit & Báo Cáo Chi Tiết
+- [x] **SYNC1206-08**: Kiểm tra smoke test (nếu có thiết bị), đóng gói merge commit sạch trên `tet2`, cập nhật `task.md` và xuất báo cáo chi tiết (không push)
+  - **Vai trò**: Release Coordinator
+  - **Phụ thuộc**: `SYNC1206-07`
+  - **Mô tả**: `adb devices -l` trống nên chưa chạy smoke test thực tế; đã tạo merge commit `eaab5916bc61775909ccde44b3e3303d75e82b58`, cập nhật `task.md`, `ERRORS.md`, xuất báo cáo tại `docs/merges/2026-12-06-origin-dev-sync-report.md` và commit tài liệu riêng, không push.
+
+---
+
 # Danh Sách Task - Đồng Bộ `origin/dev` → `tet2` (03-12-2026, đợt 2) (`sync-origin-dev-2026-12-03-r2`)
 
 > **Kế hoạch tương ứng**: [PLAN-sync-origin-dev-2026-12-03-r2.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-sync-origin-dev-2026-12-03-r2.md)

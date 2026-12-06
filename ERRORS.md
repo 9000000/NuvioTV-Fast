@@ -713,3 +713,20 @@
 - **Fix Applied**: Wrapped command output in `@(...)` so PowerShell treats it as an array, then rechecked the exact one-file stage before amending.
 - **Prevention**: Wrap native command output in an array when a PowerShell check relies on `.Count` or indexing and may receive a single result.
 - **Status**: Fixed
+
+## [2026-12-06 09:00] - Compile Fail: `NuvioTheme.motion` là `@Composable` trong `CalendarMonthView.kt`
+
+- **Type**: Integration / Build
+- **Severity**: Medium
+- **File**: `app/src/main/java/com/nuvio/tv/ui/screens/calendar/CalendarMonthView.kt:346`
+- **Agent**: mon
+- **Root Cause**: Code mới từ `origin/dev` gọi `NuvioTheme.motion.easings.emphasized` trực tiếp trong `LaunchedEffect(month)`, trong khi trên nhánh `tet2` getter `NuvioTheme.motion` là `@Composable` để đọc `animationsEnabled` từ `CompositionLocal`.
+- **Error Message**:
+  ```
+  e: CalendarMonthView.kt:346:71 @Composable invocations can only happen from the context of a @Composable function
+  ```
+- **Fix Applied**: Đưa `val slideEasing = NuvioTheme.motion.easings.emphasized` và `val animationsEnabled = NuvioTheme.animationsEnabled` ra ngoài `LaunchedEffect(month)`, đồng thời snap ngay khi `!animationsEnabled`.
+- **Prevention**: Khi merge các màn hình Compose mới từ upstream, luôn kiểm tra các lời gọi `NuvioTheme.motion` bên trong coroutine/LaunchedEffect vì `tet2` đánh dấu `motion` là `@Composable`.
+- **Status**: Fixed
+
+---
