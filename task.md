@@ -1,3 +1,56 @@
+# Danh Sách Task - Kiểm Tra & Tối Ưu Toàn Bộ Thao Tác Di Chuyển Trong Bộ Sưu Tập (`audit-collection-navigation`)
+
+> **Kế hoạch tương ứng**: [PLAN-audit-collection-navigation.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-audit-collection-navigation.md)
+> **Phạm vi**: Kiểm toán và khắc phục toàn bộ thao tác di chuyển D-pad, focus restoration, nút Back và chế độ sắp xếp (`TvReorderList`) trên cả 5 khu vực Bộ sưu tập: Hàng Bộ sưu tập trên Home (`CollectionRowSection`, `ModernHomeRows`), Chi tiết Thư mục (`FolderDetailScreen`: TabbedGrid/Rows/FollowLayout), Quản lý Bộ sưu tập (`CollectionManagementScreen`), Trình chỉnh sửa & 4 Picker (`CollectionEditor*`) và Bộ sưu tập TMDB trong Chi tiết phim (`CollectionSection`).
+
+---
+
+## 📋 Task Breakdown (`COL-NAV`)
+
+### Phase 1: Kiểm Toán Sâu Ma Trận Điều Hướng
+- [x] **COL-NAV-01**: Kiểm toán sâu `TvReorderList.kt`, `CollectionEditorFolderContent.kt`, 4 màn hình Picker và `ModernHomeRows.kt`; chốt danh sách lỗi D-pad cụ thể
+  - **Vai trò**: TV Navigation & Focus Architect
+  - **Kết quả**: Xác nhận thiết kế chủ đích chống nhảy focus của `canFocus = firstVisibleItemIndex == 0` ở Pickers và `singleCollection/FolderEditRequester` khi nút `Reorder` bị disabled; khoanh vùng chính xác 4 điểm lỗi thật cần sửa trên `FolderDetailScreen`, `CollectionRowSection` và `CollectionSection`.
+
+### Phase 2: Khắc Phục Di Chuyển Trên Màn Hình Xem Bộ Sưu Tập
+- [x] **COL-NAV-02**: Chuẩn hóa chuyển focus `TabRow` ↔ `LeanbackNativeGrid`, phục hồi `focusedIndex`, nút Back và `dpadVerticalFastScroll` trong `FolderDetailScreen.kt`
+  - **Vai trò**: Leanback & Grid Navigation Engineer
+  - **Phụ thuộc**: `COL-NAV-01`
+  - **Mô tả**: Đã nối `onPreviewKeyEvent` (`KEYCODE_DPAD_DOWN`) từ `TabRow` trực tiếp vào `activeGridView`; thêm `BackHandler` cho lưới 1 tab (`tabs.size <= 1`) cuộn lên đầu trước khi thoát; thêm `LaunchedEffect` đồng bộ `focusedIndex` theo `focusedItemKey` khi quay lại từ Detail; sửa `RowsContent` lấy `firstReadyTabIndex` thay vì hardcode `index == 0`.
+  - **File**: [FolderDetailScreen.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/collection/FolderDetailScreen.kt)
+
+- [x] **COL-NAV-03**: Đồng bộ `animationsEnabled` & `focusRestorer` trong `CollectionRowSection.kt`, kiểm tra `ModernHomeRows.kt` và sửa chống nuốt phím lên/xuống trong `CollectionSection.kt`
+  - **Vai trò**: Home & Detail UI Engineer
+  - **Phụ thuộc**: `COL-NAV-01`
+  - **Mô tả**: Đã đồng bộ `horizontalBringIntoViewSpec` theo `NuvioTheme.animationsEnabled` (`tween(110ms)` / `snap()`) trong `CollectionRowSection.kt`; sửa `onNavigateUp`/`onNavigateDown` trong `CollectionSection.kt` trả về kết quả thực của `runCatching { it.requestFocus() }.getOrDefault(false)` để không nuốt phím gây kẹt focus.
+  - **File**: [CollectionRowSection.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/components/CollectionRowSection.kt), [CollectionSection.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/detail/CollectionSection.kt)
+
+### Phase 3: Khắc Phục Di Chuyển & Sắp Xếp Trong Quản Lý & Chỉnh Sửa Bộ Sưu Tập
+- [x] **COL-NAV-04**: Kiểm toán định tuyến `DPAD_DOWN` từ Header xuống List, focus khi `collections.size == 1`, xóa mục và `TvReorderList` trong `CollectionManagementScreen.kt`
+  - **Vai trò**: Collection Management Engineer
+  - **Phụ thuộc**: `COL-NAV-01`
+  - **Mô tả**: Đã xác minh `singleCollectionDownModifier` là cơ chế có chủ đích cho nút `Reorder` bị disabled khi `size == 1`, còn khi `size >= 2` nút `Reorder` bật nên điều hướng tự nhiên theo cột là chính xác; `TvReorderList` & `CollectionManagementViewModelReorderTest` đạt 100%.
+  - **File**: [CollectionManagementScreen.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionManagementScreen.kt)
+
+- [x] **COL-NAV-05**: Kiểm toán di chuyển trong `CollectionEditorScreen.kt`, `CollectionEditorFolderContent.kt`, `CollectionEditorControls.kt` và 4 màn hình Picker
+  - **Vai trò**: Collection Editor & Picker Engineer
+  - **Phụ thuộc**: `COL-NAV-01`
+  - **Mô tả**: Đã xác minh `canFocus = firstVisibleItemIndex == 0` ở Pickers là thiết kế có chủ đích chống nhảy focus lên nút `Done`/`Back` khi đang cuộn nhanh trong `LazyColumn`, và tự bật lại khi cuộn tới phần tử 0; `CollectionEditorViewModelReorderTest` & `DirtyStateTest` đạt 100%.
+  - **File**: [CollectionEditorScreen.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorScreen.kt), [CollectionEditorFolderContent.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorFolderContent.kt), [CollectionEditorControls.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/collection/CollectionEditorControls.kt)
+
+### Phase 4: Kiểm Chứng Tự Động & Báo Cáo Nghiệm Thu
+- [x] **COL-NAV-06**: Chạy toàn bộ bộ test Collection + `TvReorderList`
+  - **Vai trò**: QA & Verification Engineer
+  - **Phụ thuộc**: `COL-NAV-02`, `COL-NAV-03`, `COL-NAV-04`, `COL-NAV-05`
+  - **Mô tả**: Chạy `:app:testFullDebugUnitTest` cho `com.nuvio.tv.ui.screens.collection.*`, `CollectionsDataStoreSourceMigrationTest`, `TmdbCollectionSourceResolverTest`, `TvReorderList*` → `BUILD SUCCESSFUL` (100% PASS).
+
+- [x] **COL-NAV-07**: Biên dịch đa biến thể (`FullDebug`, `PlaystoreDebug`, `FullDebugUnitTestKotlin`) và tổng hợp báo cáo chi tiết từng điểm đã khắc phục
+  - **Vai trò**: Build & Release Inspector
+  - **Phụ thuộc**: `COL-NAV-06`
+  - **Mô tả**: Đã biên dịch `compileFullDebugKotlin` và `compilePlaystoreDebugKotlin` đạt `BUILD SUCCESSFUL` (0 lỗi) và báo cáo chi tiết cho người dùng.
+
+---
+
 # Danh Sách Task - Đồng Bộ `origin/dev` → `tet2` (03-12-2026 – 06-12-2026) (`sync-origin-dev-2026-12-06`)
 
 > **Kế hoạch tương ứng**: [PLAN-sync-origin-dev-2026-12-06.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-sync-origin-dev-2026-12-06.md)

@@ -111,12 +111,10 @@ fun CollectionSection(
                 onItemLongPress(item)
             },
             onNavigateUp = {
-                upFocusRequester?.requestFocus()
-                upFocusRequester != null
+                upFocusRequester?.let { runCatching { it.requestFocus() }.getOrDefault(false) } ?: false
             },
             onNavigateDown = {
-                downFocusRequester?.requestFocus()
-                downFocusRequester != null
+                downFocusRequester?.let { runCatching { it.requestFocus() }.getOrDefault(false) } ?: false
             },
             initialFocusPosition = initialIndex,
             isPendingFocus = !restoreItemId.isNullOrBlank() && restoreFocusToken > 0,

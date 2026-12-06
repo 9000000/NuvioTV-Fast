@@ -6,6 +6,7 @@ import com.nuvio.tv.ui.leanback.model.LeanbackCardItem
 
 import com.nuvio.tv.ui.theme.NuvioTheme
 
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +52,7 @@ import com.nuvio.tv.ui.util.dpadVerticalFastScroll
 import com.nuvio.tv.ui.util.localizedContentType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -288,6 +290,7 @@ private fun TabbedGridContent(
     var tabBarHasFocus by remember { mutableStateOf(false) }
     var gridScrollToTopTrigger by remember { mutableIntStateOf(0) }
     var activeGridView by remember { mutableStateOf<com.nuvio.tv.ui.leanback.container.InteropVerticalGridView?>(null) }
+    var activeGridFocusedIndex by remember(uiState.selectedTabIndex) { mutableIntStateOf(0) }
     val animationsEnabled = NuvioTheme.animationsEnabled
 
     LaunchedEffect(scrollToTopTrigger) {
@@ -307,6 +310,11 @@ private fun TabbedGridContent(
     // Grid Back: focus on grid -> move focus to active tab (grid stays scrolled).
     BackHandler(enabled = gridHasFocus && uiState.tabs.size > 1) {
         tabFocusRequesters.getOrNull(uiState.selectedTabIndex)?.let { runCatching { it.requestFocus() } }
+    }
+
+    // Single-tab Grid Back: scroll back to the top item before exiting the folder.
+    BackHandler(enabled = gridHasFocus && uiState.tabs.size <= 1 && activeGridFocusedIndex > 0) {
+        gridScrollToTopTrigger++
     }
 
     Row(
@@ -355,6 +363,21 @@ private fun TabbedGridContent(
                 selectedTabIndex = uiState.selectedTabIndex,
                 modifier = Modifier
                     .onFocusChanged { tabBarHasFocus = it.hasFocus }
+                    .onPreviewKeyEvent { event ->
+                        val native = event.nativeKeyEvent
+                        if (native.action == AndroidKeyEvent.ACTION_DOWN &&
+                            native.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN
+                        ) {
+                            val grid = activeGridView
+                            if (grid != null && grid.isAttachedToWindow && (grid.adapter?.itemCount ?: 0) > 0) {
+                                grid.requestFocus()
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                    }
                     .focusRestorer {
                         tabFocusRequesters.getOrNull(uiState.selectedTabIndex) ?: FocusRequester.Default
                     }
@@ -478,12 +501,24 @@ private fun TabbedGridContent(
                 } else {
                     0
                 }
+                activeGridFocusedIndex = initial
                 mutableIntStateOf(initial)
+            }
+
+            LaunchedEffect(uiState.selectedTabIndex, tabFocusState.hasSavedFocus, tabFocusState.focusedItemKey, items.size) {
+                if (tabFocusState.hasSavedFocus && !gridHasFocus && tabFocusState.focusedItemKey != null) {
+                    val resolved = items.indexOfFirst { "${it.id}" == tabFocusState.focusedItemKey }
+                    if (resolved >= 0 && resolved != focusedIndex) {
+                        focusedIndex = resolved
+                        activeGridFocusedIndex = resolved
+                    }
+                }
             }
 
             LaunchedEffect(gridScrollToTopTrigger) {
                 if (gridScrollToTopTrigger > 0) {
                     focusedIndex = 0
+                    activeGridFocusedIndex = 0
                     activeGridView?.let { grid ->
                         if (grid.isAttachedToWindow && (grid.adapter?.itemCount ?: 0) > 0) {
                             if (animationsEnabled) {
@@ -537,6 +572,7 @@ private fun TabbedGridContent(
                     onGridCreated = { grid -> activeGridView = grid },
                     onItemFocused = { idx, cardItem ->
                         focusedIndex = idx
+                        activeGridFocusedIndex = idx
                         val item = cardItem.payload as? MetaPreview ?: return@LeanbackNativeGrid
                         HeroBackdropState.update(item.backdropUrl)
                     },
@@ -706,6 +742,10 @@ private fun RowsContent(
 
     val loadMoreLabel = stringResource(R.string.action_load_more)
 
+    val firstReadyTabIndex = remember(sourceTabs) {
+        sourceTabs.indexOfFirst { !it.isLoading && it.error == null && it.catalogRow != null }
+    }
+
     LazyColumn(
         state = columnListState,
         modifier = Modifier
@@ -869,7 +909,7 @@ private fun RowsContent(
                             focusedItemIndex = when {
                                 focusState.hasSavedFocus && focusState.focusedRowKey == rowKey ->
                                     focusState.focusedItemIndex
-                                !focusState.hasSavedFocus && index == 0 -> 0
+                                !focusState.hasSavedFocus && index == firstReadyTabIndex -> 0
                                 else -> -1
                             },
                             restorerFocusedIndex = rowFocusedItemIndex[rowKey]
