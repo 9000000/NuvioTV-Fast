@@ -389,6 +389,7 @@ class NativeSidebarView @JvmOverloads constructor(
                 "livetv" -> R.drawable.ic_nav_livetv
                 "search" -> R.drawable.ic_nav_search
                 "library" -> R.drawable.ic_nav_library
+                "calendar" -> R.drawable.ic_nav_calendar
                 "settings" -> R.drawable.ic_nav_settings
                 else -> item.iconRes ?: R.drawable.ic_nav_home
             }
