@@ -99,10 +99,11 @@ data class NuvioContrastPair(
     val background: Color
 )
 
+@Immutable
 class NuvioColorScheme(
-    palette: ThemeColorPalette,
-    amoledMode: Boolean = false,
-    amoledSurfacesMode: Boolean = false
+    private val palette: ThemeColorPalette,
+    private val amoledMode: Boolean = false,
+    private val amoledSurfacesMode: Boolean = false
 ) {
     private val pureBlack = NuvioPrimitives.black
     private val pureBlackSurfaces = amoledMode && amoledSurfacesMode
@@ -254,6 +255,21 @@ class NuvioColorScheme(
         NuvioContrastPair(FocusContent, FocusBackground),
         NuvioContrastPair(NuvioPrimitives.white, PlayerOverlay)
     )
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is NuvioColorScheme) return false
+        return palette == other.palette &&
+            amoledMode == other.amoledMode &&
+            amoledSurfacesMode == other.amoledSurfacesMode
+    }
+
+    override fun hashCode(): Int {
+        var result = palette.hashCode()
+        result = 31 * result + amoledMode.hashCode()
+        result = 31 * result + amoledSurfacesMode.hashCode()
+        return result
+    }
 }
 
 object NuvioColors {

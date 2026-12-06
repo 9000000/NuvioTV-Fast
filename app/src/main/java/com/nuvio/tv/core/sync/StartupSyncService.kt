@@ -33,7 +33,25 @@ import kotlin.coroutines.coroutineContext
 
 private const val TAG = "StartupSyncService"
 private const val FORCE_RESYNC_MIN_INTERVAL_MS = 30_000L
-private const val FULL_STARTUP_PULL_TTL_MS = 6 * 60 * 60 * 1000L
+internal const val FULL_STARTUP_PULL_TTL_MS = 6 * 60 * 60 * 1000L
+
+internal fun shouldUseWarmStartupSync(
+    force: Boolean,
+    userId: String,
+    includeProfileSettings: Boolean,
+    lastFullPullUserId: String?,
+    lastFullPullAtMs: Long,
+    lastFullPullIncludedProfileSettings: Boolean,
+    nowMs: Long,
+    ttlMs: Long = FULL_STARTUP_PULL_TTL_MS
+): Boolean {
+    if (force) return false
+    if (lastFullPullUserId != userId) return false
+    if (lastFullPullAtMs <= 0L) return false
+    if (nowMs - lastFullPullAtMs >= ttlMs) return false
+    if (includeProfileSettings && !lastFullPullIncludedProfileSettings) return false
+    return true
+}
 private const val FOREGROUND_ACTIVITY_PULL_DELAY_MS = 2_500L
 private const val FOREGROUND_ACTIVITY_PULL_MIN_INTERVAL_MS = 2 * 60_000L
 private const val FOREGROUND_PANEL_PULL_MIN_INTERVAL_MS = 15 * 60_000L
@@ -556,13 +574,16 @@ class StartupSyncService @Inject constructor(
         try {
             val profileId = profileManager.activeProfileId.value
             val syncState = startupSyncPreferences.getState(profileId)
-            val canUseWarmSync = !force &&
-                lastPulledKey == pullKey(userId) &&
-                lastPulledAtMs > 0L &&
-                syncState.lastFullPullUserId == userId &&
-                syncState.lastFullPullAtMs > 0L &&
-                System.currentTimeMillis() - syncState.lastFullPullAtMs < FULL_STARTUP_PULL_TTL_MS &&
-                (!includeProfileSettings || syncState.lastFullPullIncludedProfileSettings)
+            val canUseWarmSync = shouldUseWarmStartupSync(
+                force = force,
+                userId = userId,
+                includeProfileSettings = includeProfileSettings,
+                lastFullPullUserId = syncState.lastFullPullUserId,
+                lastFullPullAtMs = syncState.lastFullPullAtMs,
+                lastFullPullIncludedProfileSettings = syncState.lastFullPullIncludedProfileSettings,
+                nowMs = System.currentTimeMillis(),
+                ttlMs = FULL_STARTUP_PULL_TTL_MS
+            )
 
             if (canUseWarmSync) {
                 return pullWarmRemoteData(

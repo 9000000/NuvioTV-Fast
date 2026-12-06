@@ -58,6 +58,10 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
     @Inject lateinit var serverUserStateProjection: ServerUserStateProjection
     @Inject lateinit var plexArtworkSigner: PlexArtworkSigner
     @Inject lateinit var siloArtworkRefresher: SiloArtworkRefresher
+    @Inject lateinit var tmdbMetadataService: dagger.Lazy<com.nuvio.tv.core.tmdb.TmdbMetadataService>
+
+    @Volatile
+    private var imageLoaderCreated = false
 
     companion object {
         /**
@@ -111,11 +115,20 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         try {
-            val memoryCache = SingletonImageLoader.get(this).memoryCache ?: return
-            if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
-                memoryCache.clear()
-            } else if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
-                memoryCache.trimToSize(memoryCache.size / 2)
+            if (imageLoaderCreated) {
+                val memoryCache = SingletonImageLoader.get(this).memoryCache
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+                    memoryCache?.clear()
+                } else if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+                    memoryCache?.trimToSize((memoryCache.size) / 2)
+                }
+            }
+            if (::tmdbMetadataService.isInitialized) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+                    tmdbMetadataService.get().clearCaches()
+                } else if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+                    tmdbMetadataService.get().trimCaches()
+                }
             }
         } catch (_: Exception) { }
     }
@@ -123,13 +136,19 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
     override fun onLowMemory() {
         super.onLowMemory()
         try {
-            SingletonImageLoader.get(this).memoryCache?.clear()
+            if (imageLoaderCreated) {
+                SingletonImageLoader.get(this).memoryCache?.clear()
+            }
+            if (::tmdbMetadataService.isInitialized) {
+                tmdbMetadataService.get().clearCaches()
+            }
         } catch (_: Exception) { }
     }
 
     @OptIn(coil3.annotation.ExperimentalCoilApi::class)
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun newImageLoader(context: android.content.Context): ImageLoader {
+        imageLoaderCreated = true
         val activityManager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val memoryInfo = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(memoryInfo)

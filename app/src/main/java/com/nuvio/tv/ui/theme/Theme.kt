@@ -85,41 +85,51 @@ fun NuvioTheme(
     val palette = androidx.compose.runtime.remember(appTheme, customThemeColors) {
         ThemeColors.getColorPalette(appTheme, customThemeColors)
     }
-    val focusRingStyle = createFocusRingStyle(palette)
+    val focusRingStyle = androidx.compose.runtime.remember(palette) {
+        createFocusRingStyle(palette)
+    }
     val posterFocusRingStyle = androidx.compose.runtime.remember(posterBorderStyle, palette) {
         createPosterFocusRingStyle(posterBorderStyle, palette)
     }
-    val colorScheme = NuvioColorScheme(
-        palette = palette,
-        amoledMode = amoledMode,
-        amoledSurfacesMode = amoledSurfacesMode
-    )
-    val typography = buildNuvioTypography(getFontFamily(appFont))
-    val textStyles = buildNuvioTextStyles(typography)
-
-    val materialColorScheme = darkColorScheme(
-        primary = colorScheme.Primary,
-        onPrimary = colorScheme.OnPrimary,
-        secondary = colorScheme.Secondary,
-        onSecondary = colorScheme.OnSecondary,
-        background = colorScheme.Background,
-        surface = colorScheme.Surface,
-        surfaceVariant = colorScheme.SurfaceVariant,
-        onBackground = colorScheme.TextPrimary,
-        onSurface = colorScheme.TextPrimary,
-        onSurfaceVariant = colorScheme.TextSecondary,
-        error = colorScheme.Error
-    )
-
-    val extendedColors = NuvioExtendedColors(
-        backgroundElevated = colorScheme.BackgroundElevated,
-        backgroundCard = colorScheme.BackgroundCard,
-        textSecondary = colorScheme.TextSecondary,
-        textTertiary = colorScheme.TextTertiary,
-        focusRing = colorScheme.FocusRing,
-        focusBackground = colorScheme.FocusBackground,
-        rating = colorScheme.Rating
-    )
+    val colorScheme = androidx.compose.runtime.remember(palette, amoledMode, amoledSurfacesMode) {
+        NuvioColorScheme(
+            palette = palette,
+            amoledMode = amoledMode,
+            amoledSurfacesMode = amoledSurfacesMode
+        )
+    }
+    val typography = androidx.compose.runtime.remember(appFont) {
+        buildNuvioTypography(getFontFamily(appFont))
+    }
+    val textStyles = androidx.compose.runtime.remember(typography) {
+        buildNuvioTextStyles(typography)
+    }
+    val materialColorScheme = androidx.compose.runtime.remember(colorScheme) {
+        darkColorScheme(
+            primary = colorScheme.Primary,
+            onPrimary = colorScheme.OnPrimary,
+            secondary = colorScheme.Secondary,
+            onSecondary = colorScheme.OnSecondary,
+            background = colorScheme.Background,
+            surface = colorScheme.Surface,
+            surfaceVariant = colorScheme.SurfaceVariant,
+            onBackground = colorScheme.TextPrimary,
+            onSurface = colorScheme.TextPrimary,
+            onSurfaceVariant = colorScheme.TextSecondary,
+            error = colorScheme.Error
+        )
+    }
+    val extendedColors = androidx.compose.runtime.remember(colorScheme) {
+        NuvioExtendedColors(
+            backgroundElevated = colorScheme.BackgroundElevated,
+            backgroundCard = colorScheme.BackgroundCard,
+            textSecondary = colorScheme.TextSecondary,
+            textTertiary = colorScheme.TextTertiary,
+            focusRing = colorScheme.FocusRing,
+            focusBackground = colorScheme.FocusBackground,
+            rating = colorScheme.Rating
+        )
+    }
 
     val motionTokens = if (animationsEnabled) NuvioMotion.enabledTokens else NuvioMotion.disabledTokens
     val focusTokens = if (animationsEnabled) NuvioFocus.enabledTokens else NuvioFocus.disabledTokens

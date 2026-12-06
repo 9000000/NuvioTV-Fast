@@ -38,22 +38,27 @@ class ArtworkMemoryCache(
             value
         }
     }
-    override fun set(key: MemoryCache.Key, value: MemoryCache.Value) = synchronized(lock) {
-        // Each cached picture can hold an open handle: with too many open, half of the posters are let go.
-        if (OpenFilesGuard.isHigh()) small.trimToSize(small.size / 2)
-        // Art from hosts that may change it under the same address goes back to the disk rules after a while.
-        val entry = if (imageHost(key.key) != null && !isImmutableArtworkUrl(key.key)) {
-            MemoryCache.Value(value.image, value.extras + (STORED_AT to now()))
-        } else {
-            value
-        }
-        // Remove the other variant if Coil upgrades the image behind a common URL key.
-        if (entry.image.size <= 1024 * 1024) {
-            large.remove(key)
-            small[key] = entry
-        } else {
-            small.remove(key)
-            large[key] = entry
+    override fun set(key: MemoryCache.Key, value: MemoryCache.Value) {
+        // Sample open-FD status outside the monitor lock so main-thread get() never blocks on procfs checks.
+        val openFilesHigh = OpenFilesGuard.isHigh()
+        val storedTimestamp = if (imageHost(key.key) != null && !isImmutableArtworkUrl(key.key)) now() else null
+        synchronized(lock) {
+            // Each cached picture can hold an open handle: with too many open, half of the posters are let go.
+            if (openFilesHigh) small.trimToSize(small.size / 2)
+            // Art from hosts that may change it under the same address goes back to the disk rules after a while.
+            val entry = if (storedTimestamp != null) {
+                MemoryCache.Value(value.image, value.extras + (STORED_AT to storedTimestamp))
+            } else {
+                value
+            }
+            // Remove the other variant if Coil upgrades the image behind a common URL key.
+            if (entry.image.size <= 1024 * 1024) {
+                large.remove(key)
+                small[key] = entry
+            } else {
+                small.remove(key)
+                large[key] = entry
+            }
         }
     }
     override fun remove(key: MemoryCache.Key): Boolean = synchronized(lock) {

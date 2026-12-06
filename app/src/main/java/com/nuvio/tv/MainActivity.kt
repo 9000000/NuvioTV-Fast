@@ -695,12 +695,8 @@ open class MainActivity : ComponentActivity() {
                     context.getSharedPreferences("startup_splash", android.content.Context.MODE_PRIVATE)
                 }
                 val splashPreferencesReady = mainUiPrefs.hasChosenLayout != null && mainUiPrefs.experienceModeLoaded
-                val splashBackground = remember(
-                    profileBgSelection, profileBgCatalog, activeProfile, activeProfileId,
-                    focusedSplashColor, focusedSplashBgUrl, focusedSplashCacheKey,
-                    focusedSplashTheme, splashPreferencesReady, mainUiPrefs.theme
-                ) {
-                    val bgUrl = when (profileBgSelection) {
+                val resolvedProfileBgUrl = remember(profileBgSelection, profileBgCatalog) {
+                    when (profileBgSelection) {
                         is ProfileBackgroundSelection.Custom -> profileBgSelection.url
                         is ProfileBackgroundSelection.Catalog -> {
                             profileBgCatalog.firstOrNull { it.id == profileBgSelection.id }
@@ -708,34 +704,50 @@ open class MainActivity : ComponentActivity() {
                         }
                         else -> null
                     }
+                }
+                LaunchedEffect(
+                    splashPreferencesReady,
+                    activeProfileId,
+                    activeProfile,
+                    profileBgSelection,
+                    resolvedProfileBgUrl,
+                    mainUiPrefs.theme
+                ) {
+                    if (!splashPreferencesReady) return@LaunchedEffect
                     val colorHex = activeProfile?.avatarColorHex
-                    // Only overwrite bg_url when we have a real value or when
-                    // we know the profile has no background at all.
-                    if (splashPreferencesReady && colorHex != null) {
-                        splashPrefs.edit().putString("color_$activeProfileId", colorHex).apply()
-                    }
-                    if (splashPreferencesReady && bgUrl != null) {
-                        splashPrefs.edit()
-                            .putString("bg_url_$activeProfileId", bgUrl)
-                            .apply()
-                    } else if (splashPreferencesReady && profileBgSelection == null && activeProfile != null) {
-                        splashPrefs.edit()
-                            .remove("bg_url_$activeProfileId")
-                            .apply()
-                    }
                     val activeTheme = mainUiPrefs.theme
-                    if (splashPreferencesReady && activeTheme != AppTheme.WHITE) {
-                        splashPrefs.edit().putString("theme_$activeProfileId", activeTheme.name).apply()
-                    } else if (splashPreferencesReady) {
-                        splashPrefs.edit().remove("theme_$activeProfileId").apply()
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val editor = splashPrefs.edit()
+                        if (colorHex != null) {
+                            editor.putString("color_$activeProfileId", colorHex)
+                        }
+                        if (resolvedProfileBgUrl != null) {
+                            editor.putString("bg_url_$activeProfileId", resolvedProfileBgUrl)
+                        } else if (profileBgSelection == null && activeProfile != null) {
+                            editor.remove("bg_url_$activeProfileId")
+                        }
+                        if (activeTheme != AppTheme.WHITE) {
+                            editor.putString("theme_$activeProfileId", activeTheme.name)
+                        } else {
+                            editor.remove("theme_$activeProfileId")
+                        }
+                        editor.apply()
                     }
+                }
+                val splashBackground = remember(
+                    profileBgSelection, profileBgCatalog, resolvedProfileBgUrl, activeProfile, activeProfileId,
+                    focusedSplashColor, focusedSplashBgUrl, focusedSplashCacheKey,
+                    focusedSplashTheme, splashPreferencesReady, mainUiPrefs.theme
+                ) {
+                    val colorHex = activeProfile?.avatarColorHex
+                    val activeTheme = mainUiPrefs.theme
                     // Fall back to cached values only on cold start (no focused override)
                     val hasFocusedOverride = focusedSplashColor != null
                     val fallbackColor = if (colorHex == null && !hasFocusedOverride) splashPrefs.getString("color_$activeProfileId", null) else null
                     val fallbackBg = if (
-                        bgUrl == null && !hasFocusedOverride && (!splashPreferencesReady || profileBgSelection != null)
+                        resolvedProfileBgUrl == null && !hasFocusedOverride && (!splashPreferencesReady || profileBgSelection != null)
                     ) splashPrefs.getString("bg_url_$activeProfileId", null) else null
-                    val resolvedBgUrl = if (hasFocusedOverride) focusedSplashBgUrl else (bgUrl ?: fallbackBg)
+                    val resolvedBgUrl = if (hasFocusedOverride) focusedSplashBgUrl else (resolvedProfileBgUrl ?: fallbackBg)
                     val skipGradient = !hasFocusedOverride && resolvedBgUrl == null &&
                         profileBgSelection is ProfileBackgroundSelection.Catalog
                     // Resolve branded logo: focused theme (profile screen) > active theme > cached theme > default
@@ -796,6 +808,12 @@ open class MainActivity : ComponentActivity() {
                     var startupDestination = StartupDestination.Loading
                     val surfaceContentReady = hasSeenAuthQrOnFirstLaunch != null &&
                         authState !is AuthState.Loading
+
+                    if (surfaceContentReady && !isAppReadyForDisplay) {
+                        androidx.compose.runtime.SideEffect {
+                            isAppReadyForDisplay = true
+                        }
+                    }
 
                     if (!surfaceContentReady) {
                         // Still loading auth state; nothing to show yet.
@@ -1398,47 +1416,32 @@ open class MainActivity : ComponentActivity() {
                             startupLoadingState.complete = true
                         }
                     }
-                    val showSplash = shouldShowStartupSplash(
-                        enabled = startupSplashEnabled,
-                        complete = startupLoadingState.complete,
-                        destination = startupDestination
-                    )
-                    val animatedSplashAlpha by animateFloatAsState(
-                        targetValue = if (showSplash) 1f else 0f,
-                        animationSpec = tween(if (showSplash) 0 else 400),
-                        label = "startupSplashAlpha"
-                    )
-                    val splashAlpha = if (showSplash) 1f else animatedSplashAlpha
-                    LaunchedEffect(splashAlpha, startupDestination) {
-                        if (splashAlpha == 0f && startupDestination != StartupDestination.ProfileSelection) {
+                    StartupSplashOverlay(
+                        startupSplashEnabled = startupSplashEnabled,
+                        startupLoadingState = startupLoadingState,
+                        startupDestination = startupDestination,
+                        splashBackground = splashBackground,
+                        onClearFocusedOverride = {
                             focusedSplashColor = null
                             focusedSplashBgUrl = null
                             focusedSplashCacheKey = null
                             focusedSplashTheme = null
                         }
-                    }
-                    if (splashAlpha > 0f) {
-                        com.nuvio.tv.ui.components.StartupSplashScreen(
-                            profileColorHex = splashBackground.profileColorHex,
-                            profileBackgroundUrl = splashBackground.backgroundUrl,
-                            backgroundCacheKey = splashBackground.backgroundCacheKey,
-                            skipGradient = splashBackground.skipGradient,
-                            brandWordmarkRes = splashBackground.brandWordmarkRes,
-                            modifier = Modifier.graphicsLayer { alpha = splashAlpha }
-                        )
-                    }
+                    )
                     }
                 }
                 }
             }
         }
 
-        jankStats = JankStats.createAndTrack(window) { frameData ->
-            if (frameData.isJank) {
-                Log.w(
-                    "JankStats",
-                    "JANK: ${frameData.frameDurationUiNanos / 1_000_000}ms | states: ${frameData.states}"
-                )
+        if (BuildConfig.IS_DEBUG_BUILD) {
+            jankStats = JankStats.createAndTrack(window) { frameData ->
+                if (frameData.isJank) {
+                    Log.w(
+                        "JankStats",
+                        "JANK: ${frameData.frameDurationUiNanos / 1_000_000}ms | states: ${frameData.states}"
+                    )
+                }
             }
         }
     }
@@ -1540,8 +1543,55 @@ open class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (externalPlaybackTracker.activityLauncher === externalPlayerLauncher) {
+            externalPlaybackTracker.activityLauncher = null
+        }
         super.onDestroy()
         PluginRuntimeHooks.onActivityDestroy()
+    }
+}
+
+/**
+ * Isolated startup splash overlay so its 400ms fade-out animation reads alpha strictly
+ * in the draw phase (`graphicsLayer`) without recomposing the root [MainActivity] tree.
+ */
+@Composable
+private fun StartupSplashOverlay(
+    startupSplashEnabled: Boolean,
+    startupLoadingState: StartupLoadingState,
+    startupDestination: StartupDestination,
+    splashBackground: SplashBackground,
+    onClearFocusedOverride: () -> Unit
+) {
+    val showSplash = shouldShowStartupSplash(
+        enabled = startupSplashEnabled,
+        complete = startupLoadingState.complete,
+        destination = startupDestination
+    )
+    val animatedSplashAlphaState = animateFloatAsState(
+        targetValue = if (showSplash) 1f else 0f,
+        animationSpec = tween(if (showSplash) 0 else 400),
+        label = "startupSplashAlpha"
+    )
+    val isVisible by remember(showSplash) {
+        derivedStateOf { showSplash || animatedSplashAlphaState.value > 0f }
+    }
+    LaunchedEffect(isVisible, startupDestination) {
+        if (!isVisible && startupDestination != StartupDestination.ProfileSelection) {
+            onClearFocusedOverride()
+        }
+    }
+    if (isVisible) {
+        com.nuvio.tv.ui.components.StartupSplashScreen(
+            profileColorHex = splashBackground.profileColorHex,
+            profileBackgroundUrl = splashBackground.backgroundUrl,
+            backgroundCacheKey = splashBackground.backgroundCacheKey,
+            skipGradient = splashBackground.skipGradient,
+            brandWordmarkRes = splashBackground.brandWordmarkRes,
+            modifier = Modifier.graphicsLayer {
+                alpha = if (showSplash) 1f else animatedSplashAlphaState.value
+            }
+        )
     }
 }
 

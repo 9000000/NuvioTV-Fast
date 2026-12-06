@@ -748,3 +748,37 @@
 - **Status**: Fixed
 
 ---
+
+## [2026-12-06 14:40] - Build Fail: Thiếu qualifier `kotlinx.coroutines.Dispatchers` trong `MainActivity.kt`
+
+- **Type**: Syntax
+- **Severity**: Low
+- **File**: `app/src/main/java/com/nuvio/tv/MainActivity.kt:719`
+- **Agent**: mon
+- **Root Cause**: Dùng `Dispatchers.IO` chưa được import ở đầu file `MainActivity.kt` trong khi `withContext` đã được qualified đầy đủ.
+- **Error Message**:
+  ```
+  e: MainActivity.kt:719:52 Unresolved reference 'Dispatchers'.
+  ```
+- **Fix Applied**: Đổi sang `kotlinx.coroutines.Dispatchers.IO`.
+- **Prevention**: Khi dùng FQN cho coroutine API (`kotlinx.coroutines.withContext`), luôn qualify đồng bộ các symbol liên quan (`kotlinx.coroutines.Dispatchers.IO`) hoặc kiểm tra import đầu file.
+- **Status**: Fixed
+
+---
+
+## [2026-12-06 14:47] - Test Compile Fail: Sai tên DTO `TmdbMovieReleaseDateCountry`/`TmdbMovieReleaseDateItem` trong test mới
+
+- **Type**: Syntax
+- **Severity**: Low
+- **File**: `app/src/test/java/com/nuvio/tv/core/tmdb/Phase2TmdbAndCachePerfTest.kt:13`
+- **Agent**: mon
+- **Root Cause**: Dùng tên giả định `TmdbReleaseDateResult`/`TmdbReleaseDateEntry` thay vì đọc tên DTO thực tế trong `TmdbApi.kt`.
+- **Error Message**:
+  ```
+  e: Phase2TmdbAndCachePerfTest.kt:13:37 Unresolved reference 'TmdbReleaseDateEntry'.
+  ```
+- **Fix Applied**: Đổi sang `TmdbMovieReleaseDateCountry` và `TmdbMovieReleaseDateItem` khớp với `TmdbApi.kt`.
+- **Prevention**: Luôn kiểm tra tên chính xác của DTO trong file nguồn trước khi viết test.
+- **Status**: Fixed
+
+---

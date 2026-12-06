@@ -2,7 +2,12 @@ package com.nuvio.tv.data.repository
 
 import android.os.SystemClock
 import android.system.Os
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Counts what this process holds open (files, connections, picture buffers). Some TV makers load a library into
@@ -14,14 +19,29 @@ object OpenFilesGuard {
     private const val REFRESH_MS = 5_000L
     private const val KINDS_SHOWN = 5
 
+    private val refreshScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val refreshInFlight = AtomicBoolean(false)
+
     @Volatile private var lastCount = 0
     @Volatile private var lastAtMs = 0L
 
+    /**
+     * Returns the last sampled open-FD count without blocking the calling thread.
+     * When the sample is older than [REFRESH_MS], schedules a single background scan on [Dispatchers.IO].
+     */
     fun count(): Int {
         val now = SystemClock.elapsedRealtime()
         if (lastAtMs != 0L && now - lastAtMs < REFRESH_MS) return lastCount
-        lastCount = runCatching { File("/proc/self/fd").list()?.size }.getOrNull() ?: 0
-        lastAtMs = now
+        if (refreshInFlight.compareAndSet(false, true)) {
+            refreshScope.launch {
+                try {
+                    lastCount = runCatching { File("/proc/self/fd").list()?.size }.getOrNull() ?: 0
+                    lastAtMs = SystemClock.elapsedRealtime()
+                } finally {
+                    refreshInFlight.set(false)
+                }
+            }
+        }
         return lastCount
     }
 
