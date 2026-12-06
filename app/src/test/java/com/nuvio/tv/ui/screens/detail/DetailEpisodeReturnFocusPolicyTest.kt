@@ -82,6 +82,14 @@ class DetailEpisodeReturnFocusPolicyTest {
                 restoreFocusToken = 0
             )
         )
+        assertFalse(
+            shouldHeroFocusClearPendingRestore(
+                pendingRestoreType = RestoreTarget.EPISODE,
+                restoreOnNextResume = false,
+                restoreFocusToken = 0,
+                hasPendingEpisodeFocusLock = true
+            )
+        )
     }
 
     @Test

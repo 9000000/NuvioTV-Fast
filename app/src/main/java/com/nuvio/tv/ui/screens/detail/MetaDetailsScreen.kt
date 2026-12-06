@@ -183,9 +183,11 @@ internal fun shouldBlockSecondarySectionRestore(
 internal fun shouldHeroFocusClearPendingRestore(
     pendingRestoreType: RestoreTarget?,
     restoreOnNextResume: Boolean,
-    restoreFocusToken: Int
+    restoreFocusToken: Int,
+    hasPendingEpisodeFocusLock: Boolean = false
 ): Boolean {
     if (pendingRestoreType == null || pendingRestoreType == RestoreTarget.HERO) return false
+    if (hasPendingEpisodeFocusLock) return false
     if (pendingRestoreType == RestoreTarget.EPISODE && (restoreOnNextResume || restoreFocusToken > 0)) {
         return false
     }
@@ -1953,9 +1955,9 @@ private fun MetaDetailsContent(
         if (targetEpisode == null || episodesForSeason.isEmpty()) {
             if (targetEpisode == null && meta.videos.isNotEmpty()) {
                 onDetailReturnEpisodeFocusConsumed()
+                heroPlayButtonFocusRequester.requestFocusAfterFrames()
+                initialHeroFocusRequested = true
             }
-            heroPlayButtonFocusRequester.requestFocusAfterFrames()
-            initialHeroFocusRequested = true
             return@LaunchedEffect
         }
 
@@ -3121,7 +3123,9 @@ private fun MetaDetailsContent(
                         playButtonDownFocusRequester = if (showSeasonTabs) (seasonFocusRequesters[selectedSeason] ?: selectedSeasonFocusRequester) else (seasonDownFocusRequester ?: episodesDownFocusRequester),
                         onNavigateDown = onHeroNavigateDown,
                         onHeroActionFocused = {
-                            if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                            if (!hasPendingEpisodeFocusLock &&
+                                (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
+                            ) {
                                 coroutineScope.launch {
                                     listState.animateScrollToItem(0)
                                 }
@@ -3130,7 +3134,8 @@ private fun MetaDetailsContent(
                             if (shouldHeroFocusClearPendingRestore(
                                     pendingRestoreType = pendingRestoreType,
                                     restoreOnNextResume = restoreOnNextResume,
-                                    restoreFocusToken = restoreFocusToken
+                                    restoreFocusToken = restoreFocusToken,
+                                    hasPendingEpisodeFocusLock = hasPendingEpisodeFocusLock
                                 )
                             ) {
                                 clearPendingRestore()
@@ -3141,7 +3146,16 @@ private fun MetaDetailsContent(
                         onPlayFocusRestored = {
                             onPlayButtonFocused()
                             initialHeroFocusRequested = true
-                            clearPendingRestore()
+                            if (pendingRestoreType == RestoreTarget.HERO ||
+                                shouldHeroFocusClearPendingRestore(
+                                    pendingRestoreType = pendingRestoreType,
+                                    restoreOnNextResume = restoreOnNextResume,
+                                    restoreFocusToken = restoreFocusToken,
+                                    hasPendingEpisodeFocusLock = hasPendingEpisodeFocusLock
+                                )
+                            ) {
+                                clearPendingRestore()
+                            }
                         },
                         onShowFullDescription = { showSynopsisOverlay = true },
                         onTruncationChanged = { synopsisTruncated = it }
