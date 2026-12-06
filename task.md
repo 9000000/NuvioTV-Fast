@@ -1,3 +1,51 @@
+# Danh Sách Task - Kiểm Tra & Sửa Lỗi Di Chuyển, Focus Trong Chi Tiết Phim Bộ (`fix-series-detail-focus-navigation`)
+
+> **Kế hoạch tương ứng**: [PLAN-fix-series-detail-focus-navigation.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-fix-series-detail-focus-navigation.md)
+> **Phạm vi**: Khắc phục triệt để lỗi thoát từ trình phát phim về trang Chi tiết phim bộ bị nhảy focus xuống **Diễn viên** thay vì trỏ đúng **Tập phim**; củng cố `LeanbackNativeRow` focus restore qua transition/progress update; chuẩn hóa toàn bộ di chuyển D-pad dọc/ngang giữa `Hero`, `SeasonTabs`, `EpisodesRow`, `PeopleSectionTabs` và `CastSection`.
+
+---
+
+## 📋 Task Breakdown (`DETAIL-NAV`)
+
+### Phase 1: Xác Minh Đường Thoát & Chốt Điểm Khóa Focus
+- [x] **DETAIL-NAV-01**: Rà soát toàn bộ đường thoát Player/Stream → Detail trong `NuvioNavHost.kt` & `MetaDetailsScreen.kt`
+  - **Vai trò**: Navigation & Lifecycle Architect
+  - **Kết quả**: Đã xác định đủ 4 mắt xích cộng hưởng gây nhảy focus sang Diễn viên khi thoát từ trình phát về trang Chi tiết phim bộ.
+
+### Phase 2: Vá Lỗi Nhảy Focus Sang Diễn Viên & Củng Cố Leanback Focus Restore
+- [x] **DETAIL-NAV-02**: Sửa race condition `detailReturnEpisodeFocusRequest` / `ON_RESUME` và khóa `PeopleSectionTabs`/`CastSection` trong suốt pha restore tập & chuyển mùa biên ở `MetaDetailsScreen.kt`
+  - **Vai trò**: Detail Focus State Engineer
+  - **Phụ thuộc**: `DETAIL-NAV-01`
+  - **Mô tả**: Đã thêm `hasUnresolvedEpisodeReturnRequest` + `hasPendingEpisodeFocusLock` và `shouldBlockSecondarySectionRestore(...)` khóa tuyệt đối `SeasonTabs`, `PeopleSectionTabs`, `CastSection`, `MoreLikeThisSection`, `CollectionSection` xuyên suốt pha restore/chờ chuyển mùa/chuyển mùa biên; nhường quyền điều phối giữa `ON_RESUME` và `detailReturnEpisodeFocusRequest`; đảm bảo `episodes_row` thật sự visible trước khi bump `restoreFocusToken`; dời gán `lastReturnFocusRestoreId` xuống sau `scrollToItem` để tránh bị cancel giữa chừng rơi vào `Idle`.
+  - **File**: [MetaDetailsScreen.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt)
+
+- [x] **DETAIL-NAV-03**: Củng cố `LeanbackNativeRow.kt` (yêu cầu `vh.itemView.hasFocus()` thực sự, mở rộng retry vượt qua transition NavHost/AnimatedContent & bảo vệ focus khi `submitItems` cập nhật tiến độ xem)
+  - **Vai trò**: Leanback Interop Engineer
+  - **Phụ thuộc**: `DETAIL-NAV-01`
+  - **Mô tả**: Đã nâng retry từ 15 → 40 frames (~650ms), chủ động `scrollToPosition(safeIdx)` khi `vh == null`, chỉ gọi `latestOnClearPendingFocus()` khi `vh.itemView.hasFocus()` thực sự được xác nhận bền vững qua 1 frame bổ sung, và bảo vệ `restoredPosition = pendingFocusIndex` khi `adapter.submitItems` cập nhật tiến độ xem.
+  - **File**: [LeanbackNativeRow.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/leanback/LeanbackNativeRow.kt)
+
+### Phase 3: Chuẩn Hóa Toàn Bộ Di Chuyển D-Pad Trong Chi Tiết Phim Bộ
+- [x] **DETAIL-NAV-04**: Thêm `onNavigateUp` từ `PeopleSectionTabs`/`CastSection` về đúng tập trong `EpisodesRow`, bọc an toàn `onNavigateUp`/`Down` ở `EpisodesSection.kt` & `CastSection.kt`, đồng bộ `animationsEnabled` cho `SeasonTabs` và sửa `dpadVerticalFastScroll`
+  - **Vai trò**: TV D-Pad UX Engineer
+  - **Phụ thuộc**: `DETAIL-NAV-02`, `DETAIL-NAV-03`
+  - **Mô tả**: Đã thêm `onPeopleNavigateUp` nối `PeopleSectionTabs`/`CastSection`/`MoreLikeThisSection` ↑ thẳng về đúng tập đang chọn trong `EpisodesRow` (dedup `episodesForSeason` khi tính `seasonDownFocusIndex`); bọc `runCatching` trả kết quả thực của `requestFocus()` trên `EpisodesSection`, `CastSection`, `MoreLikeThisSection`; nâng `EPISODE_RESTORE_FALLBACK_MS` lên `650ms`; đồng bộ `seasonBringIntoViewSpec` với `animationsEnabled`; sửa `dpadVerticalFastScroll` kích hoạt `entryFocusNonce` khi dừng ở `episodes_row`/`cast_or_more_like`.
+  - **File**: [MetaDetailsScreen.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt), [EpisodesSection.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodesSection.kt), [CastSection.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/detail/CastSection.kt), [MoreLikeThisSection.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/detail/MoreLikeThisSection.kt)
+
+### Phase 4: Kiểm Chứng Tự Động & Báo Cáo Nghiệm Thu
+- [x] **DETAIL-NAV-05**: Bổ sung unit test cho policy restore/lock focus trong `DetailEpisodeReturnFocusPolicyTest.kt` và chạy toàn bộ bộ test `ui.screens.detail.*`
+  - **Vai trò**: QA & Verification Engineer
+  - **Phụ thuộc**: `DETAIL-NAV-04`
+  - **Mô tả**: Đã thêm test khóa `PeopleSectionTabs` & `CastSection` khi `hasPendingEpisodeFocusLock == true`; chạy `:app:testFullDebugUnitTest --tests "com.nuvio.tv.ui.screens.detail.*"` → `BUILD SUCCESSFUL` (100% PASS).
+  - **File**: [DetailEpisodeReturnFocusPolicyTest.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/test/java/com/nuvio/tv/ui/screens/detail/DetailEpisodeReturnFocusPolicyTest.kt)
+
+- [x] **DETAIL-NAV-06**: Biên dịch đa biến thể (`FullDebug`, `PlaystoreDebug`, `FullDebugUnitTestKotlin`) và tổng hợp báo cáo chi tiết
+  - **Vai trò**: Build & Release Inspector
+  - **Phụ thuộc**: `DETAIL-NAV-05`
+  - **Mô tả**: Đã biên dịch `compileFullDebugKotlin` và `compilePlaystoreDebugKotlin` đạt `BUILD SUCCESSFUL` (0 lỗi) và xuất báo cáo nghiệm thu.
+
+---
+
 # Danh Sách Task - Kiểm Tra & Tối Ưu Toàn Bộ Thao Tác Di Chuyển Trong Bộ Sưu Tập (`audit-collection-navigation`)
 
 > **Kế hoạch tương ứng**: [PLAN-audit-collection-navigation.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-audit-collection-navigation.md)

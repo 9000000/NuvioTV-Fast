@@ -28,6 +28,8 @@ fun CastSection(
     leadingCast: List<MetaCastMember> = emptyList(),
     upFocusRequester: FocusRequester? = null,
     downFocusRequester: FocusRequester? = null,
+    onNavigateUp: (() -> Boolean)? = null,
+    onNavigateDown: (() -> Boolean)? = null,
     sectionFocusRequester: FocusRequester? = null,
     entryFocusNonce: Int = 0,
     onClearEntryFocus: () -> Unit = {},
@@ -123,12 +125,18 @@ fun CastSection(
                 onCastMemberClick(member)
             },
             onNavigateUp = {
-                upFocusRequester?.requestFocus()
-                upFocusRequester != null
+                if (onNavigateUp != null && onNavigateUp()) {
+                    true
+                } else {
+                    upFocusRequester?.let { runCatching { it.requestFocus() }.getOrDefault(false) } ?: false
+                }
             },
             onNavigateDown = {
-                downFocusRequester?.requestFocus()
-                downFocusRequester != null
+                if (onNavigateDown != null && onNavigateDown()) {
+                    true
+                } else {
+                    downFocusRequester?.let { runCatching { it.requestFocus() }.getOrDefault(false) } ?: false
+                }
             },
             initialFocusPosition = initialIndex,
             isPendingFocus = restorePersonId != null && restoreFocusToken > 0,

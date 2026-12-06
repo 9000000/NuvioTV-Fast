@@ -266,10 +266,11 @@ fun LeanbackNativeRow(
         gridView.restoredPosition = safeIdx
         gridView.setSelectedPosition(safeIdx)
 
-        // Retry across frames until the target ViewHolder is laid out and actually holds focus.
-        // Do NOT clear pending focus before focus lands; otherwise sibling rows/tabs unlock early
-        // and can steal initial window focus (e.g., Cast tabs below EpisodesRow on resume).
-        repeat(15) { attempt ->
+        // Retry across frames until the target ViewHolder is laid out and its itemView actually
+        // holds focus. Do NOT clear pending focus before vh.itemView.hasFocus() is confirmed;
+        // otherwise sibling rows/tabs unlock early and can steal window focus (e.g., Cast below
+        // EpisodesRow when returning from playback).
+        repeat(40) { attempt ->
             withFrameNanos { }
             if (!gridView.isAttachedToWindow || !gridView.mayTakeFocus()) return@repeat
             if (gridView.selectedPosition != safeIdx) {
@@ -291,13 +292,22 @@ fun LeanbackNativeRow(
                 if (!vh.itemView.hasFocus()) {
                     vh.itemView.requestFocus()
                 }
-                if (vh.itemView.hasFocus() || gridView.hasFocus()) {
+                if (vh.itemView.hasFocus()) {
                     (vh as? LeanbackBaseViewHolder)?.updateFocusVisual(true)
-                    latestOnClearPendingFocus()
-                    return@LaunchedEffect
+                    gridView.restoredPosition = safeIdx
+                    // Wait one extra frame to confirm focus survives any immediate post-resume
+                    // adapter rebind/layout pass before unlocking sibling sections.
+                    withFrameNanos { }
+                    if (vh.itemView.hasFocus()) {
+                        latestOnClearPendingFocus()
+                        return@LaunchedEffect
+                    }
                 }
-            } else if (attempt >= 2) {
-                gridView.requestLayout()
+            } else {
+                gridView.scrollToPosition(safeIdx)
+                if (attempt >= 2) {
+                    gridView.requestLayout()
+                }
             }
         }
         latestOnClearPendingFocus()
@@ -507,7 +517,9 @@ fun LeanbackNativeRow(
             adapter.updateConfig(cardWidthPx, cardHeightPx, cornerRadiusPx, showLabels, themeStyle)
             rowGrids?.put(rowKey, gridView)
             adapter.submitItems(items)
-            if (initialFocusPosition in items.indices && !gridView.hasFocus()) {
+            if (isPendingFocus && pendingFocusIndex in items.indices) {
+                gridView.restoredPosition = pendingFocusIndex
+            } else if (initialFocusPosition in items.indices && !gridView.hasFocus()) {
                 gridView.restoredPosition = initialFocusPosition
                 if (initialFocusPosition != lastAppliedInitialPosition &&
                     initialFocusPosition in 0 until adapter.itemCount

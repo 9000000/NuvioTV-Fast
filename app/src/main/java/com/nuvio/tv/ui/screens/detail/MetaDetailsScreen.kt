@@ -167,8 +167,18 @@ internal enum class RestoreTarget {
 
 internal fun shouldAllowPeopleTabsFocus(
     initialHeroFocusRequested: Boolean,
-    pendingRestoreType: RestoreTarget?
-): Boolean = initialHeroFocusRequested && pendingRestoreType == null
+    pendingRestoreType: RestoreTarget?,
+    hasPendingEpisodeFocusLock: Boolean = false
+): Boolean = initialHeroFocusRequested && pendingRestoreType == null && !hasPendingEpisodeFocusLock
+
+internal fun shouldBlockSecondarySectionRestore(
+    initialHeroFocusRequested: Boolean,
+    pendingRestoreType: RestoreTarget?,
+    sectionTarget: RestoreTarget,
+    hasPendingEpisodeFocusLock: Boolean = false
+): Boolean = !initialHeroFocusRequested ||
+    hasPendingEpisodeFocusLock ||
+    (pendingRestoreType != null && pendingRestoreType != sectionTarget)
 
 internal fun shouldHeroFocusClearPendingRestore(
     pendingRestoreType: RestoreTarget?,
@@ -1506,6 +1516,17 @@ private fun MetaDetailsContent(
     ) {
         mutableStateOf<String?>(null)
     }
+    val resolvedReturnFocusTarget = remember(meta, detailReturnEpisodeFocusRequest) {
+        resolveDetailReturnEpisodeFocusTarget(meta, detailReturnEpisodeFocusRequest)
+    }
+    val hasUnresolvedEpisodeReturnRequest = isSeries &&
+        resolvedReturnFocusTarget != null &&
+        episodesForSeason.isNotEmpty() &&
+        lastReturnFocusRestoreId == null
+    val hasPendingEpisodeFocusLock =
+        pendingRestoreType == RestoreTarget.EPISODE ||
+            hasUnresolvedEpisodeReturnRequest ||
+            pendingSeasonEdgeFocus != null
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
@@ -1789,10 +1810,17 @@ private fun MetaDetailsContent(
         if (childOverlayVisible) return
         if (!restoreOnNextResume || pendingRestoreType == null) return
         restoreOnNextResume = false
+        // When returning from playback with an explicit (season, episode) return request,
+        // let LaunchedEffect(detailReturnEpisodeFocusRequest) coordinate scroll + restore
+        // so ON_RESUME and the return-focus effect never race or cancel each other's scroll.
+        if (pendingRestoreType == RestoreTarget.EPISODE && hasUnresolvedEpisodeReturnRequest) {
+            return
+        }
         val restoreTarget = pendingRestoreType
         val index = savedRestoreScrollIndex
         val offset = savedRestoreScrollOffset
         val bumpCompany = restoreTarget == RestoreTarget.COMPANY_OR_NETWORK
+        val episodesRowItemIndex = if (currentShowSeasonTabsForResponder) 2 else 1
         coroutineScope.launch {
             if (index >= 0) {
                 animateDetailScrollTo(index, offset)
@@ -1805,6 +1833,11 @@ private fun MetaDetailsContent(
                     )
                 ) {
                     listState.scrollToItem(1)
+                    withFrameNanos { }
+                    if (listState.layoutInfo.visibleItemsInfo.none { it.key == "episodes_row" }) {
+                        listState.scrollToItem(episodesRowItemIndex)
+                        withFrameNanos { }
+                    }
                 }
             }
             if (bumpCompany) {
@@ -1916,11 +1949,11 @@ private fun MetaDetailsContent(
         if (request?.season == null || request.episode == null) {
             return@LaunchedEffect
         }
-        val targetEpisode = resolveDetailReturnEpisodeFocusTarget(
-            meta = meta,
-            request = request
-        )
+        val targetEpisode = resolvedReturnFocusTarget
         if (targetEpisode == null || episodesForSeason.isEmpty()) {
+            if (targetEpisode == null && meta.videos.isNotEmpty()) {
+                onDetailReturnEpisodeFocusConsumed()
+            }
             heroPlayButtonFocusRequester.requestFocusAfterFrames()
             initialHeroFocusRequested = true
             return@LaunchedEffect
@@ -1952,15 +1985,27 @@ private fun MetaDetailsContent(
                     onSeasonSelected(step.season)
                 }
                 is ReturnFocusStep.RestoreEpisode -> {
-                    lastReturnFocusRestoreId = step.episodeId
-                    // Prevent the default hero autofocus from stealing focus after the episode restore completes.
+                    // Prevent default hero autofocus and keep sibling sections locked until
+                    // the episode card actually receives focus.
                     initialHeroFocusRequested = true
                     consumeReturnEpisodeFocusOnClear = step.consumeRequest
                     markEpisodeRestore(step.episodeId, restoreOnResume = false)
                     if (seasons.isNotEmpty()) {
-                        // Ensure the episodes row is composed before requesting focus on a card.
+                        // Ensure the episodes row is actually composed and visible before
+                        // bumping restoreFocusToken (scroll to SeasonTabs first so both stay
+                        // visible, then directly to episodes_row if SeasonTabs are tall).
+                        val episodesRowItemIndex = if (currentShowSeasonTabsForResponder) 2 else 1
                         listState.scrollToItem(1)
+                        withFrameNanos { }
+                        if (listState.layoutInfo.visibleItemsInfo.none { it.key == "episodes_row" }) {
+                            listState.scrollToItem(episodesRowItemIndex)
+                            withFrameNanos { }
+                        }
                     }
+                    // Record lastReturnFocusRestoreId ONLY after scroll settles and right before
+                    // bumping restoreFocusToken so a mid-scroll nextToWatch update can never strand
+                    // the restore in ReturnFocusStep.Idle with restoreFocusToken == 0.
+                    lastReturnFocusRestoreId = step.episodeId
                     restoreFocusToken += 1
                 }
                 ReturnFocusStep.Idle -> Unit
@@ -2223,8 +2268,9 @@ private fun MetaDetailsContent(
         lastFocusedEpisodeIdBySeason[selectedSeason] ?: targetEpisodeForCurrentSeason?.id
     }
     val seasonDownFocusIndex = remember(episodesForSeason, preferredEpisodeIdForSeason) {
+        val distinctEpisodes = episodesForSeason.distinctBy { it.id }
         preferredEpisodeIdForSeason?.let { id ->
-            episodesForSeason.indexOfFirst { it.id == id }
+            distinctEpisodes.indexOfFirst { it.id == id }
         }?.takeIf { it >= 0 } ?: 0
     }
 
@@ -2751,6 +2797,40 @@ private fun MetaDetailsContent(
             }
         }
 
+        val onPeopleNavigateUp = remember(
+            showEpisodesRow,
+            showSeasonTabs,
+            episodesRowEntryFocusNonce,
+            heroPlayButtonFocusRequester,
+            listState
+        ) {
+            {
+                if (showEpisodesRow) {
+                    coroutineScope.launch {
+                        val episodesIndex = if (showSeasonTabs) 2 else 1
+                        val layoutInfo = listState.layoutInfo
+                        val epItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == episodesIndex }
+                        val seasonItem = if (showSeasonTabs) {
+                            layoutInfo.visibleItemsInfo.firstOrNull { it.index == 1 }
+                        } else null
+                        when {
+                            epItem == null || epItem.offset < 0 || (showSeasonTabs && (seasonItem == null || seasonItem.offset < 0)) -> {
+                                listState.animateScrollToItem(if (showSeasonTabs) 1 else episodesIndex)
+                            }
+                        }
+                        episodesRowEntryFocusNonce.intValue++
+                    }
+                    true
+                } else {
+                    coroutineScope.launch {
+                        listState.animateScrollToItem(0)
+                        heroPlayButtonFocusRequester.requestFocusAfterFrames()
+                    }
+                    true
+                }
+            }
+        }
+
         val onEpisodesRowNavigateDown = remember(
             hasVisiblePeopleSection,
             hasVisiblePeopleTabs,
@@ -2949,6 +3029,7 @@ private fun MetaDetailsContent(
                                 else -> null
                             }
                         }
+                        val targetKeyName = target?.key as? String
                         val primary = requesterForKey(target?.key)
                         val fallback = visibleItems.firstNotNullOfOrNull { item ->
                             requesterForKey(item.key)?.takeIf { it != primary }
@@ -2956,6 +3037,16 @@ private fun MetaDetailsContent(
                         val landingToken = detailFastScrollToken
                         coroutineScope.launch {
                             try {
+                                when {
+                                    targetKeyName == "episodes_row" && showEpisodesRow -> {
+                                        episodesRowEntryFocusNonce.intValue++
+                                        return@launch
+                                    }
+                                    targetKeyName == "cast_or_more_like" && activePeopleTab == PeopleSectionTab.CAST -> {
+                                        castSectionEntryFocusNonce.intValue++
+                                        return@launch
+                                    }
+                                }
                                 val candidates = listOfNotNull(primary, fallback)
                                 repeat(6) {
                                     for (requester in candidates) {
@@ -3083,7 +3174,7 @@ private fun MetaDetailsContent(
                             downFocusRequester = seasonDownFocusRequester,
                             onNavigateUp = onSeasonTabsNavigateUp,
                             onNavigateDown = onSeasonTabsNavigateDown,
-                            isFocusEnabled = (initialHeroFocusRequested || pendingRestoreType != null) && pendingRestoreType != RestoreTarget.EPISODE,
+                            isFocusEnabled = (initialHeroFocusRequested || pendingRestoreType != null) && !hasPendingEpisodeFocusLock,
                             posterStyle = seasonPosterStyle
                         )
                     }
@@ -3136,7 +3227,7 @@ private fun MetaDetailsContent(
                         ) {
                             EpisodesRow(
                                 episodes = rowEpisodes,
-                                isFocusEnabled = isCurrentRow && (initialHeroFocusRequested || pendingRestoreType == RestoreTarget.EPISODE),
+                                isFocusEnabled = isCurrentRow && (initialHeroFocusRequested || hasPendingEpisodeFocusLock),
                                 episodeProgressMap = episodeProgressMap,
                                 episodeRatings = visibleEpisodeImdbRatings,
                                 watchedEpisodes = watchedEpisodes,
@@ -3247,10 +3338,12 @@ private fun MetaDetailsContent(
                             tabs = visiblePeopleTabItems,
                             tabsCanFocus = shouldAllowPeopleTabsFocus(
                                 initialHeroFocusRequested = initialHeroFocusRequested,
-                                pendingRestoreType = pendingRestoreType
+                                pendingRestoreType = pendingRestoreType,
+                                hasPendingEpisodeFocusLock = hasPendingEpisodeFocusLock
                             ),
                             upFocusRequester = seasonDownFocusRequester ?: heroPlayFocusRequester,
                             contentDownFocusRequester = activeTabDownFocusRequester,
+                            onNavigateUp = onPeopleNavigateUp,
                             onNavigateDown = if (activePeopleTab == PeopleSectionTab.CAST) {
                                 {
                                     coroutineScope.launch {
@@ -3313,12 +3406,18 @@ private fun MetaDetailsContent(
                                     leadingCast = directorWriterMembers,
                                     upFocusRequester = if (hasVisiblePeopleTabs) castTabFocusRequester else seasonDownFocusRequester ?: heroPlayFocusRequester,
                                     downFocusRequester = peopleSectionDownFocusRequester,
+                                    onNavigateUp = if (!hasVisiblePeopleTabs) onPeopleNavigateUp else null,
                                     sectionFocusRequester = castSectionFocusRequester,
                                     entryFocusNonce = castSectionEntryFocusNonce.intValue,
                                     onClearEntryFocus = { castSectionEntryFocusNonce.intValue = 0 },
                                     restorePersonId = if (!childOverlayVisible && pendingRestoreType == RestoreTarget.CAST_MEMBER) pendingRestoreCastPersonId else null,
                                     restoreFocusToken = if (pendingRestoreType == RestoreTarget.CAST_MEMBER) restoreFocusToken else 0,
-                                    blockDefaultRestore = !initialHeroFocusRequested || (pendingRestoreType != null && pendingRestoreType != RestoreTarget.CAST_MEMBER),
+                                    blockDefaultRestore = shouldBlockSecondarySectionRestore(
+                                        initialHeroFocusRequested = initialHeroFocusRequested,
+                                        pendingRestoreType = pendingRestoreType,
+                                        sectionTarget = RestoreTarget.CAST_MEMBER,
+                                        hasPendingEpisodeFocusLock = hasPendingEpisodeFocusLock
+                                    ),
                                     lastFocusedPersonKey = lastFocusedCastKey,
                                     onLastFocusedPersonKeyChange = { lastFocusedCastKey = it },
                                     onRestoreFocusHandled = {
@@ -3349,10 +3448,16 @@ private fun MetaDetailsContent(
                                     posterCardCornerRadius = posterCardCornerRadiusDp.dp,
                                     upFocusRequester = if (hasVisiblePeopleTabs) moreLikeTabFocusRequester else seasonDownFocusRequester ?: heroPlayFocusRequester,
                                     downFocusRequester = peopleSectionDownFocusRequester,
+                                    onNavigateUp = if (!hasVisiblePeopleTabs) onPeopleNavigateUp else null,
                                     sectionFocusRequester = moreLikeSectionFocusRequester,
                                     restoreItemId = if (!childOverlayVisible && pendingRestoreType == RestoreTarget.MORE_LIKE_THIS) pendingRestoreMoreLikeItemId else null,
                                     restoreFocusToken = if (pendingRestoreType == RestoreTarget.MORE_LIKE_THIS) restoreFocusToken else 0,
-                                    blockDefaultRestore = !initialHeroFocusRequested || (pendingRestoreType != null && pendingRestoreType != RestoreTarget.MORE_LIKE_THIS),
+                                    blockDefaultRestore = shouldBlockSecondarySectionRestore(
+                                        initialHeroFocusRequested = initialHeroFocusRequested,
+                                        pendingRestoreType = pendingRestoreType,
+                                        sectionTarget = RestoreTarget.MORE_LIKE_THIS,
+                                        hasPendingEpisodeFocusLock = hasPendingEpisodeFocusLock
+                                    ),
                                     lastFocusedItemId = lastFocusedMoreLikeItemId,
                                     onLastFocusedItemIdChange = { lastFocusedMoreLikeItemId = it },
                                     onRestoreFocusHandled = {
@@ -3403,7 +3508,12 @@ private fun MetaDetailsContent(
                                     sectionFocusRequester = collectionSectionFocusRequester,
                                     restoreItemId = if (!childOverlayVisible && pendingRestoreType == RestoreTarget.COLLECTION) pendingRestoreCollectionItemId else null,
                                     restoreFocusToken = if (pendingRestoreType == RestoreTarget.COLLECTION) restoreFocusToken else 0,
-                                    blockDefaultRestore = !initialHeroFocusRequested || (pendingRestoreType != null && pendingRestoreType != RestoreTarget.COLLECTION),
+                                    blockDefaultRestore = shouldBlockSecondarySectionRestore(
+                                        initialHeroFocusRequested = initialHeroFocusRequested,
+                                        pendingRestoreType = pendingRestoreType,
+                                        sectionTarget = RestoreTarget.COLLECTION,
+                                        hasPendingEpisodeFocusLock = hasPendingEpisodeFocusLock
+                                    ),
                                     lastFocusedItemId = lastFocusedCollectionItemId,
                                     onLastFocusedItemIdChange = { lastFocusedCollectionItemId = it },
                                     onRestoreFocusHandled = {
@@ -3470,7 +3580,12 @@ private fun MetaDetailsContent(
                         sectionFocusRequester = collectionSectionFocusRequester,
                         restoreItemId = if (!childOverlayVisible && pendingRestoreType == RestoreTarget.COLLECTION) pendingRestoreCollectionItemId else null,
                         restoreFocusToken = if (pendingRestoreType == RestoreTarget.COLLECTION) restoreFocusToken else 0,
-                        blockDefaultRestore = !initialHeroFocusRequested || (pendingRestoreType != null && pendingRestoreType != RestoreTarget.COLLECTION),
+                        blockDefaultRestore = shouldBlockSecondarySectionRestore(
+                            initialHeroFocusRequested = initialHeroFocusRequested,
+                            pendingRestoreType = pendingRestoreType,
+                            sectionTarget = RestoreTarget.COLLECTION,
+                            hasPendingEpisodeFocusLock = hasPendingEpisodeFocusLock
+                        ),
                         lastFocusedItemId = lastFocusedCollectionItemId,
                         onLastFocusedItemIdChange = { lastFocusedCollectionItemId = it },
                         onRestoreFocusHandled = {
@@ -4034,6 +4149,7 @@ private fun PeopleSectionTabs(
     tabsCanFocus: Boolean = true,
     upFocusRequester: FocusRequester? = null,
     contentDownFocusRequester: FocusRequester? = null,
+    onNavigateUp: (() -> Boolean)? = null,
     onNavigateDown: (() -> Boolean)? = null,
     onTabFocused: (PeopleSectionTab) -> Unit
 ) {
@@ -4066,6 +4182,7 @@ private fun PeopleSectionTabs(
                     focusRequester = item.focusRequester,
                     upFocusRequester = upFocusRequester,
                     downFocusRequester = contentDownFocusRequester,
+                    onNavigateUp = onNavigateUp,
                     onNavigateDown = onNavigateDown,
                     onFocused = { onTabFocused(item.tab) }
                 )
@@ -4092,6 +4209,7 @@ private fun PeopleSectionTabButton(
     focusRequester: FocusRequester,
     upFocusRequester: FocusRequester? = null,
     downFocusRequester: FocusRequester? = null,
+    onNavigateUp: (() -> Boolean)? = null,
     onNavigateDown: (() -> Boolean)? = null,
     onFocused: () -> Unit
 ) {
@@ -4103,16 +4221,25 @@ private fun PeopleSectionTabButton(
             .focusRequester(focusRequester)
             .onPreviewKeyEvent { event ->
                 val native = event.nativeKeyEvent
-                if (native.action == KeyEvent.ACTION_DOWN && native.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                    if (onNavigateDown != null && onNavigateDown()) {
-                        return@onPreviewKeyEvent true
+                if (native.action == KeyEvent.ACTION_DOWN) {
+                    when (native.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_UP -> {
+                            if (onNavigateUp != null && onNavigateUp()) {
+                                return@onPreviewKeyEvent true
+                            }
+                        }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            if (onNavigateDown != null && onNavigateDown()) {
+                                return@onPreviewKeyEvent true
+                            }
+                        }
                     }
                 }
                 false
             }
             .focusProperties {
                 this.canFocus = canFocus
-                if (upFocusRequester != null) {
+                if (onNavigateUp == null && upFocusRequester != null) {
                     up = upFocusRequester
                 }
                 if (onNavigateDown == null && downFocusRequester != null) {

@@ -26,7 +26,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.runtime.CompositionLocalProvider
@@ -111,7 +113,7 @@ import com.nuvio.tv.ui.leanback.model.LeanbackCardItem
 
 private const val EPISODE_CARD_CONTENT_TYPE = "episode_card"
 private const val EPISODE_SCROLL_REPEAT_THROTTLE_MS = 80L
-private const val EPISODE_RESTORE_FALLBACK_MS = 250L
+private const val EPISODE_RESTORE_FALLBACK_MS = 650L
 private const val EPISODE_RESTORE_FOCUS_ATTEMPTS = 24
 private const val EPISODE_OVERLAY_PREFETCH_DELAY_MS = 120L
 private const val SEASON_POSTER_ASPECT = 2f / 3f
@@ -242,11 +244,13 @@ fun SeasonTabs(
     }
 
     val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
+    val animationsEnabled = NuvioTheme.animationsEnabled
     val rowStartPaddingPx = with(LocalDensity.current) { NuvioTheme.spacing.xxxl.toPx() }
-    val seasonBringIntoViewSpec = remember(defaultBringIntoViewSpec, rowStartPaddingPx, isRtl) {
+    val seasonBringIntoViewSpec = remember(defaultBringIntoViewSpec, rowStartPaddingPx, isRtl, animationsEnabled) {
         @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
         object : BringIntoViewSpec {
-            override val scrollAnimationSpec: AnimationSpec<Float> = defaultBringIntoViewSpec.scrollAnimationSpec
+            override val scrollAnimationSpec: AnimationSpec<Float> =
+                if (animationsEnabled) tween(durationMillis = 110, easing = LinearOutSlowInEasing) else snap()
 
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
                 if (isRtl) {
@@ -719,8 +723,7 @@ fun EpisodesRow(
             if (onNavigateUp != null && onNavigateUp()) {
                 true
             } else if (upFocusRequester != null) {
-                runCatching { upFocusRequester.requestFocus() }
-                true
+                runCatching { upFocusRequester.requestFocus() }.getOrDefault(false)
             } else {
                 false
             }
@@ -729,8 +732,7 @@ fun EpisodesRow(
             if (onNavigateDown != null && onNavigateDown()) {
                 true
             } else if (downFocusRequester != null) {
-                downFocusRequester.requestFocus()
-                true
+                runCatching { downFocusRequester.requestFocus() }.getOrDefault(false)
             } else {
                 false
             }

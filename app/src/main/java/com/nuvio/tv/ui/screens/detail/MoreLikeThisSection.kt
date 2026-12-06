@@ -27,6 +27,8 @@ fun MoreLikeThisSection(
     posterCardCornerRadius: Dp = NuvioTheme.spacing.md,
     upFocusRequester: FocusRequester? = null,
     downFocusRequester: FocusRequester? = null,
+    onNavigateUp: (() -> Boolean)? = null,
+    onNavigateDown: (() -> Boolean)? = null,
     sectionFocusRequester: FocusRequester? = null,
     restoreItemId: String? = null,
     restoreFocusToken: Int = 0,
@@ -102,12 +104,18 @@ fun MoreLikeThisSection(
                 onItemLongPress(item)
             },
             onNavigateUp = {
-                upFocusRequester?.requestFocus()
-                upFocusRequester != null
+                if (onNavigateUp != null && onNavigateUp()) {
+                    true
+                } else {
+                    upFocusRequester?.let { runCatching { it.requestFocus() }.getOrDefault(false) } ?: false
+                }
             },
             onNavigateDown = {
-                downFocusRequester?.requestFocus()
-                downFocusRequester != null
+                if (onNavigateDown != null && onNavigateDown()) {
+                    true
+                } else {
+                    downFocusRequester?.let { runCatching { it.requestFocus() }.getOrDefault(false) } ?: false
+                }
             },
             initialFocusPosition = initialIndex,
             isPendingFocus = !restoreItemId.isNullOrBlank() && restoreFocusToken > 0,

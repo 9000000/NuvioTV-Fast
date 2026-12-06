@@ -85,6 +85,49 @@ class DetailEpisodeReturnFocusPolicyTest {
     }
 
     @Test
+    fun `people tabs and cast section stay blocked while episode return or season edge lock is active`() {
+        assertFalse(
+            shouldAllowPeopleTabsFocus(
+                initialHeroFocusRequested = true,
+                pendingRestoreType = null,
+                hasPendingEpisodeFocusLock = true
+            )
+        )
+        assertTrue(
+            shouldBlockSecondarySectionRestore(
+                initialHeroFocusRequested = true,
+                pendingRestoreType = null,
+                sectionTarget = RestoreTarget.CAST_MEMBER,
+                hasPendingEpisodeFocusLock = true
+            )
+        )
+        assertTrue(
+            shouldBlockSecondarySectionRestore(
+                initialHeroFocusRequested = true,
+                pendingRestoreType = RestoreTarget.EPISODE,
+                sectionTarget = RestoreTarget.CAST_MEMBER,
+                hasPendingEpisodeFocusLock = true
+            )
+        )
+        assertFalse(
+            shouldBlockSecondarySectionRestore(
+                initialHeroFocusRequested = true,
+                pendingRestoreType = null,
+                sectionTarget = RestoreTarget.CAST_MEMBER,
+                hasPendingEpisodeFocusLock = false
+            )
+        )
+        assertFalse(
+            shouldBlockSecondarySectionRestore(
+                initialHeroFocusRequested = true,
+                pendingRestoreType = RestoreTarget.CAST_MEMBER,
+                sectionTarget = RestoreTarget.CAST_MEMBER,
+                hasPendingEpisodeFocusLock = false
+            )
+        )
+    }
+
+    @Test
     fun `episode restore scrolls episodes row into view only when seasons exist and row is offscreen`() {
         assertTrue(
             shouldScrollToEpisodesRowForRestore(
