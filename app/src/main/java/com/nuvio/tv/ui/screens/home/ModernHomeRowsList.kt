@@ -796,22 +796,37 @@ internal fun ModernHomeRowsList(
                     )
                     for (itemIdx in cardIndices) {
                         val item = items[itemIdx]
-                        val url = (item.imageUrl ?: item.heroPreview.poster ?: item.heroPreview.backdrop)?.trim()
-                        if (url.isNullOrEmpty() || url.isPlaceholder()) continue
                         val cwPayload = item.payload as? ModernPayload.ContinueWatching
-                        val shouldBlur = blurUnwatchedEpisodes && cwPayload?.item is ContinueWatchingItem.NextUp
-                        val dedupKey = if (shouldBlur) "${url}|${wPx}x${hPx}|blur" else "${url}|${wPx}x${hPx}"
+                        val cwArtwork = cwPayload?.item?.resolveExpandedBackdropArtwork(alwaysShowLandscapeClearlogo)
+                        val url = (cwArtwork?.imageUrl ?: item.imageUrl ?: item.heroPreview.poster ?: item.heroPreview.backdrop)?.trim()
+                        if (url.isNullOrEmpty() || url.isPlaceholder()) continue
+                        val shouldBlur = false
+                        val dedupKey = "${url}|${wPx}x${hPx}"
                         if (!prefetchedVerticalItems.tryMarkPrefetchedBounded(dedupKey)) continue
                         LeanbackArtworkLoader.prefetch(
                             context = context,
                             imageLoader = verticalPrefetchImageLoader,
                             imageUrl = url,
-                            fallbackUrl = item.metaPreview?.rawPosterUrl,
+                            fallbackUrl = cwArtwork?.fallbackUrl ?: item.metaPreview?.rawPosterUrl,
                             widthPx = wPx,
                             heightPx = hPx,
                             blurred = shouldBlur,
                             isCollectionCover = item.payload is ModernPayload.CollectionFolder
                         )
+                        if (cwArtwork != null && cwArtwork.showOverlay && !cwArtwork.logoUrl.isNullOrBlank()) {
+                            val logoW = (wPx * com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec.EXPANDED_LOGO_WIDTH_FRACTION).toInt().coerceAtLeast(1)
+                            val logoH = (hPx * com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec.EXPANDED_LOGO_HEIGHT_FRACTION).toInt().coerceAtLeast(1)
+                            val logoDedupKey = "${cwArtwork.logoUrl}|${logoW}x${logoH}"
+                            if (prefetchedVerticalItems.tryMarkPrefetchedBounded(logoDedupKey)) {
+                                LeanbackArtworkLoader.prefetch(
+                                    context = context,
+                                    imageLoader = verticalPrefetchImageLoader,
+                                    imageUrl = cwArtwork.logoUrl,
+                                    widthPx = logoW,
+                                    heightPx = logoH
+                                )
+                            }
+                        }
                     }
                 }
             }

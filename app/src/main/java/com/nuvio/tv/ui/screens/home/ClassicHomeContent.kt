@@ -935,7 +935,10 @@ fun ClassicHomeContent(
                         onFocusedRowKeyChanged(null)
                         if (uiState.classicFocusGradientEnabled) {
                             focusedArtwork = uiState.continueWatchingItems.getOrNull(itemIndex)
-                                ?.toClassicFocusArtwork(uiState.focusedPosterBackdropExpandEnabled)
+                                ?.toClassicFocusArtwork(
+                                    useBackdrop = true,
+                                    alwaysShowLandscapeClearlogo = uiState.alwaysShowLandscapeClearlogo
+                                )
                         }
                     },
                     blurUnwatchedEpisodes = uiState.blurUnwatchedEpisodes,
@@ -948,6 +951,8 @@ fun ClassicHomeContent(
                     cardStyle = uiState.continueWatchingCardStyle,
                     cornerRadius = posterCardStyle.cornerRadius,
                     posterTitleOverride = classicPosterTitleStyle,
+                    useExpandedBackdropArt = true,
+                    alwaysShowLandscapeClearlogo = uiState.alwaysShowLandscapeClearlogo,
                     listState = cwListState
                 )
             }
@@ -1023,7 +1028,10 @@ fun ClassicHomeContent(
                         onFocusedRowKeyChanged(null)
                         if (uiState.classicFocusGradientEnabled) {
                             focusedArtwork = uiState.upcomingItems.getOrNull(itemIndex)
-                                ?.toClassicFocusArtwork(uiState.focusedPosterBackdropExpandEnabled)
+                                ?.toClassicFocusArtwork(
+                                    useBackdrop = true,
+                                    alwaysShowLandscapeClearlogo = uiState.alwaysShowLandscapeClearlogo
+                                )
                         }
                     },
                     cardWidth = classicContinueWatchingCardWidth,
@@ -1031,6 +1039,8 @@ fun ClassicHomeContent(
                     cardStyle = uiState.continueWatchingCardStyle,
                     cornerRadius = posterCardStyle.cornerRadius,
                     posterTitleOverride = classicPosterTitleStyle,
+                    useExpandedBackdropArt = true,
+                    alwaysShowLandscapeClearlogo = uiState.alwaysShowLandscapeClearlogo,
                     listState = upcomingListState
                 )
             }
@@ -1199,21 +1209,25 @@ internal fun MetaPreview.toClassicFocusArtwork(useBackdrop: Boolean, useLandscap
     )
 }
 
-private fun ContinueWatchingItem.toClassicFocusArtwork(useBackdrop: Boolean): ClassicFocusArtwork {
+private fun ContinueWatchingItem.toClassicFocusArtwork(
+    useBackdrop: Boolean,
+    alwaysShowLandscapeClearlogo: Boolean = false
+): ClassicFocusArtwork {
+    val expandedUrl = resolveExpandedBackdropArtwork(alwaysShowLandscapeClearlogo).imageUrl
     return when (this) {
         is ContinueWatchingItem.InProgress -> ClassicFocusArtwork(
             imageUrl = if (useBackdrop) {
-                episodeThumbnail ?: progress.backdrop ?: progress.poster
+                expandedUrl ?: progress.backdrop ?: progress.poster
             } else {
-                progress.poster ?: episodeThumbnail ?: progress.backdrop
+                progress.poster ?: expandedUrl ?: progress.backdrop
             },
             seed = "${progress.contentId}|${progress.name}|${progress.contentType}"
         )
         is ContinueWatchingItem.NextUp -> ClassicFocusArtwork(
             imageUrl = if (useBackdrop) {
-                info.backdrop ?: info.thumbnail ?: info.poster
+                expandedUrl ?: info.backdrop ?: info.poster
             } else {
-                info.poster ?: info.thumbnail ?: info.backdrop
+                info.poster ?: expandedUrl ?: info.backdrop
             },
             seed = "${info.contentId}|${info.name}|${info.contentType}"
         )

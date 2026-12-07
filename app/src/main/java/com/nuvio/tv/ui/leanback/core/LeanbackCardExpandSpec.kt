@@ -44,6 +44,14 @@ object LeanbackCardExpandSpec {
         val showOverlay: Boolean
     )
 
+    data class ContinueWatchingExpandedArtwork(
+        val imageUrl: String?,
+        val fallbackUrl: String?,
+        val logoUrl: String?,
+        val usesLandscapePosterArt: Boolean,
+        val showOverlay: Boolean
+    )
+
     fun computeExpandedCardWidthPx(
         baseWidthPx: Int,
         cardHeightPx: Int,
@@ -146,6 +154,39 @@ object LeanbackCardExpandSpec {
             fallbackUrl = resolvedFallbackUrl,
             usesLandscapePosterArt = useLandscapeArt,
             showOverlay = showOverlay
+        )
+    }
+
+    /**
+     * Resolves expanded 16:9 backdrop artwork and clearlogo overlay rules for Home
+     * Continue Watching and Upcoming cards, ignoring per-episode thumbnails.
+     */
+    fun resolveContinueWatchingExpandedArtwork(
+        posterUrl: String?,
+        backdropUrl: String?,
+        landscapePosterUrl: String?,
+        rawPosterFallbackUrl: String?,
+        logoUrl: String?,
+        alwaysShowLandscapeClearlogo: Boolean,
+        brokenUrls: Set<String> = emptySet()
+    ): ContinueWatchingExpandedArtwork {
+        fun usable(url: String?): String? =
+            url?.trim()?.takeIf { it.isNotEmpty() && !it.isPlaceholder() && it !in brokenUrls }
+
+        val resolution = resolveExpandedBackdropArtwork(
+            posterUrl = usable(posterUrl),
+            backdropUrl = usable(backdropUrl),
+            landscapePosterUrl = usable(landscapePosterUrl),
+            rawPosterFallbackUrl = usable(rawPosterFallbackUrl),
+            alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
+            isLandscape = false
+        )
+        return ContinueWatchingExpandedArtwork(
+            imageUrl = resolution.imageUrl,
+            fallbackUrl = resolution.fallbackUrl,
+            logoUrl = usable(logoUrl),
+            usesLandscapePosterArt = resolution.usesLandscapePosterArt,
+            showOverlay = resolution.showOverlay
         )
     }
 

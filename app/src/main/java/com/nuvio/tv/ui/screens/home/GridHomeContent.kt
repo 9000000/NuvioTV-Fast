@@ -627,7 +627,9 @@ fun GridHomeContent(
                         cardStyle = uiState.continueWatchingCardStyle,
                         cornerRadius = posterCardStyle.cornerRadius,
                         posterCardWidth = posterCardStyle.width,
-                        posterCardHeight = posterCardStyle.height
+                        posterCardHeight = posterCardStyle.height,
+                        useExpandedBackdropArt = true,
+                        alwaysShowLandscapeClearlogo = uiState.alwaysShowLandscapeClearlogo
                     )
                 }
             }
@@ -703,7 +705,9 @@ fun GridHomeContent(
                         cardStyle = uiState.continueWatchingCardStyle,
                         cornerRadius = posterCardStyle.cornerRadius,
                         posterCardWidth = posterCardStyle.width,
-                        posterCardHeight = posterCardStyle.height
+                        posterCardHeight = posterCardStyle.height,
+                        useExpandedBackdropArt = true,
+                        alwaysShowLandscapeClearlogo = uiState.alwaysShowLandscapeClearlogo
                     )
                 }
             }

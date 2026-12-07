@@ -133,9 +133,15 @@ fun LeanbackModernRow(
         expandedTrailerHost,
         expandedCatalogFocusKeyState
     ) {
+        val previousClearlogo = adapter.alwaysShowLandscapeClearlogo
         adapter.backdropExpandEnabled = backdropExpandEnabled
         adapter.useLandscapePosters = useLandscapePosters
         adapter.alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo
+        if (previousClearlogo != alwaysShowLandscapeClearlogo &&
+            (rowKey == MODERN_CONTINUE_WATCHING_ROW_KEY || rowKey == MODERN_UPCOMING_ROW_KEY)
+        ) {
+            adapter.notifyItemRangeChanged(0, adapter.itemCount)
+        }
         adapter.playTrailerInExpandedCard = playTrailerInExpandedCard
         adapter.trailerMuted = trailerMuted
         adapter.expandedTrailerHost = if (playTrailerInExpandedCard) expandedTrailerHost else null

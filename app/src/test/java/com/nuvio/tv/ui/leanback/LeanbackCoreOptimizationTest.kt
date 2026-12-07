@@ -853,7 +853,7 @@ class LeanbackCoreOptimizationTest {
     }
 
     @Test
-    fun `modern row adapter prefetches next up continue watching items with blur transformation when enabled`() {
+    fun `modern row adapter prefetches next up continue watching expanded backdrop without blur`() {
         val (standardContext, _) = mockDeviceContext(totalRamBytes = 4L * 1024L * 1024L * 1024L)
         val nextUpInfo = com.nuvio.tv.ui.screens.home.NextUpInfo(
             contentId = "tt999",
@@ -861,7 +861,7 @@ class LeanbackCoreOptimizationTest {
             name = "Show",
             poster = "https://example.com/show_poster.jpg",
             backdrop = "https://example.com/show_backdrop.jpg",
-            logo = null,
+            logo = "https://example.com/show_logo.png",
             videoId = "tt999:1:2",
             season = 1,
             episode = 2,
@@ -874,26 +874,35 @@ class LeanbackCoreOptimizationTest {
             sortTimestamp = 1000L
         )
         val cwItems = (0 until 10).map { idx ->
-            val url = "https://example.com/ep_${idx}_thumb.jpg"
+            val backdropUrl = "https://example.com/show_${idx}_backdrop.jpg"
+            val logoUrl = "https://example.com/show_${idx}_logo.png"
+            val thumbUrl = "https://example.com/ep_${idx}_thumb.jpg"
             ModernCarouselItem(
                 key = "cw_$idx",
                 title = "Show $idx",
                 subtitle = "S1 E$idx",
-                imageUrl = url,
+                imageUrl = backdropUrl,
                 heroPreview = HeroPreview(
                     title = "Show $idx",
-                    logo = null,
+                    logo = logoUrl,
                     description = null,
                     contentTypeText = "S1 E$idx",
                     yearText = null,
                     imdbText = null,
                     genres = StableList(),
-                    poster = url,
-                    backdrop = url,
-                    imageUrl = url
+                    poster = "https://example.com/show_${idx}_poster.jpg",
+                    backdrop = backdropUrl,
+                    imageUrl = backdropUrl
                 ),
                 payload = ModernPayload.ContinueWatching(
-                    com.nuvio.tv.ui.screens.home.ContinueWatchingItem.NextUp(nextUpInfo.copy(contentId = "tt$idx"))
+                    com.nuvio.tv.ui.screens.home.ContinueWatchingItem.NextUp(
+                        nextUpInfo.copy(
+                            contentId = "tt$idx",
+                            backdrop = backdropUrl,
+                            logo = logoUrl,
+                            thumbnail = thumbUrl
+                        )
+                    )
                 )
             )
         }
@@ -915,10 +924,14 @@ class LeanbackCoreOptimizationTest {
             adapter.onFocusedPositionChanged(standardContext, 0)
 
             assertTrue(enqueuedRequests.isNotEmpty())
-            // All prefetched NextUp items must disable hardware bitmaps and include "_blur" suffix in memoryCacheKey
+            val backdropRequests = enqueuedRequests.filter { (it.data as? String)?.contains("_backdrop.jpg") == true }
+            val logoRequests = enqueuedRequests.filter { (it.data as? String)?.contains("_logo.png") == true }
+            val thumbRequests = enqueuedRequests.filter { (it.data as? String)?.contains("_thumb.jpg") == true }
+            assertTrue("Expected backdrop prefetch requests", backdropRequests.isNotEmpty())
+            assertTrue("Expected clearlogo prefetch requests", logoRequests.isNotEmpty())
+            assertTrue("Episode thumbnails must not be prefetched for expanded CW cards", thumbRequests.isEmpty())
             for (req in enqueuedRequests) {
-                assertEquals(false, req.extras[Extras.Key.allowHardware])
-                assertTrue("Expected _blur in memoryCacheKey, got ${req.memoryCacheKey}", req.memoryCacheKey?.endsWith("_blur") == true)
+                assertTrue("Did not expect _blur in memoryCacheKey, got ${req.memoryCacheKey}", req.memoryCacheKey?.endsWith("_blur") != true)
             }
         } finally {
             unmockkObject(SingletonImageLoader)

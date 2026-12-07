@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,14 +41,17 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.nuvio.tv.R
 import com.nuvio.tv.domain.model.CardDepthSurface
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -71,6 +76,8 @@ import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Text
 import com.nuvio.tv.ui.screens.home.ContinueWatchingItem
 import com.nuvio.tv.ui.screens.home.canMarkWatched
+import com.nuvio.tv.ui.screens.home.resolveExpandedBackdropArtwork
+import com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec
 import com.nuvio.tv.ui.theme.NuvioTheme
 import androidx.compose.ui.platform.LocalContext
 import coil3.compose.AsyncImage
@@ -153,7 +160,9 @@ fun ContinueWatchingSection(
     imageHeight: Dp = 162.dp,
     cardStyle: ContinueWatchingCardStyle = ContinueWatchingCardStyle.CARD,
     cornerRadius: Dp = NuvioTheme.radii.md,
-    posterTitleOverride: TextStyle? = null
+    posterTitleOverride: TextStyle? = null,
+    useExpandedBackdropArt: Boolean = false,
+    alwaysShowLandscapeClearlogo: Boolean = LocalAlwaysBackdropWithLogo.current
 ) {
     if (items.isEmpty()) return
 
@@ -275,6 +284,8 @@ fun ContinueWatchingSection(
                     cornerRadius = cornerRadius,
                     isFocused = isCardFocused,
                     posterTitleOverride = posterTitleOverride,
+                    useExpandedBackdropArt = useExpandedBackdropArt,
+                    alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
                     modifier = Modifier
                         .onFocusChanged { focusState ->
                             isCardFocused = focusState.isFocused
@@ -458,10 +469,13 @@ fun ContinueWatchingCard(
     isFocused: Boolean = false,
     cornerRadius: Dp = NuvioTheme.radii.md,
     posterTitleOverride: TextStyle? = null,
-    showAiredBadge: Boolean = true
+    showAiredBadge: Boolean = true,
+    useExpandedBackdropArt: Boolean = false,
+    alwaysShowLandscapeClearlogo: Boolean = LocalAlwaysBackdropWithLogo.current
 ) {
-    val isPosterStyle = cardStyle == ContinueWatchingCardStyle.POSTER
-    val isWideStyle = cardStyle == ContinueWatchingCardStyle.WIDE
+    val effectiveCardStyle = if (useExpandedBackdropArt) ContinueWatchingCardStyle.CARD else cardStyle
+    val isPosterStyle = effectiveCardStyle == ContinueWatchingCardStyle.POSTER
+    val isWideStyle = effectiveCardStyle == ContinueWatchingCardStyle.WIDE
 
     var internalFocused by remember { mutableStateOf(false) }
     val effectivelyFocused = isFocused || internalFocused
@@ -469,10 +483,13 @@ fun ContinueWatchingCard(
     // No scale-up on focus for Continue Watching cards — layout stability is preferred.
     val targetScale = 1f
 
-    val effectiveEpisodeThumbnails =
-        continueWatchingUsesEpisodeThumbnails(cardStyle, useEpisodeThumbnails)
+    val effectiveEpisodeThumbnails = if (useExpandedBackdropArt) {
+        false
+    } else {
+        continueWatchingUsesEpisodeThumbnails(effectiveCardStyle, useEpisodeThumbnails)
+    }
     // The wide card shows its art in a poster shaped strip, so it resolves artwork the same way a poster card does.
-    val usePosterArtwork = isPosterStyle || isWideStyle
+    val usePosterArtwork = !useExpandedBackdropArt && (isPosterStyle || isWideStyle)
     // Poster cards put their title under the artwork like the mobile app, the landscape card keeps it on top.
     val textBelowArtwork = isPosterStyle
 
@@ -555,23 +572,48 @@ fun ContinueWatchingCard(
     val hideAiredBadge = !showAiredBadge && nextUp != null && nextUp.hasAired &&
         !nextUp.isReleaseAlert && !nextUp.isPremiere
     val progressFraction = remember(progress) { progress?.progressPercentage ?: 0f }
-    val imageModel = remember(item, effectiveEpisodeThumbnails, usePosterArtwork) {
-        continueWatchingImageModel(item, effectiveEpisodeThumbnails, usePosterArtwork)
+    val expandedArtwork = remember(item, useExpandedBackdropArt, alwaysShowLandscapeClearlogo) {
+        if (useExpandedBackdropArt) {
+            item.resolveExpandedBackdropArtwork(
+                alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
+                brokenUrls = brokenImageUrls
+            )
+        } else {
+            null
+        }
+    }
+    val imageModel = remember(item, effectiveEpisodeThumbnails, usePosterArtwork, expandedArtwork) {
+        if (expandedArtwork != null) {
+            expandedArtwork.imageUrl
+        } else {
+            continueWatchingImageModel(item, effectiveEpisodeThumbnails, usePosterArtwork)
+        }
     }
     // A poster card keeps poster art first when falling back, so a load failure does not drop it to a cropped backdrop.
-    val fallbackImageModel = remember(nextUp, progress, item, usePosterArtwork) {
-        when {
-            usePosterArtwork && nextUp != null -> firstNonBlank(nextUp.poster, nextUp.backdrop)
-            usePosterArtwork -> firstNonBlank(progress?.poster, progress?.backdrop)
-            nextUp != null -> firstNonBlank(nextUp.backdrop, nextUp.poster)
-            else -> firstNonBlank(progress?.backdrop, progress?.poster)
+    val fallbackImageModel = remember(nextUp, progress, item, usePosterArtwork, expandedArtwork) {
+        if (expandedArtwork != null) {
+            expandedArtwork.fallbackUrl
+        } else {
+            when {
+                usePosterArtwork && nextUp != null -> firstNonBlank(nextUp.poster, nextUp.backdrop)
+                usePosterArtwork -> firstNonBlank(progress?.poster, progress?.backdrop)
+                nextUp != null -> firstNonBlank(nextUp.backdrop, nextUp.poster)
+                else -> firstNonBlank(progress?.backdrop, progress?.poster)
+            }
         }
     }
     var usesFallbackImage by remember { mutableStateOf(false) }
+    var logoLoadFailed by remember(expandedArtwork?.logoUrl) { mutableStateOf(false) }
     // Reset fallback state when the item changes
     LaunchedEffect(imageModel) { usesFallbackImage = false }
 
     val effectiveImageModel = if (usesFallbackImage) fallbackImageModel else imageModel
+    val showExpandedOverlay = if (expandedArtwork != null) {
+        expandedArtwork.showOverlay || usesFallbackImage
+    } else {
+        true
+    }
+    val expandedLogoUrl = expandedArtwork?.logoUrl?.takeIf { !logoLoadFailed }
     val titleText = remember(progress, nextUp) { progress?.name ?: nextUp?.name.orEmpty() }
     val context = LocalContext.current
     val strAirsDateForEpisode = computeAirDateBadgeText(context, nextUp?.released, nextUp?.airDateLabel)
@@ -583,15 +625,18 @@ fun ContinueWatchingCard(
         }
     }
     val density = LocalDensity.current
-    val artworkWidth = continueWatchingArtworkWidth(cardStyle, cardWidth, imageHeight)
+    val artworkWidth = continueWatchingArtworkWidth(effectiveCardStyle, cardWidth, imageHeight)
     val requestWidthPx = remember(artworkWidth, density) {
         with(density) { artworkWidth.roundToPx() }.coerceAtLeast(1)
     }
     val requestHeightPx = remember(imageHeight, density) {
         with(density) { imageHeight.roundToPx() }.coerceAtLeast(1)
     }
-    val shouldBlur =
+    val shouldBlur = if (useExpandedBackdropArt) {
+        false
+    } else {
         continueWatchingShouldBlur(item, blurUnwatchedEpisodes, effectiveEpisodeThumbnails, usePosterArtwork)
+    }
 
     val baseTitleStyle = MaterialTheme.typography.titleSmall
     val titleStyle = remember(baseTitleStyle, isPosterStyle, posterTitleOverride) {
@@ -627,7 +672,7 @@ fun ContinueWatchingCard(
             .apply {
                 if (shouldBlur) transformations(com.nuvio.tv.ui.util.BlurTransformation())
             }
-        val fallbackUrl = when (item) {
+        val fallbackUrl = expandedArtwork?.fallbackUrl ?: when (item) {
             is ContinueWatchingItem.InProgress -> item.originalPoster
             is ContinueWatchingItem.NextUp -> item.originalPoster
         }
@@ -770,26 +815,45 @@ fun ContinueWatchingCard(
                             .fillMaxSize()
                             .clip(cwClipShape)
 
-                            // Gradient overlay for text legibility, only needed when text sits on the artwork.
+                            // Gradient overlay matching expanded backdrop card (BOTTOM_TOP black fade) in Home mode,
+                            // or standard Continue Watching gradient in Calendar mode.
                             .drawWithContent {
                                 drawContent()
+                                if (showExpandedOverlay) {
+                                    if (useExpandedBackdropArt) {
+                                        val expandedGradient = Brush.verticalGradient(
+                                            colorStops = arrayOf(
+                                                0.0f to Color.Transparent,
+                                                0.5f to Color.Black.copy(alpha = 60f / 255f),
+                                                1.0f to Color.Black.copy(alpha = 194f / 255f)
+                                            ),
+                                            startY = 0f,
+                                            endY = size.height
+                                        )
+                                        drawRect(
+                                            brush = expandedGradient,
+                                            topLeft = Offset.Zero,
+                                            size = size
+                                        )
+                                    } else {
+                                        val startYPos = size.height * 0.45f
+                                        val gradient = Brush.verticalGradient(
+                                            colorStops = arrayOf(
+                                                0.0f to Color.Transparent,
+                                                0.6f to bgColor.copy(alpha = 0.7f),
+                                                1.0f to bgColor.copy(alpha = 0.95f)
+                                            ),
+                                            startY = startYPos,
+                                            endY = size.height
+                                        )
 
-                                val startYPos = size.height * 0.45f
-                                val gradient = Brush.verticalGradient(
-                                    colorStops = arrayOf(
-                                        0.0f to Color.Transparent,
-                                        0.6f to bgColor.copy(alpha = 0.7f),
-                                        1.0f to bgColor.copy(alpha = 0.95f)
-                                    ),
-                                    startY = startYPos,
-                                    endY = size.height
-                                )
-
-                                drawRect(
-                                    brush = gradient,
-                                    topLeft = Offset(-2f, startYPos),
-                                    size = Size(size.width + 4f, (size.height - startYPos) + 4f)
-                                )
+                                        drawRect(
+                                            brush = gradient,
+                                            topLeft = Offset(-2f, startYPos),
+                                            size = Size(size.width + 4f, (size.height - startYPos) + 4f)
+                                        )
+                                    }
+                                }
                             },
                         placeholder = backgroundPainter,
                         error = backgroundPainter,
@@ -809,23 +873,80 @@ fun ContinueWatchingCard(
 
                 if (item.shufflePlayback) EpisodeShuffleBadge(Modifier.align(Alignment.TopStart))
 
-                // Content info at bottom
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(NuvioTheme.spacing.md)
-                ) {
-                    ContinueWatchingCardText(
-                        episodeStr = episodeStr,
-                        titleText = titleText,
-                        titleStyle = titleStyle,
-                        titleMarqueeActive = titleMarqueeActive,
-                        episodeTitle = episodeTitle
-                    )
+                // Content info at bottom: exact expanded-card Clearlogo (or bold white title fallback) in Home mode,
+                // without season/episode/time text overlaid on artwork.
+                if (showExpandedOverlay) {
+                    if (useExpandedBackdropArt) {
+                        val maxOverlayWidth = cardWidth * LeanbackCardExpandSpec.EXPANDED_LOGO_WIDTH_FRACTION
+                        val maxLogoHeight = imageHeight * LeanbackCardExpandSpec.EXPANDED_LOGO_HEIGHT_FRACTION
+                        val bottomPadding = if (progress != null) 14.dp else 8.dp
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(start = 10.dp, end = 10.dp, bottom = bottomPadding)
+                        ) {
+                            if (!expandedLogoUrl.isNullOrBlank()) {
+                                val logoWidthPx = remember(maxOverlayWidth, density) {
+                                    with(density) { maxOverlayWidth.roundToPx() }.coerceAtLeast(1)
+                                }
+                                val logoHeightPx = remember(maxLogoHeight, density) {
+                                    with(density) { maxLogoHeight.roundToPx() }.coerceAtLeast(1)
+                                }
+                                val logoRequest = remember(expandedLogoUrl, logoWidthPx, logoHeightPx) {
+                                    ImageRequest.Builder(context)
+                                        .data(expandedLogoUrl)
+                                        .crossfade(false)
+                                        .size(width = logoWidthPx, height = logoHeightPx)
+                                        .build()
+                                }
+                                AsyncImage(
+                                    model = logoRequest,
+                                    contentDescription = titleText,
+                                    modifier = Modifier
+                                        .widthIn(max = maxOverlayWidth)
+                                        .heightIn(max = maxLogoHeight),
+                                    alignment = Alignment.BottomStart,
+                                    contentScale = ContentScale.Fit,
+                                    onError = { logoLoadFailed = true }
+                                )
+                            } else if (titleText.isNotBlank()) {
+                                Text(
+                                    text = titleText,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        shadow = Shadow(
+                                            color = Color.Black.copy(alpha = 180f / 255f),
+                                            offset = Offset(0f, 1f),
+                                            blurRadius = 4f
+                                        )
+                                    ),
+                                    color = Color.White,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = maxOverlayWidth)
+                                )
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(NuvioTheme.spacing.md)
+                        ) {
+                            ContinueWatchingCardText(
+                                episodeStr = episodeStr,
+                                titleText = titleText,
+                                titleStyle = titleStyle,
+                                titleMarqueeActive = titleMarqueeActive,
+                                episodeTitle = episodeTitle
+                            )
+                        }
+                    }
                 }
 
-                // Remaining time badge
-                if (!hideAiredBadge) {
+                // Remaining time / status badge (hidden on Home expanded-backdrop cards)
+                if (!useExpandedBackdropArt && !hideAiredBadge) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)

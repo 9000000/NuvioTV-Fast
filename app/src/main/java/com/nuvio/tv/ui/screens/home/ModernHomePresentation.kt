@@ -20,6 +20,7 @@ internal data class ModernHomePresentationInput(
     val continueWatchingItems: List<ContinueWatchingItem>,
     val upcomingItems: List<ContinueWatchingItem>,
     val useLandscapePosters: Boolean,
+    val alwaysShowLandscapeClearlogo: Boolean = false,
     val continueWatchingCardStyle: ContinueWatchingCardStyle = ContinueWatchingCardStyle.CARD,
     val showCatalogTypeSuffix: Boolean,
     val showFullReleaseDate: Boolean,
@@ -43,7 +44,7 @@ internal fun buildModernHomePresentation(
     val strTypeMovie = localizedContext.getString(R.string.type_movie)
     val strTypeSeries = localizedContext.getString(R.string.type_series)
 
-    val isCwLandscape = input.continueWatchingCardStyle != ContinueWatchingCardStyle.POSTER || input.useLandscapePosters
+    val isCwLandscape = true
     val rows = buildList {
         val activeCatalogKeys = LinkedHashSet<String>()
         val activeCollectionKeys = LinkedHashSet<String>()
@@ -58,6 +59,7 @@ internal fun buildModernHomePresentation(
                     cache.continueWatchingAirsDateTemplate == strAirsDate &&
                     cache.continueWatchingUpcomingLabel == strUpcoming &&
                     cache.continueWatchingUseLandscapePosters == isCwLandscape &&
+                    cache.continueWatchingAlwaysShowLandscapeClearlogo == input.alwaysShowLandscapeClearlogo &&
                     cache.continueWatchingShowImdbRatings == input.showImdbRatings
             val continueWatchingRow = if (reuseContinueWatchingRow) {
                 checkNotNull(cache.continueWatchingRow)
@@ -70,6 +72,7 @@ internal fun buildModernHomePresentation(
                         buildContinueWatchingItem(
                             item = item,
                             useLandscapePosters = isCwLandscape,
+                            alwaysShowLandscapeClearlogo = input.alwaysShowLandscapeClearlogo,
                             showImdbRatings = input.showImdbRatings,
                             detailImdbRatingsVisibility = input.detailImdbRatingsVisibility,
                             airsDateTemplate = strAirsDate,
@@ -84,6 +87,7 @@ internal fun buildModernHomePresentation(
             cache.continueWatchingAirsDateTemplate = strAirsDate
             cache.continueWatchingUpcomingLabel = strUpcoming
             cache.continueWatchingUseLandscapePosters = isCwLandscape
+            cache.continueWatchingAlwaysShowLandscapeClearlogo = input.alwaysShowLandscapeClearlogo
             cache.continueWatchingShowImdbRatings = input.showImdbRatings
             cache.continueWatchingRow = continueWatchingRow
             add(continueWatchingRow)
@@ -100,6 +104,7 @@ internal fun buildModernHomePresentation(
                     cache.upcomingItems == input.upcomingItems &&
                     cache.upcomingTitle == strUpcomingSectionTitle &&
                     cache.upcomingUseLandscapePosters == isCwLandscape &&
+                    cache.upcomingAlwaysShowLandscapeClearlogo == input.alwaysShowLandscapeClearlogo &&
                     cache.upcomingShowImdbRatings == input.showImdbRatings
             val upcomingRow = if (reuseUpcomingRow) {
                 checkNotNull(cache.upcomingRow)
@@ -112,6 +117,7 @@ internal fun buildModernHomePresentation(
                         buildContinueWatchingItem(
                             item = item,
                             useLandscapePosters = isCwLandscape,
+                            alwaysShowLandscapeClearlogo = input.alwaysShowLandscapeClearlogo,
                             showImdbRatings = input.showImdbRatings,
                             detailImdbRatingsVisibility = input.detailImdbRatingsVisibility,
                             airsDateTemplate = strAirsDate,
@@ -124,6 +130,7 @@ internal fun buildModernHomePresentation(
             cache.upcomingItems = input.upcomingItems
             cache.upcomingTitle = strUpcomingSectionTitle
             cache.upcomingUseLandscapePosters = isCwLandscape
+            cache.upcomingAlwaysShowLandscapeClearlogo = input.alwaysShowLandscapeClearlogo
             cache.upcomingShowImdbRatings = input.showImdbRatings
             cache.upcomingRow = upcomingRow
             add(upcomingRow)

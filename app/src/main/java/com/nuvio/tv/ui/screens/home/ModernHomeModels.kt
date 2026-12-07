@@ -244,11 +244,13 @@ class ModernCarouselRowBuildCache {
     var continueWatchingAirsDateTemplate: String = ""
     var continueWatchingUpcomingLabel: String = ""
     var continueWatchingUseLandscapePosters: Boolean = false
+    var continueWatchingAlwaysShowLandscapeClearlogo: Boolean = false
     var continueWatchingShowImdbRatings: Boolean = true
     var continueWatchingRow: HeroCarouselRow? = null
     var upcomingItems: List<ContinueWatchingItem> = emptyList()
     var upcomingTitle: String = ""
     var upcomingUseLandscapePosters: Boolean = false
+    var upcomingAlwaysShowLandscapeClearlogo: Boolean = false
     var upcomingShowImdbRatings: Boolean = true
     var upcomingRow: HeroCarouselRow? = null
     internal val catalogRows = java.util.concurrent.ConcurrentHashMap<String, ModernCatalogRowBuildCacheEntry>()
@@ -290,7 +292,7 @@ internal fun ModernCarouselItem.catalogCardMetrics(
     val posterShape = when (payload) {
         is ModernPayload.Catalog -> metaPreview?.posterShape ?: PosterShape.POSTER
         is ModernPayload.CollectionFolder -> payload.posterShape
-        is ModernPayload.ContinueWatching -> PosterShape.POSTER
+        is ModernPayload.ContinueWatching -> PosterShape.LANDSCAPE
     }
 
     return when (posterShape) {
@@ -328,7 +330,7 @@ internal fun HeroCarouselRow.effectivePosterShape(useLandscapePosters: Boolean):
     return when (val payload = rep.payload) {
         is ModernPayload.Catalog -> rep.metaPreview?.posterShape ?: PosterShape.POSTER
         is ModernPayload.CollectionFolder -> payload.posterShape
-        is ModernPayload.ContinueWatching -> PosterShape.POSTER
+        is ModernPayload.ContinueWatching -> PosterShape.LANDSCAPE
     }
 }
 
@@ -418,6 +420,7 @@ internal fun cardImageMemoryCacheKey(
 internal fun buildContinueWatchingItem(
     item: ContinueWatchingItem,
     useLandscapePosters: Boolean,
+    alwaysShowLandscapeClearlogo: Boolean = false,
     showImdbRatings: Boolean,
     detailImdbRatingsVisibility: com.nuvio.tv.domain.model.DetailImdbRatingsVisibility =
         com.nuvio.tv.domain.model.DetailImdbRatingsVisibility.SHOW_ALL,
@@ -425,6 +428,9 @@ internal fun buildContinueWatchingItem(
     upcomingLabel: String,
     context: android.content.Context
 ): ModernCarouselItem {
+    val expandedArtwork = item.resolveExpandedBackdropArtwork(
+        alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo
+    )
     val secondaryHighlightText = when (item) {
         is ContinueWatchingItem.InProgress -> {
             val progress = item.progress
@@ -486,11 +492,7 @@ internal fun buildContinueWatchingItem(
                 genres = item.genres.asStable(),
                 poster = item.progress.poster,
                 backdrop = item.progress.backdrop,
-                imageUrl = if (useLandscapePosters) {
-                    item.customLandscapePoster ?: item.progress.backdrop ?: item.progress.poster
-                } else {
-                    item.progress.poster ?: item.progress.backdrop
-                },
+                imageUrl = expandedArtwork.imageUrl,
                 mdbListRatings = item.mdbListRatings
             )
         }
@@ -518,40 +520,13 @@ internal fun buildContinueWatchingItem(
                 genres = item.info.genres.asStable(),
                 poster = item.info.poster,
                 backdrop = item.info.backdrop,
-                imageUrl = if (useLandscapePosters) {
-                    item.customLandscapePoster ?: firstNonBlank(item.info.backdrop, item.info.poster, item.info.thumbnail)
-                } else {
-                    firstNonBlank(item.info.poster, item.info.backdrop, item.info.thumbnail)
-                },
+                imageUrl = expandedArtwork.imageUrl,
                 mdbListRatings = item.info.mdbListRatings
             )
         }
     }
 
-    val imageUrl = when (item) {
-        is ContinueWatchingItem.InProgress -> if (useLandscapePosters) {
-            item.customLandscapePoster ?: if (isSeriesType(item.progress.contentType)) {
-                firstNonBlank(item.episodeThumbnail, item.progress.backdrop, item.progress.poster)
-            } else {
-                firstNonBlank(item.progress.backdrop, item.progress.poster)
-            }
-        } else {
-            if (isSeriesType(item.progress.contentType)) {
-                firstNonBlank(heroPreview.poster, item.progress.poster, item.progress.backdrop)
-            } else {
-                firstNonBlank(item.progress.poster, item.progress.backdrop)
-            }
-        }
-        is ContinueWatchingItem.NextUp -> if (useLandscapePosters) {
-            item.customLandscapePoster ?: if (item.info.hasAired) {
-                firstNonBlank(item.info.thumbnail, item.info.backdrop, item.info.poster)
-            } else {
-                firstNonBlank(item.info.backdrop, item.info.thumbnail, item.info.poster)
-            }
-        } else {
-            firstNonBlank(item.info.poster, item.info.backdrop, item.info.thumbnail)
-        }
-    }
+    val imageUrl = expandedArtwork.imageUrl
 
     return ModernCarouselItem(
         key = continueWatchingItemKey(item),

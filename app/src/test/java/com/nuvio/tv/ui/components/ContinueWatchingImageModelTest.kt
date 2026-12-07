@@ -4,6 +4,7 @@ import com.nuvio.tv.domain.model.ContinueWatchingCardStyle
 import com.nuvio.tv.domain.model.WatchProgress
 import com.nuvio.tv.ui.screens.home.ContinueWatchingItem
 import com.nuvio.tv.ui.screens.home.NextUpInfo
+import com.nuvio.tv.ui.screens.home.resolveExpandedBackdropArtwork
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -257,5 +258,86 @@ class ContinueWatchingImageModelTest {
                 preferPosterArtwork = false
             )
         )
+    }
+
+    @Test
+    fun `expanded continue watching artwork prefers custom landscape poster over backdrop and ignores episode thumbnail`() {
+        val item = inProgress(
+            poster = "poster.jpg",
+            backdrop = "backdrop.jpg",
+            thumbnail = "thumb.jpg"
+        ).copy(
+            progress = inProgress().progress.copy(
+                poster = "poster.jpg",
+                backdrop = "backdrop.jpg",
+                logo = "logo.png"
+            ),
+            customLandscapePoster = "custom-landscape.jpg",
+            originalPoster = "raw-poster.jpg"
+        )
+
+        val resolved = item.resolveExpandedBackdropArtwork(alwaysShowLandscapeClearlogo = false)
+
+        assertEquals("custom-landscape.jpg", resolved.imageUrl)
+        assertEquals("backdrop.jpg", resolved.fallbackUrl)
+        assertEquals("logo.png", resolved.logoUrl)
+        assertTrue(resolved.usesLandscapePosterArt)
+        assertFalse(resolved.showOverlay)
+    }
+
+    @Test
+    fun `expanded continue watching artwork uses backdrop with clearlogo overlay when override is on or no custom landscape`() {
+        val itemWithCustom = nextUp(
+            poster = "poster.jpg",
+            backdrop = "backdrop.jpg",
+            thumbnail = "thumb.jpg"
+        ).copy(
+            info = nextUp().info.copy(
+                poster = "poster.jpg",
+                backdrop = "backdrop.jpg",
+                logo = "logo.png",
+                thumbnail = "thumb.jpg"
+            ),
+            customLandscapePoster = "custom-landscape.jpg"
+        )
+
+        val overrideOn = itemWithCustom.resolveExpandedBackdropArtwork(alwaysShowLandscapeClearlogo = true)
+        assertEquals("backdrop.jpg", overrideOn.imageUrl)
+        assertEquals("poster.jpg", overrideOn.fallbackUrl)
+        assertEquals("logo.png", overrideOn.logoUrl)
+        assertFalse(overrideOn.usesLandscapePosterArt)
+        assertTrue(overrideOn.showOverlay)
+
+        val withoutCustom = itemWithCustom.copy(customLandscapePoster = null)
+            .resolveExpandedBackdropArtwork(alwaysShowLandscapeClearlogo = false)
+        assertEquals("backdrop.jpg", withoutCustom.imageUrl)
+        assertTrue(withoutCustom.showOverlay)
+    }
+
+    @Test
+    fun `expanded continue watching artwork falls back to poster and skips broken urls without ever using episode thumbnail`() {
+        brokenImageUrls.add("backdrop.jpg")
+        val inProgressItem = inProgress(
+            poster = "poster.jpg",
+            backdrop = "backdrop.jpg",
+            thumbnail = "thumb.jpg"
+        )
+        val inProgressResolved = inProgressItem.resolveExpandedBackdropArtwork(
+            alwaysShowLandscapeClearlogo = false,
+            brokenUrls = brokenImageUrls
+        )
+        assertEquals("poster.jpg", inProgressResolved.imageUrl)
+        assertTrue(inProgressResolved.showOverlay)
+
+        val thumbnailOnlyUpcoming = nextUp(
+            poster = null,
+            backdrop = null,
+            thumbnail = "thumb.jpg",
+            hasAired = false
+        )
+        val upcomingResolved = thumbnailOnlyUpcoming.resolveExpandedBackdropArtwork(
+            alwaysShowLandscapeClearlogo = false
+        )
+        assertNull(upcomingResolved.imageUrl)
     }
 }

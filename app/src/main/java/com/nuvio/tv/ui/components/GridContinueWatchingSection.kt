@@ -70,7 +70,9 @@ fun GridContinueWatchingSection(
     cardStyle: ContinueWatchingCardStyle = ContinueWatchingCardStyle.CARD,
     cornerRadius: Dp = NuvioTheme.radii.md,
     posterCardWidth: Dp? = null,
-    posterCardHeight: Dp? = null
+    posterCardHeight: Dp? = null,
+    useExpandedBackdropArt: Boolean = false,
+    alwaysShowLandscapeClearlogo: Boolean = LocalAlwaysBackdropWithLogo.current
 ) {
     if (items.isEmpty()) return
 
@@ -157,9 +159,11 @@ fun GridContinueWatchingSection(
                     onLongPress = stableOnLongPress,
                     blurUnwatchedEpisodes = blurUnwatchedEpisodes,
                     useEpisodeThumbnails = useEpisodeThumbnails,
-                    cardStyle = cardStyle,
+                    cardStyle = if (useExpandedBackdropArt) ContinueWatchingCardStyle.CARD else cardStyle,
                     cornerRadius = cornerRadius,
                     isFocused = isCardFocused,
+                    useExpandedBackdropArt = useExpandedBackdropArt,
+                    alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
                     modifier = focusModifier
                         .then(
                             if (index == 0 && openSidebar != null) {

@@ -115,6 +115,30 @@ val ContinueWatchingItem.shuffleFocusKey: String?
         is ContinueWatchingItem.NextUp -> "cw_shuffle_${info.contentId}"
     }
 
+internal fun ContinueWatchingItem.resolveExpandedBackdropArtwork(
+    alwaysShowLandscapeClearlogo: Boolean,
+    brokenUrls: Set<String> = emptySet()
+): com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec.ContinueWatchingExpandedArtwork = when (this) {
+    is ContinueWatchingItem.InProgress -> com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec.resolveContinueWatchingExpandedArtwork(
+        posterUrl = progress.poster,
+        backdropUrl = progress.backdrop,
+        landscapePosterUrl = customLandscapePoster,
+        rawPosterFallbackUrl = originalPoster,
+        logoUrl = progress.logo,
+        alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
+        brokenUrls = brokenUrls
+    )
+    is ContinueWatchingItem.NextUp -> com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec.resolveContinueWatchingExpandedArtwork(
+        posterUrl = info.poster,
+        backdropUrl = info.backdrop,
+        landscapePosterUrl = customLandscapePoster,
+        rawPosterFallbackUrl = originalPoster,
+        logoUrl = info.logo,
+        alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
+        brokenUrls = brokenUrls
+    )
+}
+
 fun ContinueWatchingClickAction.opensDetails(item: ContinueWatchingItem): Boolean = when (this) {
     ContinueWatchingClickAction.STREAM -> false
     ContinueWatchingClickAction.DETAILS -> true

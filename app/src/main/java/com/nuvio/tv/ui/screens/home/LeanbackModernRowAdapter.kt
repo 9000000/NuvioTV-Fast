@@ -126,6 +126,11 @@ class LeanbackCardViewHolder(
     private var boundBackdropUrl: String? = null
     private var boundLogoUrl: String? = null
     private var logoLoadFailed: Boolean = false
+    private var isStaticCwOverlayActive: Boolean = false
+    private var defaultLogoBottomMarginPx: Int =
+        (expandedLogoImage?.layoutParams as? FrameLayout.LayoutParams)?.bottomMargin ?: 0
+    private var defaultTitleFallbackBottomMarginPx: Int =
+        (expandedTitleFallback?.layoutParams as? FrameLayout.LayoutParams)?.bottomMargin ?: 0
     private var trailerFirstFrameRendered: Boolean = false
     private var activeTrailerOwnerKey: String? = null
     private var lastBoundCardWidthPx: Int = 0
@@ -374,7 +379,9 @@ class LeanbackCardViewHolder(
         showOverlay: Boolean,
         logoUrl: String?,
         expandedWidthPx: Int,
-        cardHeightPx: Int
+        cardHeightPx: Int,
+        bottomOffsetPx: Int = 0,
+        requireExpandedState: Boolean = true
     ) {
         val grad = expandedGradientView
         val logoView = expandedLogoImage
@@ -391,10 +398,12 @@ class LeanbackCardViewHolder(
             fallbackTitle?.visibility = View.GONE
             val logoH = (cardHeightPx * LeanbackCardExpandSpec.EXPANDED_LOGO_HEIGHT_FRACTION).toInt().coerceAtLeast(1)
             val logoW = (expandedWidthPx * LeanbackCardExpandSpec.EXPANDED_LOGO_WIDTH_FRACTION).toInt().coerceAtLeast(1)
+            val targetBottomMargin = defaultLogoBottomMarginPx + bottomOffsetPx
             val lp = logoView.layoutParams as? FrameLayout.LayoutParams
-            if (lp != null && (lp.width != logoW || lp.height != logoH)) {
+            if (lp != null && (lp.width != logoW || lp.height != logoH || lp.bottomMargin != targetBottomMargin)) {
                 lp.width = logoW
                 lp.height = logoH
+                lp.bottomMargin = targetBottomMargin
                 logoView.layoutParams = lp
             }
             logoView.visibility = View.VISIBLE
@@ -407,7 +416,10 @@ class LeanbackCardViewHolder(
                     imageUrl = logoUrl,
                     widthPx = logoW,
                     heightPx = logoH,
-                    isStillBound = { currentItem?.key == boundKey && isBackdropExpanded },
+                    isStillBound = {
+                        currentItem?.key == boundKey &&
+                            if (requireExpandedState) isBackdropExpanded else isStaticCwOverlayActive
+                    },
                     onCacheHit = {
                         logoView.visibility = View.VISIBLE
                         fallbackTitle?.visibility = View.GONE
@@ -419,7 +431,16 @@ class LeanbackCardViewHolder(
                     onAsyncError = {
                         logoLoadFailed = true
                         logoView.visibility = View.GONE
-                        if (isBackdropExpanded && currentItem?.key == boundKey) {
+                        val stillActive = if (requireExpandedState) isBackdropExpanded else isStaticCwOverlayActive
+                        if (stillActive && currentItem?.key == boundKey) {
+                            val titleTargetBottomMargin = defaultTitleFallbackBottomMarginPx + bottomOffsetPx
+                            val titleLp = fallbackTitle?.layoutParams as? FrameLayout.LayoutParams
+                            val maxW = (expandedWidthPx * LeanbackCardExpandSpec.EXPANDED_LOGO_WIDTH_FRACTION).toInt().coerceAtLeast(1)
+                            if (titleLp != null && (titleLp.width != maxW || titleLp.bottomMargin != titleTargetBottomMargin)) {
+                                titleLp.width = maxW
+                                titleLp.bottomMargin = titleTargetBottomMargin
+                                fallbackTitle.layoutParams = titleLp
+                            }
                             fallbackTitle?.text = item.title
                             fallbackTitle?.visibility = if (item.title.isNotBlank()) View.VISIBLE else View.GONE
                         }
@@ -430,9 +451,11 @@ class LeanbackCardViewHolder(
             logoView?.visibility = View.GONE
             if (fallbackTitle != null && item.title.isNotBlank()) {
                 val maxW = (expandedWidthPx * LeanbackCardExpandSpec.EXPANDED_LOGO_WIDTH_FRACTION).toInt().coerceAtLeast(1)
-                val lp = fallbackTitle.layoutParams
-                if (lp != null && lp.width != maxW) {
+                val targetBottomMargin = defaultTitleFallbackBottomMarginPx + bottomOffsetPx
+                val lp = fallbackTitle.layoutParams as? FrameLayout.LayoutParams
+                if (lp != null && (lp.width != maxW || lp.bottomMargin != targetBottomMargin)) {
                     lp.width = maxW
+                    lp.bottomMargin = targetBottomMargin
                     fallbackTitle.layoutParams = lp
                 }
                 fallbackTitle.text = item.title
@@ -675,6 +698,7 @@ class LeanbackCardViewHolder(
         boundBackdropUrl = null
         boundLogoUrl = null
         logoLoadFailed = false
+        isStaticCwOverlayActive = false
         backdropImage?.let {
             it.animate().cancel()
             it.setImageDrawable(null)
@@ -854,12 +878,58 @@ class LeanbackCardViewHolder(
         cornerRadiusPx: Float,
         showLabels: Boolean
     ) {
-        val rawCandidateUrl = item.imageUrl ?: item.heroPreview.poster ?: item.heroPreview.backdrop
+        val cwPayload = item.payload as? ModernPayload.ContinueWatching
+        val cwEnriched = cwPayload?.item?.contentId()?.let { adapter.enrichedPreviewsProvider()[it] }
+        val cwArtwork = cwPayload?.item?.let { cwItem ->
+            val baseArtwork = cwItem.resolveExpandedBackdropArtwork(
+                alwaysShowLandscapeClearlogo = adapter.alwaysShowLandscapeClearlogo
+            )
+            if (cwEnriched != null) {
+                val enrichedLandscape = cwEnriched.landscapePoster
+                    ?: when (cwItem) {
+                        is ContinueWatchingItem.InProgress -> cwItem.customLandscapePoster
+                        is ContinueWatchingItem.NextUp -> cwItem.customLandscapePoster
+                    }
+                val enrichedBackdrop = cwEnriched.backdropUrl?.takeIf { it.isNotBlank() && !it.isPlaceholder() }
+                    ?: when (cwItem) {
+                        is ContinueWatchingItem.InProgress -> cwItem.progress.backdrop
+                        is ContinueWatchingItem.NextUp -> cwItem.info.backdrop
+                    }
+                val enrichedLogo = cwEnriched.logo?.takeIf { it.isNotBlank() && !it.isPlaceholder() }
+                    ?: baseArtwork.logoUrl
+                val rawPoster = when (cwItem) {
+                    is ContinueWatchingItem.InProgress -> cwItem.originalPoster
+                    is ContinueWatchingItem.NextUp -> cwItem.originalPoster
+                }
+                val poster = when (cwItem) {
+                    is ContinueWatchingItem.InProgress -> cwItem.progress.poster
+                    is ContinueWatchingItem.NextUp -> cwItem.info.poster
+                }
+                LeanbackCardExpandSpec.resolveContinueWatchingExpandedArtwork(
+                    posterUrl = poster,
+                    backdropUrl = enrichedBackdrop,
+                    landscapePosterUrl = enrichedLandscape,
+                    rawPosterFallbackUrl = rawPoster,
+                    logoUrl = enrichedLogo,
+                    alwaysShowLandscapeClearlogo = adapter.alwaysShowLandscapeClearlogo
+                )
+            } else {
+                baseArtwork
+            }
+        }
+        val rawCandidateUrl = if (cwPayload != null) {
+            cwArtwork?.imageUrl
+        } else {
+            item.imageUrl ?: item.heroPreview.poster ?: item.heroPreview.backdrop
+        }
         val hasLoadableImage = !rawCandidateUrl.isNullOrBlank() && !rawCandidateUrl.trim().isPlaceholder()
         val imageUrl = if (hasLoadableImage) rawCandidateUrl else null
-        val fallbackUrl = item.metaPreview?.rawPosterUrl?.takeIf { !it.isBlank() && !it.trim().isPlaceholder() }
-        val cwPayload = item.payload as? ModernPayload.ContinueWatching
-        val shouldBlur = adapter.blurUnwatchedEpisodes && cwPayload?.item is ContinueWatchingItem.NextUp
+        val fallbackUrl = if (cwPayload != null) {
+            cwArtwork?.fallbackUrl
+        } else {
+            item.metaPreview?.rawPosterUrl?.takeIf { !it.isBlank() && !it.trim().isPlaceholder() }
+        }
+        val shouldBlur = false
         val colorCacheKey = imageUrl ?: item.key
         val wPx = cardWidthPx.coerceAtLeast(1)
         val hPx = cardHeightPx.coerceAtLeast(1)
@@ -965,6 +1035,36 @@ class LeanbackCardViewHolder(
             progressBar.progress = pct.coerceIn(0, 100)
         } else {
             progressBar?.visibility = View.GONE
+        }
+
+        // Static expanded-style Clearlogo & episode badge overlay for Home Continue Watching / Upcoming cards
+        if (cwPayload != null && cwArtwork != null) {
+            if (previousKey != item.key) {
+                logoLoadFailed = false
+                boundLogoUrl = null
+                logoDisposable?.dispose()
+                logoDisposable = null
+                expandedLogoImage?.setImageDrawable(null)
+            }
+            isStaticCwOverlayActive = cwArtwork.showOverlay
+            val progressOffsetPx = if (progressItem != null) {
+                (progressBarHeightPx + TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 5f, root.resources.displayMetrics)).toInt()
+            } else {
+                0
+            }
+            updateExpandedOverlayVisibility(
+                item = item,
+                showOverlay = cwArtwork.showOverlay,
+                logoUrl = cwArtwork.logoUrl ?: item.heroPreview.logo,
+                expandedWidthPx = wPx,
+                cardHeightPx = hPx,
+                bottomOffsetPx = progressOffsetPx,
+                requireExpandedState = false
+            )
+        } else {
+            if (isStaticCwOverlayActive && !shouldStayExpanded) {
+                hideExpandedVisuals()
+            }
         }
 
         // Image loading via unified LeanbackArtworkLoader (matches CustomPoster FALLBACK_URL_KEY fast-path)
@@ -1111,6 +1211,7 @@ class LeanbackCardViewHolder(
         emojiCoverView?.visibility = View.GONE
         fallbackTitleText?.visibility = View.GONE
         progressBar?.visibility = View.GONE
+        isStaticCwOverlayActive = false
         imageDisposable?.dispose()
         imageDisposable = null
         currentItem = null
@@ -1453,14 +1554,17 @@ class LeanbackRowAdapter(
 
     private fun hasSameCardVisuals(a: ModernCarouselItem, b: ModernCarouselItem): Boolean {
         if (a === b) return true
-        if (a.key != b.key || a.title != b.title || a.imageUrl != b.imageUrl) return false
-        if (a.heroPreview.poster != b.heroPreview.poster || a.heroPreview.backdrop != b.heroPreview.backdrop) return false
+        if (a.key != b.key || a.title != b.title || a.subtitle != b.subtitle || a.imageUrl != b.imageUrl) return false
+        if (a.heroPreview.poster != b.heroPreview.poster ||
+            a.heroPreview.backdrop != b.heroPreview.backdrop ||
+            a.heroPreview.logo != b.heroPreview.logo ||
+            a.heroPreview.secondaryHighlightText != b.heroPreview.secondaryHighlightText
+        ) return false
         if (a.metaPreview?.rawPosterUrl != b.metaPreview?.rawPosterUrl) return false
-        val cwA = (a.payload as? ModernPayload.ContinueWatching)?.item as? ContinueWatchingItem.InProgress
-        val cwB = (b.payload as? ModernPayload.ContinueWatching)?.item as? ContinueWatchingItem.InProgress
-        return cwA?.progress?.progressPercent == cwB?.progress?.progressPercent &&
-            cwA?.progress?.position == cwB?.progress?.position &&
-            cwA?.progress?.duration == cwB?.progress?.duration
+        val cwA = (a.payload as? ModernPayload.ContinueWatching)?.item
+        val cwB = (b.payload as? ModernPayload.ContinueWatching)?.item
+        if (cwA != cwB) return false
+        return true
     }
 
     private fun itemsMatchVisuals(a: List<ModernCarouselItem>, b: List<ModernCarouselItem>, count: Int): Boolean {
@@ -1957,20 +2061,36 @@ class LeanbackRowAdapter(
         val nextItem = items.getOrNull(index) ?: return
         val wPx = cardWidthPx.coerceAtLeast(1)
         val hPx = cardHeightPx.coerceAtLeast(1)
-        val nextUrl = nextItem.imageUrl ?: nextItem.heroPreview.poster ?: nextItem.heroPreview.backdrop
         val cwPayload = nextItem.payload as? ModernPayload.ContinueWatching
-        val shouldBlur = blurUnwatchedEpisodes && cwPayload?.item is ContinueWatchingItem.NextUp
+        val cwArtwork = cwPayload?.item?.resolveExpandedBackdropArtwork(alwaysShowLandscapeClearlogo)
+        val nextUrl = if (cwPayload != null) {
+            cwArtwork?.imageUrl
+        } else {
+            nextItem.imageUrl ?: nextItem.heroPreview.poster ?: nextItem.heroPreview.backdrop
+        }
         LeanbackArtworkLoader.prefetch(
             context = context,
             imageLoader = imageLoader,
             imageUrl = nextUrl,
-            fallbackUrl = nextItem.metaPreview?.rawPosterUrl,
+            fallbackUrl = if (cwPayload != null) cwArtwork?.fallbackUrl else nextItem.metaPreview?.rawPosterUrl,
             widthPx = wPx,
             heightPx = hPx,
-            blurred = shouldBlur,
+            blurred = false,
             isCollectionCover = nextItem.payload is ModernPayload.CollectionFolder,
             prefetchedKeysTracker = prefetchedKeys
         )
+        if (cwArtwork != null && cwArtwork.showOverlay && !cwArtwork.logoUrl.isNullOrBlank()) {
+            val logoW = (wPx * LeanbackCardExpandSpec.EXPANDED_LOGO_WIDTH_FRACTION).toInt().coerceAtLeast(1)
+            val logoH = (hPx * LeanbackCardExpandSpec.EXPANDED_LOGO_HEIGHT_FRACTION).toInt().coerceAtLeast(1)
+            LeanbackArtworkLoader.prefetch(
+                context = context,
+                imageLoader = imageLoader,
+                imageUrl = cwArtwork.logoUrl,
+                widthPx = logoW,
+                heightPx = logoH,
+                prefetchedKeysTracker = prefetchedKeys
+            )
+        }
     }
 
     private fun prefetchRowIndices(

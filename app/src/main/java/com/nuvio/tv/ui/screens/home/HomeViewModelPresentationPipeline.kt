@@ -347,6 +347,7 @@ internal fun HomeViewModel.observeModernHomePresentationPipeline() {
                     continueWatchingItems = overlay.continueWatchingItems,
                     upcomingItems = overlay.upcomingItems,
                     useLandscapePosters = state.modernLandscapePostersEnabled,
+                    alwaysShowLandscapeClearlogo = state.alwaysShowLandscapeClearlogo,
                     continueWatchingCardStyle = state.continueWatchingCardStyle,
                     showCatalogTypeSuffix = state.catalogTypeSuffixEnabled,
                     showFullReleaseDate = state.showFullReleaseDate,
@@ -408,6 +409,7 @@ private fun hasSameModernPresentationStructure(
         old.continueWatchingItems != new.continueWatchingItems ||
         old.upcomingItems != new.upcomingItems ||
         old.useLandscapePosters != new.useLandscapePosters ||
+        old.alwaysShowLandscapeClearlogo != new.alwaysShowLandscapeClearlogo ||
         old.continueWatchingCardStyle != new.continueWatchingCardStyle ||
         old.showCatalogTypeSuffix != new.showCatalogTypeSuffix ||
         old.showFullReleaseDate != new.showFullReleaseDate ||
