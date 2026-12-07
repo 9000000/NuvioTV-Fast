@@ -96,6 +96,7 @@ sealed class ContinueWatchingItem {
         val contentLanguage: String? = null,
         override val shufflePlayback: Boolean = false,
         val originalPoster: String? = null,
+        val landscapePoster: String? = null,
         val customLandscapePoster: String? = null,
         val mdbListRatings: com.nuvio.tv.domain.model.MDBListRatings? = null
     ) : ContinueWatchingItem()
@@ -105,6 +106,7 @@ sealed class ContinueWatchingItem {
         val info: NextUpInfo,
         override val shufflePlayback: Boolean = false,
         val originalPoster: String? = null,
+        val landscapePoster: String? = null,
         val customLandscapePoster: String? = null
     ) : ContinueWatchingItem()
 }
@@ -122,7 +124,7 @@ internal fun ContinueWatchingItem.resolveExpandedBackdropArtwork(
     is ContinueWatchingItem.InProgress -> com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec.resolveContinueWatchingExpandedArtwork(
         posterUrl = progress.poster,
         backdropUrl = progress.backdrop,
-        landscapePosterUrl = customLandscapePoster,
+        landscapePosterUrl = customLandscapePoster ?: landscapePoster,
         rawPosterFallbackUrl = originalPoster,
         logoUrl = progress.logo,
         alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
@@ -131,7 +133,7 @@ internal fun ContinueWatchingItem.resolveExpandedBackdropArtwork(
     is ContinueWatchingItem.NextUp -> com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec.resolveContinueWatchingExpandedArtwork(
         posterUrl = info.poster,
         backdropUrl = info.backdrop,
-        landscapePosterUrl = customLandscapePoster,
+        landscapePosterUrl = customLandscapePoster ?: landscapePoster,
         rawPosterFallbackUrl = originalPoster,
         logoUrl = info.logo,
         alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,

@@ -887,8 +887,8 @@ class LeanbackCardViewHolder(
             if (cwEnriched != null) {
                 val enrichedLandscape = cwEnriched.landscapePoster
                     ?: when (cwItem) {
-                        is ContinueWatchingItem.InProgress -> cwItem.customLandscapePoster
-                        is ContinueWatchingItem.NextUp -> cwItem.customLandscapePoster
+                        is ContinueWatchingItem.InProgress -> cwItem.customLandscapePoster ?: cwItem.landscapePoster
+                        is ContinueWatchingItem.NextUp -> cwItem.customLandscapePoster ?: cwItem.landscapePoster
                     }
                 val enrichedBackdrop = cwEnriched.backdropUrl?.takeIf { it.isNotBlank() && !it.isPlaceholder() }
                     ?: when (cwItem) {

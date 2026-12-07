@@ -292,7 +292,7 @@ internal fun ModernCarouselItem.catalogCardMetrics(
     val posterShape = when (payload) {
         is ModernPayload.Catalog -> metaPreview?.posterShape ?: PosterShape.POSTER
         is ModernPayload.CollectionFolder -> payload.posterShape
-        is ModernPayload.ContinueWatching -> PosterShape.LANDSCAPE
+        is ModernPayload.ContinueWatching -> PosterShape.POSTER
     }
 
     return when (posterShape) {
@@ -330,7 +330,7 @@ internal fun HeroCarouselRow.effectivePosterShape(useLandscapePosters: Boolean):
     return when (val payload = rep.payload) {
         is ModernPayload.Catalog -> rep.metaPreview?.posterShape ?: PosterShape.POSTER
         is ModernPayload.CollectionFolder -> payload.posterShape
-        is ModernPayload.ContinueWatching -> PosterShape.LANDSCAPE
+        is ModernPayload.ContinueWatching -> PosterShape.POSTER
     }
 }
 

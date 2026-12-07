@@ -1,6 +1,12 @@
 package com.nuvio.tv.ui.components
 
+import com.nuvio.tv.core.poster.CustomPosterScreen
+import com.nuvio.tv.core.poster.withHomeLandscapePosters
+import com.nuvio.tv.domain.model.CatalogRow
+import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.ContinueWatchingCardStyle
+import com.nuvio.tv.domain.model.MetaPreview
+import com.nuvio.tv.domain.model.PosterShape
 import com.nuvio.tv.domain.model.WatchProgress
 import com.nuvio.tv.ui.screens.home.ContinueWatchingItem
 import com.nuvio.tv.ui.screens.home.NextUpInfo
@@ -339,5 +345,58 @@ class ContinueWatchingImageModelTest {
             alwaysShowLandscapeClearlogo = false
         )
         assertNull(upcomingResolved.imageUrl)
+    }
+
+    @Test
+    fun `continue watching inherits addon and catalog landscapePoster and suppresses clearlogo overlay`() {
+        val cwItem = inProgress(
+            poster = "poster.jpg",
+            backdrop = "tmdb-backdrop.jpg",
+            thumbnail = "thumb.jpg"
+        ).copy(
+            progress = inProgress().progress.copy(
+                contentId = "tt123456",
+                poster = "poster.jpg",
+                backdrop = "tmdb-backdrop.jpg",
+                logo = "clearlogo.png"
+            )
+        )
+        val catalogRow = CatalogRow(
+            addonId = "addon1",
+            addonName = "Addon",
+            addonBaseUrl = "https://addon.example",
+            catalogId = "cat1",
+            catalogName = "Trending",
+            type = ContentType.MOVIE,
+            items = listOf(
+                MetaPreview(
+                    id = "tmdb:999",
+                    imdbId = "tt123456",
+                    type = ContentType.MOVIE,
+                    name = "Ramayana",
+                    poster = "poster.jpg",
+                    posterShape = PosterShape.POSTER,
+                    background = "tmdb-backdrop.jpg",
+                    logo = "clearlogo.png",
+                    description = null,
+                    releaseInfo = "2026",
+                    imdbRating = null,
+                    genres = emptyList(),
+                    landscapePoster = "https://addon.example/ramayana-landscape-title.jpg"
+                )
+            )
+        )
+
+        val enriched = listOf(cwItem).withHomeLandscapePosters(
+            catalogRows = listOf(catalogRow),
+            customPosterPattern = "",
+            enabledScreens = CustomPosterScreen.ALL
+        ).single()
+
+        val resolved = enriched.resolveExpandedBackdropArtwork(alwaysShowLandscapeClearlogo = false)
+        assertEquals("https://addon.example/ramayana-landscape-title.jpg", resolved.imageUrl)
+        assertEquals("tmdb-backdrop.jpg", resolved.fallbackUrl)
+        assertTrue(resolved.usesLandscapePosterArt)
+        assertFalse(resolved.showOverlay)
     }
 }

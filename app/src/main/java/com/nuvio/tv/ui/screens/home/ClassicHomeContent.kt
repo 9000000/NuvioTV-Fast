@@ -74,6 +74,7 @@ import com.nuvio.tv.ui.components.CollectionRowSection
 import com.nuvio.tv.ui.components.ContinueWatchingSection
 import com.nuvio.tv.ui.components.LocalLandscapePosterMode
 import com.nuvio.tv.core.poster.withCustomPosterUrls
+import com.nuvio.tv.core.poster.withHomeLandscapePosters
 import com.nuvio.tv.domain.model.ContinueWatchingCardStyle
 import com.nuvio.tv.ui.components.HeroCarousel
 import com.nuvio.tv.ui.components.HeroCarouselBackdrop
@@ -878,11 +879,14 @@ fun ClassicHomeContent(
                 ContinueWatchingSection(
                     items = remember(
                         uiState.continueWatchingItems,
+                        uiState.catalogRows,
                         uiState.customPosterUrlPattern,
                         uiState.customPosterEnabledScreens,
                     ) {
-                        uiState.continueWatchingItems.withCustomPosterUrls(
-                            com.nuvio.tv.core.poster.patternForScreen(uiState.customPosterUrlPattern, com.nuvio.tv.core.poster.CustomPosterScreen.CONTINUE_WATCHING, uiState.customPosterEnabledScreens)
+                        uiState.continueWatchingItems.withHomeLandscapePosters(
+                            catalogRows = uiState.catalogRows,
+                            customPosterPattern = uiState.customPosterUrlPattern,
+                            enabledScreens = uiState.customPosterEnabledScreens
                         )
                     },
                     onItemClick = { item ->
@@ -970,11 +974,14 @@ fun ClassicHomeContent(
                 ContinueWatchingSection(
                     items = remember(
                         uiState.upcomingItems,
+                        uiState.catalogRows,
                         uiState.customPosterUrlPattern,
                         uiState.customPosterEnabledScreens,
                     ) {
-                        uiState.upcomingItems.withCustomPosterUrls(
-                            com.nuvio.tv.core.poster.patternForScreen(uiState.customPosterUrlPattern, com.nuvio.tv.core.poster.CustomPosterScreen.CONTINUE_WATCHING, uiState.customPosterEnabledScreens)
+                        uiState.upcomingItems.withHomeLandscapePosters(
+                            catalogRows = uiState.catalogRows,
+                            customPosterPattern = uiState.customPosterUrlPattern,
+                            enabledScreens = uiState.customPosterEnabledScreens
                         )
                     },
                     title = stringResource(R.string.upcoming_section_title),

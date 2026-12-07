@@ -221,6 +221,60 @@ fun List<com.nuvio.tv.ui.screens.home.ContinueWatchingItem>.withCustomPosterUrls
 }
 
 /**
+ * Resolves Continue Watching / Upcoming landscape poster artwork so it matches Home catalog
+ * expanded backdrop artwork:
+ * 1. Applies the Continue Watching custom poster pattern (falling back to the Home pattern if CW
+ *    is not enabled separately so Home catalog and Continue Watching stay visually consistent).
+ * 2. Inherits `landscapePoster` from matching items already present in [catalogRows] (by `id` or
+ *    `imdbId`) when the Continue Watching item doesn't already have one.
+ */
+fun List<com.nuvio.tv.ui.screens.home.ContinueWatchingItem>.withHomeLandscapePosters(
+    catalogRows: List<com.nuvio.tv.domain.model.CatalogRow>,
+    customPosterPattern: String,
+    enabledScreens: Set<CustomPosterScreen>
+): List<com.nuvio.tv.ui.screens.home.ContinueWatchingItem> {
+    if (isEmpty()) return this
+    val cwPattern = patternForScreen(customPosterPattern, CustomPosterScreen.CONTINUE_WATCHING, enabledScreens)
+        .ifBlank { patternForScreen(customPosterPattern, CustomPosterScreen.HOME, enabledScreens) }
+    val withCustom = if (cwPattern.isNotBlank()) withCustomPosterUrls(cwPattern) else this
+
+    val homePattern = patternForScreen(customPosterPattern, CustomPosterScreen.HOME, enabledScreens)
+    val catalogLandscapeById = LinkedHashMap<String, String>()
+    for (row in catalogRows) {
+        for (meta in row.items) {
+            val resolvedMeta = if (homePattern.isNotBlank()) meta.withCustomPosterUrl(homePattern) else meta
+            val lp = resolvedMeta.landscapePoster?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            catalogLandscapeById.putIfAbsent(meta.id, lp)
+            meta.imdbId?.trim()?.takeIf { it.isNotEmpty() }?.let { imdb ->
+                catalogLandscapeById.putIfAbsent(imdb, lp)
+            }
+        }
+    }
+    if (catalogLandscapeById.isEmpty()) return withCustom
+
+    return withCustom.map { item ->
+        when (item) {
+            is com.nuvio.tv.ui.screens.home.ContinueWatchingItem.InProgress -> {
+                if (!item.customLandscapePoster.isNullOrBlank() || !item.landscapePoster.isNullOrBlank()) {
+                    item
+                } else {
+                    val inherited = catalogLandscapeById[item.progress.contentId]
+                    if (inherited != null) item.copy(landscapePoster = inherited) else item
+                }
+            }
+            is com.nuvio.tv.ui.screens.home.ContinueWatchingItem.NextUp -> {
+                if (!item.customLandscapePoster.isNullOrBlank() || !item.landscapePoster.isNullOrBlank()) {
+                    item
+                } else {
+                    val inherited = catalogLandscapeById[item.info.contentId]
+                    if (inherited != null) item.copy(landscapePoster = inherited) else item
+                }
+            }
+        }
+    }
+}
+
+/**
  * Applies a custom poster URL pattern to [WatchProgress] for Android TV Watch Next / channel art.
  *
  * When the pattern includes `{shape}`, the landscape URL is written to [WatchProgress.backdrop]
