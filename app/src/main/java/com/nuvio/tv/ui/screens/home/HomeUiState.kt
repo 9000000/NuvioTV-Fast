@@ -117,28 +117,35 @@ val ContinueWatchingItem.shuffleFocusKey: String?
         is ContinueWatchingItem.NextUp -> "cw_shuffle_${info.contentId}"
     }
 
+internal val ContinueWatchingItem.logoUrl: String?
+    get() = when (this) {
+        is ContinueWatchingItem.InProgress -> progress.logo
+        is ContinueWatchingItem.NextUp -> info.logo
+    }?.trim()?.takeIf { it.isNotEmpty() }
+
 internal fun ContinueWatchingItem.resolveExpandedBackdropArtwork(
     alwaysShowLandscapeClearlogo: Boolean,
     brokenUrls: Set<String> = emptySet()
-): com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec.ContinueWatchingExpandedArtwork = when (this) {
-    is ContinueWatchingItem.InProgress -> com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec.resolveContinueWatchingExpandedArtwork(
-        posterUrl = progress.poster,
-        backdropUrl = progress.backdrop,
-        landscapePosterUrl = customLandscapePoster ?: landscapePoster,
-        rawPosterFallbackUrl = originalPoster,
-        logoUrl = progress.logo,
-        alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
-        brokenUrls = brokenUrls
-    )
-    is ContinueWatchingItem.NextUp -> com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec.resolveContinueWatchingExpandedArtwork(
-        posterUrl = info.poster,
-        backdropUrl = info.backdrop,
-        landscapePosterUrl = customLandscapePoster ?: landscapePoster,
-        rawPosterFallbackUrl = originalPoster,
-        logoUrl = info.logo,
-        alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
-        brokenUrls = brokenUrls
-    )
+): com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec.ExpandedArtworkResolution {
+    fun usable(url: String?): String? = url?.trim()?.takeIf { it.isNotEmpty() && it !in brokenUrls }
+    return when (this) {
+        is ContinueWatchingItem.InProgress -> com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec.resolveExpandedBackdropArtwork(
+            posterUrl = usable(progress.poster),
+            backdropUrl = usable(progress.backdrop),
+            landscapePosterUrl = usable(customLandscapePoster ?: landscapePoster),
+            rawPosterFallbackUrl = usable(originalPoster),
+            alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
+            isLandscape = false
+        )
+        is ContinueWatchingItem.NextUp -> com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec.resolveExpandedBackdropArtwork(
+            posterUrl = usable(info.poster),
+            backdropUrl = usable(info.backdrop),
+            landscapePosterUrl = usable(customLandscapePoster ?: landscapePoster),
+            rawPosterFallbackUrl = usable(originalPoster),
+            alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
+            isLandscape = false
+        )
+    }
 }
 
 fun ContinueWatchingClickAction.opensDetails(item: ContinueWatchingItem): Boolean = when (this) {

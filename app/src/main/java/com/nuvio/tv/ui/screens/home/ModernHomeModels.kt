@@ -124,7 +124,11 @@ data class HeroPreview(
 
 @Immutable
 sealed class ModernPayload {
-    data class ContinueWatching(val item: ContinueWatchingItem) : ModernPayload()
+    data class ContinueWatching(
+        val item: ContinueWatchingItem,
+        val fallbackImageUrl: String? = null,
+        val showClearlogoOverlay: Boolean = false
+    ) : ModernPayload()
     data class Catalog(
         val focusKey: String,
         val itemId: String,
@@ -559,7 +563,11 @@ internal fun buildContinueWatchingItem(
         },
         imageUrl = imageUrl,
         heroPreview = heroPreview.copy(imageUrl = imageUrl ?: heroPreview.imageUrl),
-        payload = ModernPayload.ContinueWatching(item)
+        payload = ModernPayload.ContinueWatching(
+            item = item,
+            fallbackImageUrl = expandedArtwork.fallbackUrl,
+            showClearlogoOverlay = expandedArtwork.showOverlay
+        )
     )
 }
 

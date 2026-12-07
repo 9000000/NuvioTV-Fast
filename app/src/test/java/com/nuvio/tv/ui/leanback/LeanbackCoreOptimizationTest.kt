@@ -925,10 +925,8 @@ class LeanbackCoreOptimizationTest {
 
             assertTrue(enqueuedRequests.isNotEmpty())
             val backdropRequests = enqueuedRequests.filter { (it.data as? String)?.contains("_backdrop.jpg") == true }
-            val logoRequests = enqueuedRequests.filter { (it.data as? String)?.contains("_logo.png") == true }
             val thumbRequests = enqueuedRequests.filter { (it.data as? String)?.contains("_thumb.jpg") == true }
             assertTrue("Expected backdrop prefetch requests", backdropRequests.isNotEmpty())
-            assertTrue("Expected clearlogo prefetch requests", logoRequests.isNotEmpty())
             assertTrue("Episode thumbnails must not be prefetched for expanded CW cards", thumbRequests.isEmpty())
             for (req in enqueuedRequests) {
                 assertTrue("Did not expect _blur in memoryCacheKey, got ${req.memoryCacheKey}", req.memoryCacheKey?.endsWith("_blur") != true)

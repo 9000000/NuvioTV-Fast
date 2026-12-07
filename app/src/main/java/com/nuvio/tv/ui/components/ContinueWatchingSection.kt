@@ -76,6 +76,7 @@ import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Text
 import com.nuvio.tv.ui.screens.home.ContinueWatchingItem
 import com.nuvio.tv.ui.screens.home.canMarkWatched
+import com.nuvio.tv.ui.screens.home.logoUrl
 import com.nuvio.tv.ui.screens.home.resolveExpandedBackdropArtwork
 import com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec
 import com.nuvio.tv.ui.theme.NuvioTheme
@@ -603,17 +604,14 @@ fun ContinueWatchingCard(
         }
     }
     var usesFallbackImage by remember { mutableStateOf(false) }
-    var logoLoadFailed by remember(expandedArtwork?.logoUrl) { mutableStateOf(false) }
+    val rawLogoUrl = remember(item, useExpandedBackdropArt) { if (useExpandedBackdropArt) item.logoUrl else null }
+    var logoLoadFailed by remember(rawLogoUrl) { mutableStateOf(false) }
     // Reset fallback state when the item changes
     LaunchedEffect(imageModel) { usesFallbackImage = false }
 
     val effectiveImageModel = if (usesFallbackImage) fallbackImageModel else imageModel
-    val showExpandedOverlay = if (expandedArtwork != null) {
-        expandedArtwork.showOverlay || usesFallbackImage
-    } else {
-        true
-    }
-    val expandedLogoUrl = expandedArtwork?.logoUrl?.takeIf { !logoLoadFailed }
+    val showExpandedOverlay = expandedArtwork == null || expandedArtwork.showOverlay || usesFallbackImage
+    val expandedLogoUrl = rawLogoUrl?.takeIf { !logoLoadFailed }
     val titleText = remember(progress, nextUp) { progress?.name ?: nextUp?.name.orEmpty() }
     val context = LocalContext.current
     val strAirsDateForEpisode = computeAirDateBadgeText(context, nextUp?.released, nextUp?.airDateLabel)
@@ -873,61 +871,19 @@ fun ContinueWatchingCard(
 
                 if (item.shufflePlayback) EpisodeShuffleBadge(Modifier.align(Alignment.TopStart))
 
-                // Content info at bottom: exact expanded-card Clearlogo (or bold white title fallback) in Home mode,
+                // Content info at bottom: Clearlogo (or bold white title fallback) in Home mode,
                 // without season/episode/time text overlaid on artwork.
                 if (showExpandedOverlay) {
                     if (useExpandedBackdropArt) {
-                        val maxOverlayWidth = cardWidth * LeanbackCardExpandSpec.EXPANDED_LOGO_WIDTH_FRACTION
-                        val maxLogoHeight = imageHeight * LeanbackCardExpandSpec.EXPANDED_LOGO_HEIGHT_FRACTION
-                        val bottomPadding = if (progress != null) 14.dp else 8.dp
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(start = 10.dp, end = 10.dp, bottom = bottomPadding)
-                        ) {
-                            if (!expandedLogoUrl.isNullOrBlank()) {
-                                val logoWidthPx = remember(maxOverlayWidth, density) {
-                                    with(density) { maxOverlayWidth.roundToPx() }.coerceAtLeast(1)
-                                }
-                                val logoHeightPx = remember(maxLogoHeight, density) {
-                                    with(density) { maxLogoHeight.roundToPx() }.coerceAtLeast(1)
-                                }
-                                val logoRequest = remember(expandedLogoUrl, logoWidthPx, logoHeightPx) {
-                                    ImageRequest.Builder(context)
-                                        .data(expandedLogoUrl)
-                                        .crossfade(false)
-                                        .size(width = logoWidthPx, height = logoHeightPx)
-                                        .build()
-                                }
-                                AsyncImage(
-                                    model = logoRequest,
-                                    contentDescription = titleText,
-                                    modifier = Modifier
-                                        .widthIn(max = maxOverlayWidth)
-                                        .heightIn(max = maxLogoHeight),
-                                    alignment = Alignment.BottomStart,
-                                    contentScale = ContentScale.Fit,
-                                    onError = { logoLoadFailed = true }
-                                )
-                            } else if (titleText.isNotBlank()) {
-                                Text(
-                                    text = titleText,
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        shadow = Shadow(
-                                            color = Color.Black.copy(alpha = 180f / 255f),
-                                            offset = Offset(0f, 1f),
-                                            blurRadius = 4f
-                                        )
-                                    ),
-                                    color = Color.White,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = maxOverlayWidth)
-                                )
-                            }
-                        }
+                        ExpandedBackdropLogoOverlay(
+                            logoUrl = expandedLogoUrl,
+                            titleText = titleText,
+                            maxWidth = cardWidth * LeanbackCardExpandSpec.EXPANDED_LOGO_WIDTH_FRACTION,
+                            maxHeight = imageHeight * LeanbackCardExpandSpec.EXPANDED_LOGO_HEIGHT_FRACTION,
+                            bottomPadding = if (progress != null) 14.dp else 8.dp,
+                            onLogoError = { logoLoadFailed = true },
+                            modifier = Modifier.align(Alignment.BottomStart)
+                        )
                     } else {
                         Column(
                             modifier = Modifier
@@ -1150,6 +1106,57 @@ private fun WideCardContent(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+    }
+}
+
+// Expanded-card Clearlogo (or bold white fallback title) drawn on Home Continue Watching artwork.
+@Composable
+private fun ExpandedBackdropLogoOverlay(
+    logoUrl: String?,
+    titleText: String,
+    maxWidth: Dp,
+    maxHeight: Dp,
+    bottomPadding: Dp,
+    onLogoError: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    Box(
+        modifier = modifier.padding(start = 10.dp, end = 10.dp, bottom = bottomPadding)
+    ) {
+        if (!logoUrl.isNullOrBlank()) {
+            val wPx = remember(maxWidth, density) { with(density) { maxWidth.roundToPx() }.coerceAtLeast(1) }
+            val hPx = remember(maxHeight, density) { with(density) { maxHeight.roundToPx() }.coerceAtLeast(1) }
+            val request = remember(logoUrl, wPx, hPx) {
+                ImageRequest.Builder(context).data(logoUrl).crossfade(false).size(wPx, hPx).build()
+            }
+            AsyncImage(
+                model = request,
+                contentDescription = titleText,
+                modifier = Modifier.widthIn(max = maxWidth).heightIn(max = maxHeight),
+                alignment = Alignment.BottomStart,
+                contentScale = ContentScale.Fit,
+                onError = { onLogoError() }
+            )
+        } else if (titleText.isNotBlank()) {
+            Text(
+                text = titleText,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    shadow = Shadow(
+                        color = Color.Black.copy(alpha = 180f / 255f),
+                        offset = Offset(0f, 1f),
+                        blurRadius = 4f
+                    )
+                ),
+                color = Color.White,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = maxWidth)
+            )
         }
     }
 }

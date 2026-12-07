@@ -10,6 +10,7 @@ import com.nuvio.tv.domain.model.PosterShape
 import com.nuvio.tv.domain.model.WatchProgress
 import com.nuvio.tv.ui.screens.home.ContinueWatchingItem
 import com.nuvio.tv.ui.screens.home.NextUpInfo
+import com.nuvio.tv.ui.screens.home.logoUrl
 import com.nuvio.tv.ui.screens.home.resolveExpandedBackdropArtwork
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -286,7 +287,7 @@ class ContinueWatchingImageModelTest {
 
         assertEquals("custom-landscape.jpg", resolved.imageUrl)
         assertEquals("backdrop.jpg", resolved.fallbackUrl)
-        assertEquals("logo.png", resolved.logoUrl)
+        assertEquals("logo.png", item.logoUrl)
         assertTrue(resolved.usesLandscapePosterArt)
         assertFalse(resolved.showOverlay)
     }
@@ -310,7 +311,7 @@ class ContinueWatchingImageModelTest {
         val overrideOn = itemWithCustom.resolveExpandedBackdropArtwork(alwaysShowLandscapeClearlogo = true)
         assertEquals("backdrop.jpg", overrideOn.imageUrl)
         assertEquals("poster.jpg", overrideOn.fallbackUrl)
-        assertEquals("logo.png", overrideOn.logoUrl)
+        assertEquals("logo.png", itemWithCustom.logoUrl)
         assertFalse(overrideOn.usesLandscapePosterArt)
         assertTrue(overrideOn.showOverlay)
 
