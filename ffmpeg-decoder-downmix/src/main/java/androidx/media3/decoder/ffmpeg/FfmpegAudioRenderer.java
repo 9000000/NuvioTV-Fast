@@ -140,7 +140,10 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
     if (!FfmpegLibrary.supportsFormat(mimeType)) {
       return C.FORMAT_UNSUPPORTED_SUBTYPE;
     }
-    if (forceOpticalPassthrough && !ttsAc3MixEnabled && MimeTypes.AUDIO_AC3.equals(mimeType)) {
+    if (forceOpticalPassthrough
+        && !ttsAc3MixEnabled
+        && MimeTypes.AUDIO_AC3.equals(mimeType)
+        && sinkSupportsFormat(ac3OutputFormat(format))) {
       return C.FORMAT_UNSUPPORTED_SUBTYPE;
     }
     boolean transcodeToAc3 = shouldTranscodeToAc3(format, mimeType);
@@ -381,7 +384,7 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
       return false;
     }
     if (forceOpticalPassthrough) {
-      return true;
+      return sinkSupportsFormat(ac3OutputFormat(format));
     }
     return deniedTranscodeMimes.contains(mimeType) && sinkSupportsFormat(ac3OutputFormat(format));
   }

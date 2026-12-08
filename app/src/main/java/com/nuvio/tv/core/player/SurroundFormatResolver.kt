@@ -65,13 +65,17 @@ object SurroundFormatResolver {
 
         val policy = if (manualMode) {
             AudioPassthroughPolicy(
-                allowAc3 = allowAc3,
+                allowAc3 = allowAc3 || forceOpticalActive,
                 allowEac3 = allowEac3,
                 allowTrueHd = allowTrueHd,
                 allowDts = allowDts,
                 allowDtsHd = allowDtsHd,
                 softwareDecodersAvailable = softwareDecodersAvailable,
-                learnedDeniedGroups = learnedDeniedGroups
+                learnedDeniedGroups = if (forceOpticalActive) {
+                    learnedDeniedGroups - AudioPassthroughPolicy.Group.AC3
+                } else {
+                    learnedDeniedGroups
+                }
             )
         } else if (direct == null) {
             AudioPassthroughPolicy(

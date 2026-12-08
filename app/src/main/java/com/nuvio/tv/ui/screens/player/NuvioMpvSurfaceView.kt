@@ -361,6 +361,14 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
     private var lastDuckingVolumeScale: Float = 1.0f
     private var ttsHideSubtitles: Boolean = false
 
+    fun isAudioPassthroughActiveNow(): Boolean {
+        if (!initialized || stereoPcmOverrideActive) return false
+        return runCatching {
+            val format = mpv.getPropertyString("audio-params/format")?.trim()?.lowercase(Locale.US)
+            format != null && format.startsWith("spdif")
+        }.getOrDefault(false)
+    }
+
     fun applyAudioOutputLevel(
         db: Int = lastAmplificationDb,
         duckingVolumeScale: Float = lastDuckingVolumeScale

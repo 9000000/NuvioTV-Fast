@@ -18,9 +18,40 @@ import java.nio.ByteBuffer
 class PlaybackSpeedAwareAudioSinkTtsTest {
 
     @Test
+    fun `tts decorator is a transparent zero-impact pass-through when tts is off`() {
+        val delegate = RecordingSink()
+        val upstreamSink = PlaybackSpeedAwareAudioSink(sink = delegate)
+        val surroundSink = SurroundIecAudioSinkDecorator(upstreamSink = upstreamSink)
+        val ttsSink = TtsAudioSinkDecorator(
+            delegate = surroundSink,
+            upstreamSpeedSink = upstreamSink,
+            surroundSink = surroundSink,
+            forcePcmForTts = false,
+            ttsAc3MixMode = false
+        )
+
+        val trueHd = surroundFormat(MimeTypes.AUDIO_TRUEHD)
+        assertFalse(ttsSink.isTtsForceStereoPcm())
+        assertFalse(ttsSink.isTtsAc3MixMode())
+        assertFalse(ttsSink.shouldRouteToFfmpegForTtsAc3Mix(trueHd))
+        assertFalse(ttsSink.shouldForcePcmForFormat(trueHd))
+        assertEquals(AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY, ttsSink.getFormatSupport(trueHd))
+        assertTrue(ttsSink.getFormatOffloadSupport(trueHd).isFormatSupported)
+
+        // Upstream speed != 1x still works cleanly through the untouched upstream sink.
+        ttsSink.setPlaybackParameters(PlaybackParameters(1.25f))
+        assertTrue(ttsSink.shouldForcePcmForFormat(trueHd))
+        assertEquals(AudioSink.SINK_FORMAT_UNSUPPORTED, ttsSink.getFormatSupport(trueHd))
+
+        ttsSink.setPlaybackParameters(PlaybackParameters(1.0f))
+        assertFalse(ttsSink.shouldForcePcmForFormat(trueHd))
+        assertEquals(AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY, ttsSink.getFormatSupport(trueHd))
+    }
+
+    @Test
     fun `toggling tts force stereo pcm rejects passthrough and restores original bitstream support`() {
         val delegate = RecordingSink()
-        val sink = PlaybackSpeedAwareAudioSink(sink = delegate)
+        val sink = createTtsSink(delegate)
 
         val bitstreamMimes = listOf(
             MimeTypes.AUDIO_AC3,
@@ -63,8 +94,8 @@ class PlaybackSpeedAwareAudioSinkTtsTest {
     @Test
     fun `starting playback with forcePcmForTts true still restores passthrough when tts turns off`() {
         val delegate = RecordingSink()
-        val sink = PlaybackSpeedAwareAudioSink(
-            sink = delegate,
+        val sink = createTtsSink(
+            delegate = delegate,
             initialForcePcm = false,
             forcePcmForBluetooth = false,
             forcePcmForTts = true
@@ -83,8 +114,8 @@ class PlaybackSpeedAwareAudioSinkTtsTest {
     @Test
     fun `bluetooth force pcm remains active when tts turns off`() {
         val delegate = RecordingSink()
-        val sink = PlaybackSpeedAwareAudioSink(
-            sink = delegate,
+        val sink = createTtsSink(
+            delegate = delegate,
             forcePcmForBluetooth = true,
             forcePcmForTts = true
         )
@@ -99,7 +130,7 @@ class PlaybackSpeedAwareAudioSinkTtsTest {
     @Test
     fun `returning speed to 1x keeps pcm forced while tts stereo is active`() {
         val delegate = RecordingSink()
-        val sink = PlaybackSpeedAwareAudioSink(sink = delegate)
+        val sink = createTtsSink(delegate)
         val ac3 = surroundFormat(MimeTypes.AUDIO_AC3)
 
         sink.setTtsForceStereoPcm(true)
@@ -116,7 +147,7 @@ class PlaybackSpeedAwareAudioSinkTtsTest {
     @Test
     fun `requestPcmReconfigureForAudioProcessorChange reconfigures active multichannel pcm once`() {
         val delegate = RecordingSink()
-        val sink = PlaybackSpeedAwareAudioSink(sink = delegate)
+        val sink = createTtsSink(delegate)
         val pcm51 = Format.Builder()
             .setSampleMimeType(MimeTypes.AUDIO_RAW)
             .setPcmEncoding(C.ENCODING_PCM_16BIT)
@@ -146,7 +177,7 @@ class PlaybackSpeedAwareAudioSinkTtsTest {
     @Test
     fun `requestPcmReconfigureForAudioProcessorChange ignores stereo pcm`() {
         val delegate = RecordingSink()
-        val sink = PlaybackSpeedAwareAudioSink(sink = delegate)
+        val sink = createTtsSink(delegate)
         val pcm20 = Format.Builder()
             .setSampleMimeType(MimeTypes.AUDIO_RAW)
             .setPcmEncoding(C.ENCODING_PCM_16BIT)
@@ -166,23 +197,55 @@ class PlaybackSpeedAwareAudioSinkTtsTest {
     @Test
     fun `supportsAc3DirectOutput respects passthroughPolicy denying AC-3 unless forceAc3Support is enabled`() {
         val delegate = RecordingSink()
-        val sink = PlaybackSpeedAwareAudioSink(sink = delegate)
+        val upstreamSink = PlaybackSpeedAwareAudioSink(sink = delegate)
+        val surroundSink = SurroundIecAudioSinkDecorator(upstreamSink = upstreamSink)
+        val sink = TtsAudioSinkDecorator(
+            delegate = surroundSink,
+            upstreamSpeedSink = upstreamSink,
+            surroundSink = surroundSink
+        )
         assertTrue(sink.supportsAc3DirectOutput())
 
         val denyAc3Policy = AudioPassthroughPolicy(
             allowAc3 = false,
             softwareDecodersAvailable = true
         )
-        sink.setPassthroughPolicy(denyAc3Policy)
+        surroundSink.setPassthroughPolicy(denyAc3Policy)
         assertFalse(sink.supportsAc3DirectOutput())
         assertEquals(AudioSink.SINK_FORMAT_UNSUPPORTED, sink.getFormatSupport(surroundFormat(MimeTypes.AUDIO_AC3)))
 
-        val forcedOpticalSink = PlaybackSpeedAwareAudioSink(
-            sink = delegate,
+        val forcedUpstream = PlaybackSpeedAwareAudioSink(sink = delegate)
+        val forcedSurround = SurroundIecAudioSinkDecorator(
+            upstreamSink = forcedUpstream,
             forceAc3Support = true
         )
-        forcedOpticalSink.setPassthroughPolicy(denyAc3Policy)
+        val forcedOpticalSink = TtsAudioSinkDecorator(
+            delegate = forcedSurround,
+            upstreamSpeedSink = forcedUpstream,
+            surroundSink = forcedSurround
+        )
+        forcedSurround.setPassthroughPolicy(denyAc3Policy)
         assertTrue(forcedOpticalSink.supportsAc3DirectOutput())
+    }
+
+    private fun createTtsSink(
+        delegate: RecordingSink,
+        initialForcePcm: Boolean = false,
+        forcePcmForBluetooth: Boolean = false,
+        forcePcmForTts: Boolean = false
+    ): TtsAudioSinkDecorator {
+        val upstream = PlaybackSpeedAwareAudioSink(
+            sink = delegate,
+            initialForcePcm = initialForcePcm,
+            forcePcmForBluetooth = forcePcmForBluetooth
+        )
+        val surround = SurroundIecAudioSinkDecorator(upstreamSink = upstream)
+        return TtsAudioSinkDecorator(
+            delegate = surround,
+            upstreamSpeedSink = upstream,
+            surroundSink = surround,
+            forcePcmForTts = forcePcmForTts
+        )
     }
 
     private fun surroundFormat(mime: String): Format = Format.Builder()

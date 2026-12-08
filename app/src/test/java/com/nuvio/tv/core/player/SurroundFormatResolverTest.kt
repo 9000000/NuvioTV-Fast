@@ -73,6 +73,19 @@ class SurroundFormatResolverTest {
     }
 
     @Test
+    fun forceOptical_inManualMode_keepsAc3AllowedAndClearsLearnedAc3Denial() {
+        val r = resolve(
+            manualMode = true,
+            forceOpticalActive = true,
+            allowAc3 = false,
+            allowDts = false,
+            learnedDeniedGroups = setOf(Group.AC3, Group.DTS)
+        )
+        assertFalse(r.policy.deniesPassthrough(MimeTypes.AUDIO_AC3))
+        assertTrue(r.policy.deniesPassthrough(MimeTypes.AUDIO_DTS))
+    }
+
+    @Test
     fun auto_probeNull_deniesNothing() {
         val r = resolve(direct = null)
         assertTrue(r.policy.allowsEverything())

@@ -420,7 +420,9 @@ class PassthroughWaterLevelPacerTest {
 
     @Test
     fun sink_ac3AndDtsHdArePaced_pcmIsNot() {
-        val ac3Sink = PlaybackSpeedAwareAudioSink(RecordingSink())
+        val ac3Sink = SurroundIecAudioSinkDecorator(
+            upstreamSink = PlaybackSpeedAwareAudioSink(RecordingSink())
+        )
         ac3Sink.configure(mime(MimeTypes.AUDIO_AC3), 0, null)
         val buf = java.nio.ByteBuffer.allocate(32)
         assertTrue(ac3Sink.handleBuffer(buf, 0L, 1))
@@ -428,7 +430,9 @@ class PassthroughWaterLevelPacerTest {
             ac3Sink.handleBuffer(buf, PassthroughWaterLevelPacer.MAX_WATER_LEVEL_US + 1_000L, 1)
         )
 
-        val pcmSink = PlaybackSpeedAwareAudioSink(RecordingSink())
+        val pcmSink = SurroundIecAudioSinkDecorator(
+            upstreamSink = PlaybackSpeedAwareAudioSink(RecordingSink())
+        )
         pcmSink.configure(mime(MimeTypes.AUDIO_RAW), 0, null)
         assertTrue(pcmSink.handleBuffer(buf, 0L, 1))
         assertTrue(

@@ -490,16 +490,21 @@ data class PlayerSettings(
             streamAutoPlayMode != StreamAutoPlayMode.MANUAL &&
             playerPreference != PlayerPreference.EXTERNAL
 
-    /** FFmpeg downmix only runs when the app decoder is preferred. */
+    /** FFmpeg downmix only runs when the app decoder is preferred and Force AC-3 Optical is off. */
     val effectiveDownmixEnabled: Boolean
-        get() = downmixEnabled && isPreferAppDecoder
+        get() = downmixEnabled && isPreferAppDecoder && !isForceOpticalActive
+
+    /** Force AC-3 optical transcoding requires FFmpeg (decoderPriority != 0). */
+    val isForceOpticalActive: Boolean
+        get() = forceOpticalPassthrough && decoderPriority != 0
 
     /**
      * Tunneled playback cannot share the FFmpeg audio path. Prefer-app decoder
-     * (required for downmix) plus tunneling races at startup and playback never begins.
+     * (required for downmix) and Force AC-3 optical transcoding both force FFmpeg
+     * audio, which races with tunneling at startup so playback never begins.
      */
     val isTunnelingCompatible: Boolean
-        get() = !isPreferAppDecoder
+        get() = !isPreferAppDecoder && !isForceOpticalActive
 
     val effectiveTunnelingEnabled: Boolean
         get() = tunnelingEnabled && isTunnelingCompatible

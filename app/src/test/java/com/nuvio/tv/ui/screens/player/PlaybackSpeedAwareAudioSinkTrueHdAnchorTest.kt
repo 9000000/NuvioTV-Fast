@@ -22,7 +22,10 @@ class PlaybackSpeedAwareAudioSinkTrueHdAnchorTest {
     fun trueHd_afterFlush_unsyncedChunksThenSync_reanchorsOnce() {
         val inner = CountingSink()
         val events = mutableListOf<String>()
-        val sink = PlaybackSpeedAwareAudioSink(sink = inner, onDiagnosticEvent = { events.add(it) })
+        val sink = SurroundIecAudioSinkDecorator(
+            upstreamSink = PlaybackSpeedAwareAudioSink(sink = inner),
+            onDiagnosticEvent = { events.add(it) }
+        )
         sink.configure(trueHdFormat(), 0, null)
         sink.play()
         sink.flush()
@@ -47,7 +50,10 @@ class PlaybackSpeedAwareAudioSinkTrueHdAnchorTest {
     fun trueHd_afterFlush_firstChunkSynced_doesNotReanchor() {
         val inner = CountingSink()
         val events = mutableListOf<String>()
-        val sink = PlaybackSpeedAwareAudioSink(sink = inner, onDiagnosticEvent = { events.add(it) })
+        val sink = SurroundIecAudioSinkDecorator(
+            upstreamSink = PlaybackSpeedAwareAudioSink(sink = inner),
+            onDiagnosticEvent = { events.add(it) }
+        )
         sink.configure(trueHdFormat(), 0, null)
         sink.play()
         sink.flush()
@@ -64,7 +70,10 @@ class PlaybackSpeedAwareAudioSinkTrueHdAnchorTest {
     fun refusedBuffer_offeredAgain_isEvaluatedOnce() {
         val inner = CountingSink()
         val events = mutableListOf<String>()
-        val sink = PlaybackSpeedAwareAudioSink(sink = inner, onDiagnosticEvent = { events.add(it) })
+        val sink = SurroundIecAudioSinkDecorator(
+            upstreamSink = PlaybackSpeedAwareAudioSink(sink = inner),
+            onDiagnosticEvent = { events.add(it) }
+        )
         sink.configure(trueHdFormat(), 0, null)
         sink.play()
         sink.flush()
@@ -87,7 +96,11 @@ class PlaybackSpeedAwareAudioSinkTrueHdAnchorTest {
             trackFactory = IecAudioTrackFactory { _, _, _, _ -> ScriptedIecTrack() },
             onDiagnosticEvent = { events.add(it) }
         )
-        val sink = PlaybackSpeedAwareAudioSink(sink = iecSink, onDiagnosticEvent = { events.add(it) })
+        val sink = SurroundIecAudioSinkDecorator(
+            upstreamSink = PlaybackSpeedAwareAudioSink(sink = iecSink),
+            iecSink = iecSink,
+            onDiagnosticEvent = { events.add(it) }
+        )
         sink.configure(trueHdFormat(), 0, null)
         assertTrue(iecSink.isIecActive)
         sink.play()
@@ -130,7 +143,11 @@ class PlaybackSpeedAwareAudioSinkTrueHdAnchorTest {
             trackFactory = IecAudioTrackFactory { _, _, _, _ -> track },
             onDiagnosticEvent = { events.add(it) }
         )
-        val sink = PlaybackSpeedAwareAudioSink(sink = iecSink, onDiagnosticEvent = { events.add(it) })
+        val sink = SurroundIecAudioSinkDecorator(
+            upstreamSink = PlaybackSpeedAwareAudioSink(sink = iecSink),
+            iecSink = iecSink,
+            onDiagnosticEvent = { events.add(it) }
+        )
         sink.configure(trueHdFormat(), 0, null)
         sink.play()
         var pts = 0L
@@ -158,7 +175,10 @@ class PlaybackSpeedAwareAudioSinkTrueHdAnchorTest {
     fun nonTrueHd_isNeverEvaluated() {
         val inner = CountingSink()
         val events = mutableListOf<String>()
-        val sink = PlaybackSpeedAwareAudioSink(sink = inner, onDiagnosticEvent = { events.add(it) })
+        val sink = SurroundIecAudioSinkDecorator(
+            upstreamSink = PlaybackSpeedAwareAudioSink(sink = inner),
+            onDiagnosticEvent = { events.add(it) }
+        )
         sink.configure(
             Format.Builder().setSampleMimeType(MimeTypes.AUDIO_DTS_HD).setChannelCount(6).setSampleRate(48_000).build(),
             0,

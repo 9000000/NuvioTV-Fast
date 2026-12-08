@@ -9,12 +9,19 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.RendererCapabilities
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 
+/**
+ * Upstream MediaCodecAudioRenderer subclass that delegates PCM forcing to [audioSink] and exposes
+ * a single optional [shouldDeferToExtensionDecoder] predicate so isolated audio decorators
+ * (Surround policy, TTS 5.1 AC-3 mix) can route specific tracks to FFmpeg without embedding
+ * feature-specific logic inside this renderer.
+ */
 internal class PlaybackSpeedAwareAudioRenderer(
     private val rendererContext: Context,
     codecAdapterFactory: MediaCodecAdapter.Factory,
@@ -22,7 +29,9 @@ internal class PlaybackSpeedAwareAudioRenderer(
     enableDecoderFallback: Boolean,
     eventHandler: Handler?,
     eventListener: AudioRendererEventListener?,
-    private val playbackSpeedAwareAudioSink: PlaybackSpeedAwareAudioSink
+    private val audioSink: AudioSink,
+    private val shouldForcePcmForFormat: (Format) -> Boolean,
+    private val shouldDeferToExtensionDecoder: (Format) -> Boolean = { false }
 ) : MediaCodecAudioRenderer(
     rendererContext,
     codecAdapterFactory,
@@ -30,7 +39,7 @@ internal class PlaybackSpeedAwareAudioRenderer(
     enableDecoderFallback,
     eventHandler,
     eventListener,
-    playbackSpeedAwareAudioSink
+    audioSink
 ) {
 
     override fun supportsFormat(mediaCodecSelector: MediaCodecSelector, format: Format): Int {
@@ -39,15 +48,15 @@ internal class PlaybackSpeedAwareAudioRenderer(
         }
         val formatHasDrm = format.cryptoType != C.CRYPTO_TYPE_NONE
         val supportsFormatDrm = supportsFormatDrm(format)
-        if (playbackSpeedAwareAudioSink.shouldRouteToFfmpegForTtsAc3Mix(format)) {
+        if (shouldDeferToExtensionDecoder(format)) {
             return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
         }
-        val forcePcm = playbackSpeedAwareAudioSink.shouldForcePcmForFormat(format)
+        val forcePcm = shouldForcePcmForFormat(format)
 
         var audioOffloadSupport = AUDIO_OFFLOAD_NOT_SUPPORTED
         if (supportsFormatDrm && (!formatHasDrm || MediaCodecUtil.getDecryptOnlyDecoderInfo() != null)) {
             audioOffloadSupport = getRendererAudioOffloadSupport(format, forcePcm)
-            if (!forcePcm && playbackSpeedAwareAudioSink.supportsFormat(format)) {
+            if (!forcePcm && audioSink.supportsFormat(format)) {
                 return RendererCapabilities.create(
                     C.FORMAT_HANDLED,
                     ADAPTIVE_NOT_SEAMLESS,
@@ -56,10 +65,10 @@ internal class PlaybackSpeedAwareAudioRenderer(
                 )
             }
         }
-        if (MimeTypes.AUDIO_RAW == format.sampleMimeType && !playbackSpeedAwareAudioSink.supportsFormat(format)) {
+        if (MimeTypes.AUDIO_RAW == format.sampleMimeType && !audioSink.supportsFormat(format)) {
             return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
         }
-        if (!playbackSpeedAwareAudioSink.supportsFormat(
+        if (!audioSink.supportsFormat(
                 Util.getPcmFormat(C.ENCODING_PCM_16BIT, format.channelCount, format.sampleRate)
             )
         ) {
@@ -109,18 +118,10 @@ internal class PlaybackSpeedAwareAudioRenderer(
         format: Format,
         requiresSecureDecoder: Boolean
     ): List<MediaCodecInfo> {
-        // Returning no MediaCodec decoder for a policy-denied format makes
-        // supportsFormat() above report FORMAT_UNSUPPORTED_SUBTYPE (it consults this
-        // list), so track selection falls through to FfmpegAudioRenderer. That cannot
-        // strand the track: AudioPassthroughPolicy only denies the five formats the
-        // bundled FFmpeg decoder handles, and only while softwareDecodersAvailable is
-        // true, which already requires the FFmpeg renderer to be in the renderer list.
-        if (playbackSpeedAwareAudioSink.isPolicyDeniedPassthrough(format) ||
-            playbackSpeedAwareAudioSink.shouldRouteToFfmpegForTtsAc3Mix(format)
-        ) {
+        if (shouldDeferToExtensionDecoder(format)) {
             return emptyList()
         }
-        val decoderInfos = if (!playbackSpeedAwareAudioSink.shouldForcePcmForFormat(format) && playbackSpeedAwareAudioSink.supportsFormat(format)) {
+        val decoderInfos = if (!shouldForcePcmForFormat(format) && audioSink.supportsFormat(format)) {
             MediaCodecUtil.getDecryptOnlyDecoderInfo()?.let(::listOf)
                 ?: MediaCodecUtil.getDecoderInfosSoftMatch(
                     mediaCodecSelector,
@@ -150,7 +151,7 @@ internal class PlaybackSpeedAwareAudioRenderer(
     }
 
     override fun shouldUseBypass(format: Format): Boolean {
-        if (playbackSpeedAwareAudioSink.shouldForcePcmForFormat(format)) {
+        if (shouldForcePcmForFormat(format)) {
             return false
         }
         return super.shouldUseBypass(format)
@@ -160,7 +161,7 @@ internal class PlaybackSpeedAwareAudioRenderer(
         if (forcePcm) {
             return AUDIO_OFFLOAD_NOT_SUPPORTED
         }
-        val audioSinkOffloadSupport = playbackSpeedAwareAudioSink.getFormatOffloadSupport(format)
+        val audioSinkOffloadSupport = audioSink.getFormatOffloadSupport(format)
         if (!audioSinkOffloadSupport.isFormatSupported) {
             return AUDIO_OFFLOAD_NOT_SUPPORTED
         }

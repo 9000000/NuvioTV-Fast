@@ -56,6 +56,7 @@ import androidx.media3.extractor.ts.TsExtractor
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.nuvio.tv.R
+import com.nuvio.tv.core.player.AudioPassthroughPolicy
 import com.nuvio.tv.core.player.DolbyVisionCodecFallback
 import com.nuvio.tv.core.player.DolbyVisionBaseLayerPolicy
 import com.nuvio.tv.core.player.BitrateAwareLoadControl
@@ -64,6 +65,7 @@ import com.nuvio.tv.core.player.DolbyVisionConversionStats
 import com.nuvio.tv.core.player.DolbyVisionExtractorsFactory
 import com.nuvio.tv.core.player.DoviBridge
 import com.nuvio.tv.core.player.LastPlaybackDiagnostics
+import com.nuvio.tv.ui.screens.player.iec.IecPassthroughAudioSink
 import com.nuvio.tv.core.tracking.TrackingScrobbleAction
 import com.nuvio.tv.core.tts.toSubtitleTtsConfig
 import com.nuvio.tv.core.util.findCause
@@ -149,6 +151,7 @@ private suspend fun PlayerRuntimeController.resolveClipPlaylist(
 private const val CLIP_PLAYLIST_TIMEOUT_MS = 8_000L
 
 private fun PlayerRuntimeController.disposeExoPlayerBeforeRebuild() {
+    cancelTunnelAvSyncWatchdog()
     notifyAudioSessionUpdate(false)
     releaseMediaSession()
     _exoPlayer?.let { player ->
@@ -163,6 +166,8 @@ private fun PlayerRuntimeController.disposeExoPlayerBeforeRebuild() {
     }
     _exoPlayer = null
     playbackSpeedAwareAudioSink = null
+    surroundIecAudioSink = null
+    ttsAudioSink = null
 }
 
 /**
@@ -250,15 +255,66 @@ internal fun PlayerRuntimeController.initializePlayer(
             // Always watch output-device changes so Bluetooth connect/disconnect can switch
             // PCM/passthrough policy in place (Media3 1.8.0 BT semantics; do not rebuild).
             registerAudioDelayRouteCallback()
+            rearmOutputChecksForNewPlayer()
             currentAudioOutputRoute = AudioOutputRouteDetector.detect(context)
+            runCatching {
+                AudioRejectionReverifier.ledger.restoreEvidence(
+                    playerSettingsDataStore.audioRefusalEvidence()
+                )
+            }
             // Bluetooth media sink (A2DP / LE Audio) and subtitle TTS (2.0 Stereo or 5.1 AC-3 Mix):
-            // resolve effective output early so Tunneling is never combined with FFmpeg audio at startup.
+            // resolve surround policy and effective output early so Tunneling is never combined
+            // with FFmpeg audio at startup.
             val isBluetoothAudioOutput = currentAudioOutputRoute?.isBluetooth == true ||
                 AudioOutputRouteDetector.isBluetoothMediaOutput(context)
+            val initialRouteKey = currentAudioOutputRoute?.key
+            val initialChainSnapshot = if (isBluetoothAudioOutput) {
+                null
+            } else {
+                AudioChainProbe.snapshot(context, initialRouteKey)
+            }
+            val currentChainSignature = PlayerTunnelAvSyncPolicy.chainSignature(
+                fingerprint = Build.FINGERPRINT,
+                routeKey = initialRouteKey ?: "unknown",
+                direct = initialChainSnapshot?.direct,
+                maxPcmChannels = initialChainSnapshot?.maxPcmChannels
+            )
+            tunnelDeadClockSignature = currentChainSignature
+            PlayerTunnelAvSyncPolicy.seedFromStore(
+                classes = playerSettings.tunnelDeadAudioClasses,
+                storedSignature = playerSettings.tunnelDeadAudioSignature,
+                currentSignature = currentChainSignature
+            )
+            val softwareDecodersAvailable = playerSettings.decoderPriority != 0
+            val baseForceOpticalActive = !isBluetoothAudioOutput &&
+                playerSettings.forceOpticalPassthrough &&
+                softwareDecodersAvailable
+            val initialSurroundInputs = SurroundResolveInputs(
+                routeKey = initialRouteKey,
+                isBluetooth = isBluetoothAudioOutput,
+                softwareDecodersAvailable = softwareDecodersAvailable,
+                forceOpticalActive = baseForceOpticalActive,
+                effectiveDownmixEnabled = playerSettings.effectiveDownmixEnabled,
+                effectiveAudioOutputChannels = playerSettings.audioOutputChannels
+            )
+            surroundResolveInputs = initialSurroundInputs
+            val initialSurround = resolveSurroundForRoute(
+                context = context,
+                playerSettings = playerSettings,
+                inputs = initialSurroundInputs
+            )
+            lastAppliedSurroundResolve = initialSurround
+            lastAppliedSurroundHdmi = if (isBluetoothAudioOutput) {
+                null
+            } else {
+                AudioChainProbe.hdmiPlugSnapshot(context)
+            }
+            currentAudioPassthroughPolicy = initialSurround.resolution.policy
             @Suppress("DEPRECATION")
             val deviceSupportsAc3Output = !isBluetoothAudioOutput &&
-                TtsAudioStereoPolicy.isAc3AllowedBySettings(playerSettings) && (
-                    playerSettings.forceOpticalPassthrough ||
+                TtsAudioStereoPolicy.isAc3AllowedBySettings(playerSettings) &&
+                (baseForceOpticalActive || !initialSurround.resolution.policy.deniesPassthrough(MimeTypes.AUDIO_AC3)) && (
+                    baseForceOpticalActive ||
                         AudioCapabilities.getCapabilities(context).supportsEncoding(C.ENCODING_AC3)
                     )
             val effectiveStereoConfig = TtsAudioStereoPolicy.resolveEffectiveOutput(
@@ -266,6 +322,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                 ttsEnabled = playerSettings.ttsEnabled,
                 ttsAutoStereoDownmix = playerSettings.ttsAutoStereoDownmix,
                 settings = playerSettings,
+                lastSurround = initialSurround,
                 ttsSurroundAc3MixEnabled = playerSettings.ttsSurroundAc3MixEnabled,
                 playbackSpeed = _uiState.value.playbackSpeed,
                 supportsAc3Output = deviceSupportsAc3Output
@@ -279,8 +336,14 @@ internal fun PlayerRuntimeController.initializePlayer(
                     "Tunneled playback skipped: media audio goes to USB (route=${currentAudioOutputRoute?.key})"
                 )
             }
-            val tunnelingActive = playerSettings.effectiveTunnelingEnabled && !tunnelingBlockedByUsbAudio
+            val tunnelingDisabledForStream = tunnelingDisabledStreamUrls.contains(url)
+            val tunnelingActive = playerSettings.effectiveTunnelingEnabled &&
+                !tunnelingBlockedByUsbAudio &&
+                !tunnelingDisabledForStream
             baseTunnelingActiveForCurrentPlayback = tunnelingActive
+            val effectiveStartupTunneling = tunnelingActive &&
+                !safeAudioForcedStreamUrls.contains(url) &&
+                !disableTunnelingForTts
             if (rememberAudioDelayPerDeviceEnabled) {
                 applyStoredAudioDelayForCurrentRouteIfEnabled()
             }
@@ -331,7 +394,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                     aspectMode = deviceAspectMode,
                     tunneledSurfaceFill = tunneledSurfaceFill,
                     playbackIssueReportsEnabled = playerSettings.playbackIssueReportsEnabled,
-                    tunnelingEnabled = tunnelingActive &&
+                    tunnelingEnabled = effectiveStartupTunneling &&
                             effectiveInternalPlayerEngine != InternalPlayerEngine.MVP_PLAYER
                 )
             }
@@ -705,6 +768,9 @@ internal fun PlayerRuntimeController.initializePlayer(
             isSafeAudioModeActiveForCurrentPlayback = safeAudioModeEnabled
             isAudioDisabledForCurrentPlayback = audioDisabledForStream
             isVc1TrackSelectionBypassActiveForCurrentPlayback = vc1TrackSelectionBypassActive
+            isTunnelingActiveForCurrentPlayback = tunnelingActive &&
+                !safeAudioModeEnabled &&
+                !disableTunnelingForTts
 
             val startupSubtitlePreparation = prepareStreamStartSubtitles(playerSettings)
             val awaitedAfr = withTimeoutOrNull(AFR_PREFLIGHT_TOTAL_TIMEOUT_MS) {
@@ -1015,6 +1081,9 @@ internal fun PlayerRuntimeController.initializePlayer(
                 downmixLfeLevel = playerSettings.downmixLfeLevel.level,
                 forceOpticalPassthrough = isForcePassthroughActive,
                 pinOpticalCapabilitiesForRestore = pinOpticalCapabilitiesForRestore,
+                useSystemPassthrough = playerSettings.useSystemPassthrough,
+                passthroughPolicy = initialSurround.resolution.policy,
+                deniedTranscodeMimes = effectiveStereoConfig.deniedTranscodeMimes,
                 bluetoothForcePcm = isBluetoothAudioOutput,
                 ttsForceStereoPcm = effectiveStereoConfig.forceStereoForTts,
                 ttsAc3MixMode = effectiveStereoConfig.ttsAc3SurroundMix,
@@ -1022,10 +1091,15 @@ internal fun PlayerRuntimeController.initializePlayer(
                 initialForcePcm = hasTriedAudioPcmFallback || isBluetoothAudioOutput,
                 preferSoftwareAudioOnly = isBluetoothAudioOutput ||
                     effectiveStereoConfig.forceStereoForTts ||
-                    effectiveStereoConfig.ttsAc3SurroundMix,
+                    effectiveStereoConfig.ttsAc3SurroundMix ||
+                    isForcePassthroughActive ||
+                    hasTriedAudioPcmFallback,
                 mapDv7ToHevc = mapDv7ToHevcEnabled,
                 isInBackgroundProvider = { isInBackground },
+                onDiagnosticEvent = { line -> queuePlaybackRawEventLine(line) },
                 onPlaybackSpeedAwareAudioSinkCreated = { playbackSpeedAwareAudioSink = it },
+                onSurroundIecAudioSinkCreated = { surroundIecAudioSink = it },
+                onTtsAudioSinkCreated = { ttsAudioSink = it },
                 onFfmpegAudioRendererChanged = { renderer ->
                     ffmpegAudioRenderer = renderer
                     renderer?.applyDownmixSettings(
@@ -1033,7 +1107,8 @@ internal fun PlayerRuntimeController.initializePlayer(
                         audioOutputChannels = effectiveAudioOutputChannels,
                         downmixNormalizationEnabled = !playerSettings.maintainOriginalAudioOnDownmix,
                         lfeMixLevel = playerSettings.downmixLfeLevel.level,
-                        forceOpticalPassthrough = isForcePassthroughActive
+                        forceOpticalPassthrough = isForcePassthroughActive,
+                        deniedTranscodeMimes = effectiveStereoConfig.deniedTranscodeMimes
                     )
                     val nativeTtsMixApplied = FfmpegTtsAc3Bridge.setTtsMixConfig(
                         renderer = renderer,
@@ -1214,7 +1289,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                     hasTriedAudioPcmFallback = true
                 }
 
-                if (playerSettings.skipSilence) skipSilenceEnabled = true
+                skipSilenceEnabled = playerSettings.skipSilence && !playerSettings.ttsEnabled
                 setHandleAudioBecomingNoisy(true)
 
                 runCatching { installExoMediaSession(this) }
@@ -1324,6 +1399,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                         )
                         if (playbackState == Player.STATE_READY) {
                             mediaSourceFactory.unlockStartupPrefetch()
+                            maybeScheduleTunnelAvSyncWatchdog()
                         }
                         val playerDuration = duration
                         if (playerDuration > lastKnownDuration) { lastKnownDuration = playerDuration }
@@ -1902,6 +1978,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                     }
 
                     override fun onIsPlayingChanged(eventTime: AnalyticsListener.EventTime, isPlaying: Boolean) {
+                        surroundIecAudioSink?.setPlaybackActive(isPlaying)
                         playbackAnalyticsDiagnostics.onIsPlayingChanged(eventTime, isPlaying)
                     }
 
@@ -2376,6 +2453,9 @@ private class SubtitleOffsetRenderersFactory(
     private val downmixLfeLevel: Float,
     private val forceOpticalPassthrough: Boolean,
     private val pinOpticalCapabilitiesForRestore: Boolean = false,
+    private val useSystemPassthrough: Boolean = false,
+    private val passthroughPolicy: AudioPassthroughPolicy = AudioPassthroughPolicy.ALLOW_ALL,
+    private val deniedTranscodeMimes: Set<String> = emptySet(),
     private val bluetoothForcePcm: Boolean = false,
     private val ttsForceStereoPcm: Boolean = false,
     private val ttsAc3MixMode: Boolean = false,
@@ -2383,12 +2463,15 @@ private class SubtitleOffsetRenderersFactory(
     private val initialForcePcm: Boolean = false,
     /**
      * When true, [EXTENSION_RENDERER_MODE_PREFER] applies to audio only — video stays on the
-     * platform MediaCodec path so Bluetooth PCM policy does not force software video decode.
+     * platform MediaCodec path so Bluetooth/TTS/Optical/PCM audio policy does not force software video decode.
      */
     private val preferSoftwareAudioOnly: Boolean = false,
     private val mapDv7ToHevc: Boolean = false,
     private val isInBackgroundProvider: () -> Boolean = { false },
+    private val onDiagnosticEvent: ((String) -> Unit)? = null,
     private val onPlaybackSpeedAwareAudioSinkCreated: (PlaybackSpeedAwareAudioSink) -> Unit,
+    private val onSurroundIecAudioSinkCreated: (SurroundIecAudioSinkDecorator) -> Unit = {},
+    private val onTtsAudioSinkCreated: (TtsAudioSinkDecorator) -> Unit = {},
     private val onFfmpegAudioRendererChanged: (FfmpegAudioRenderer?) -> Unit,
     private val onCuesShown: (List<Cue>) -> Unit = {},
     private val presentCues: (List<Cue>) -> List<Cue> = { it }
@@ -2449,15 +2532,20 @@ private class SubtitleOffsetRenderersFactory(
         // For TTS auto-stereo on HDMI/Optical, keep real output capabilities on DefaultAudioSink
         // and gate passthrough in PlaybackSpeedAwareAudioSink so turning TTS off restores
         // original passthrough in place without rebuilding the player.
+        var pinnedOutputEncodings: Set<Int>? = null
         val builder = when {
             bluetoothForcePcm -> {
+                val btCaps = AudioOutputRouteDetector.bluetoothPcmOnlyCapabilities()
+                pinnedOutputEncodings = PassthroughOutputReturn.encodingsOf(btCaps)
                 DefaultAudioSink.Builder()
-                    .setAudioCapabilities(AudioOutputRouteDetector.bluetoothPcmOnlyCapabilities())
+                    .setAudioCapabilities(btCaps)
             }
             forceOpticalPassthrough || pinOpticalCapabilitiesForRestore -> {
                 @Suppress("DEPRECATION")
+                val stableCaps = buildStableAudioCapabilities(context, true)
+                pinnedOutputEncodings = PassthroughOutputReturn.encodingsOf(stableCaps)
                 DefaultAudioSink.Builder()
-                    .setAudioCapabilities(buildStableAudioCapabilities(context, true))
+                    .setAudioCapabilities(stableCaps)
             }
             else -> DefaultAudioSink.Builder(context)
         }
@@ -2466,8 +2554,8 @@ private class SubtitleOffsetRenderersFactory(
             .setAudioProcessors(
                 arrayOf(
                     ttsStereoDownmixAudioProcessor,
-                    gainAudioProcessor,
-                    nightModeAudioProcessor
+                    nightModeAudioProcessor,
+                    gainAudioProcessor
                 )
             )
         val baseAudioSink = builder.build()
@@ -2480,17 +2568,58 @@ private class SubtitleOffsetRenderersFactory(
         } else {
             baseAudioSink
         }
+        var topSinkRef: TtsAudioSinkDecorator? = null
+        val iecSinkInstance: IecPassthroughAudioSink? = if (
+            !useSystemPassthrough &&
+            !bluetoothForcePcm &&
+            !forceOpticalPassthrough
+        ) {
+            IecPassthroughAudioSink(
+                sink = audioSinkForPlayback,
+                hbrIecEnabled = true,
+                onDiagnosticEvent = onDiagnosticEvent,
+                onIecBecameReady = {
+                    topSinkRef?.notifyAudioProcessingRequirementChanged()
+                }
+            )
+        } else {
+            null
+        }
+        val sinkWithOptionalIec: AudioSink = iecSinkInstance ?: audioSinkForPlayback
+        // Layer A (upstream original): PlaybackSpeed + Bluetooth PCM sink.
         val playbackSpeedAwareAudioSink = PlaybackSpeedAwareAudioSink(
-            sink = audioSinkForPlayback,
+            sink = sinkWithOptionalIec,
             initialForcePcm = initialForcePcm,
-            forcePcmForBluetooth = bluetoothForcePcm,
-            forcePcmForTts = ttsForceStereoPcm,
-            ttsAc3MixMode = ttsAc3MixMode,
-            forceAc3Support = forceOpticalPassthrough || pinOpticalCapabilitiesForRestore
+            forcePcmForBluetooth = bluetoothForcePcm
         )
         playbackSpeedAwareAudioSink.setInitialPlaybackSpeed(playbackSpeedProvider())
         onPlaybackSpeedAwareAudioSinkCreated(playbackSpeedAwareAudioSink)
-        return playbackSpeedAwareAudioSink
+
+        // Layer B (isolated fork decorator): Surround policy + IEC monitor/pacer + TrueHD anchor.
+        val surroundIecAudioSink = SurroundIecAudioSinkDecorator(
+            upstreamSink = playbackSpeedAwareAudioSink,
+            iecSink = iecSinkInstance,
+            passthroughPolicy = passthroughPolicy,
+            onDiagnosticEvent = onDiagnosticEvent,
+            forceAc3Support = forceOpticalPassthrough ||
+                pinOpticalCapabilitiesForRestore ||
+                deniedTranscodeMimes.isNotEmpty(),
+            platformSink = baseAudioSink,
+            pinnedOutputEncodings = pinnedOutputEncodings
+        )
+        onSurroundIecAudioSinkCreated(surroundIecAudioSink)
+
+        // Layer C (isolated custom TTS decorator): zero-impact pass-through when TTS is off.
+        val ttsAudioSink = TtsAudioSinkDecorator(
+            delegate = surroundIecAudioSink,
+            upstreamSpeedSink = playbackSpeedAwareAudioSink,
+            surroundSink = surroundIecAudioSink,
+            forcePcmForTts = ttsForceStereoPcm,
+            ttsAc3MixMode = ttsAc3MixMode
+        )
+        topSinkRef = ttsAudioSink
+        onTtsAudioSinkCreated(ttsAudioSink)
+        return ttsAudioSink
     }
 
     override fun buildAudioRenderers(
@@ -2503,7 +2632,9 @@ private class SubtitleOffsetRenderersFactory(
         eventListener: AudioRendererEventListener,
         out: ArrayList<Renderer>
     ) {
-        val playbackAwareSink = audioSink as? PlaybackSpeedAwareAudioSink
+        val ttsSink = audioSink as? TtsAudioSinkDecorator
+        val surroundSink = audioSink as? SurroundIecAudioSinkDecorator
+        val speedSink = audioSink as? PlaybackSpeedAwareAudioSink
         val startIndex = out.size
         super.buildAudioRenderers(
             context,
@@ -2515,7 +2646,7 @@ private class SubtitleOffsetRenderersFactory(
             eventListener,
             out
         )
-        if (playbackAwareSink != null && out.size > startIndex) {
+        if ((ttsSink != null || surroundSink != null || speedSink != null) && out.size > startIndex) {
             val mediaCodecAudioRendererIndex = (startIndex until out.size)
                 .firstOrNull { index -> out[index] is MediaCodecAudioRenderer }
                 ?: startIndex
@@ -2527,7 +2658,19 @@ private class SubtitleOffsetRenderersFactory(
                     enableDecoderFallback = enableDecoderFallback,
                     eventHandler = eventHandler,
                     eventListener = eventListener,
-                    playbackSpeedAwareAudioSink = playbackAwareSink
+                    audioSink = audioSink,
+                    shouldForcePcmForFormat = { format ->
+                        ttsSink?.shouldForcePcmForFormat(format)
+                            ?: surroundSink?.shouldForcePcmForFormat(format)
+                            ?: speedSink?.shouldForcePcmForFormat(format)
+                            ?: false
+                    },
+                    shouldDeferToExtensionDecoder = { format ->
+                        val surroundDenied = ttsSink?.isSurroundPolicyDeniedPassthrough(format)
+                            ?: surroundSink?.isPolicyDeniedPassthrough(format)
+                            ?: false
+                        surroundDenied || (ttsSink?.shouldRouteToFfmpegForTtsAc3Mix(format) == true)
+                    }
                 )
         }
         applyFfmpegRendererSettings(out)
@@ -2569,7 +2712,8 @@ private class SubtitleOffsetRenderersFactory(
                 audioOutputChannels = audioOutputChannels,
                 downmixNormalizationEnabled = downmixNormalizationEnabled,
                 lfeMixLevel = downmixLfeLevel,
-                forceOpticalPassthrough = forceOpticalPassthrough
+                forceOpticalPassthrough = forceOpticalPassthrough,
+                deniedTranscodeMimes = deniedTranscodeMimes
             )
         }
         onFfmpegAudioRendererChanged(ffmpegRenderers.firstOrNull())
@@ -2906,21 +3050,12 @@ private fun buildStableAudioCapabilities(context: Context, forceOpticalPassthrou
         supportedEncodings += C.ENCODING_DTS
     }
     if (forceOpticalPassthrough) {
-        val forced = intArrayOf(
-            C.ENCODING_AC3,
-            C.ENCODING_E_AC3,
-            C.ENCODING_E_AC3_JOC,
-            C.ENCODING_DTS,
-            C.ENCODING_DTS_HD
-        )
-        for (encoding in forced) {
-            if (encoding !in supportedEncodings) {
-                supportedEncodings += encoding
-            }
+        if (C.ENCODING_AC3 !in supportedEncodings) {
+            supportedEncodings += C.ENCODING_AC3
         }
     }
     val maxChannelCount = if (forceOpticalPassthrough) {
-        maxOf(detected.maxChannelCount, 8)
+        maxOf(detected.maxChannelCount, 6)
     } else {
         detected.maxChannelCount
     }

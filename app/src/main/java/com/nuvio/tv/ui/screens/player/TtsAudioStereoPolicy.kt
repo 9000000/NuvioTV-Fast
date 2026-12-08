@@ -80,6 +80,18 @@ internal object TtsAudioStereoPolicy {
         ttsAutoStereoDownmix: Boolean
     ): Boolean = isBluetooth || shouldForceStereoForTts(ttsEnabled, ttsAutoStereoDownmix)
 
+    /**
+     * MPV does not run ExoPlayer's FFmpeg 5.1 AC-3 TTS mixer. Because enabling
+     * [ttsSurroundAc3MixEnabled] automatically turns off [ttsAutoStereoDownmix] in DataStore,
+     * MPV must treat either TTS surround/stereo flag as requiring stereo PCM when TTS is on.
+     */
+    fun shouldForceStereoPcmForMpv(
+        isBluetooth: Boolean,
+        ttsEnabled: Boolean,
+        ttsAutoStereoDownmix: Boolean,
+        ttsSurroundAc3MixEnabled: Boolean
+    ): Boolean = isBluetooth || (ttsEnabled && (ttsAutoStereoDownmix || ttsSurroundAc3MixEnabled))
+
     fun isSoftwareOnlySurroundMime(mimeType: String?): Boolean {
         if (mimeType.isNullOrBlank()) return false
         return mimeType in SOFTWARE_ONLY_SURROUND_MIMES
@@ -113,8 +125,8 @@ internal object TtsAudioStereoPolicy {
         val forceStereoPcm = isBluetooth || forceStereoForTts
         val forceOptical = !forceStereoPcm &&
             !ttsAc3SurroundMix &&
-            settings.forceOpticalPassthrough &&
-            settings.decoderPriority != 0
+            playbackSpeed == 1f &&
+            settings.isForceOpticalActive
 
         val downmixEnabled = when {
             forceStereoPcm -> true

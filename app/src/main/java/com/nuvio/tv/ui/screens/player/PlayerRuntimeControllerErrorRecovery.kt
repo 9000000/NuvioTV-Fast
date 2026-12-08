@@ -357,14 +357,12 @@ internal fun PlayerRuntimeController.refreshStableProgressResetGate() {
 }
 
 /**
- * Silent PCM audio fallback for ERROR_CODE_AUDIO_TRACK_INIT_FAILED (5001).
+ * PCM audio fallback for ERROR_CODE_AUDIO_TRACK_INIT_FAILED (5001).
  *
  * When the decoder is set to EXTENSION_RENDERER_MODE_ON (decoderPriority == 1,
  * the default) and tunneling is NOT active, audio passthrough may fail on certain devices/formats.
- * Instead of tearing down and re-building the entire player, we apply an
- * imperceptible speed change (1.00001×) which forces ExoPlayer to decode audio
- * through the software PCM pipeline — identical to what happens when the user
- * manually changes playback speed.
+ * Rebuilds ExoPlayer once at the current position with forced PCM output so audio is decoded
+ * instead of passed through as raw bitstream.
  *
  * This is a one-shot attempt per stream; if it fails again the normal retry
  * logic takes over.

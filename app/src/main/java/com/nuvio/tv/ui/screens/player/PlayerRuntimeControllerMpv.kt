@@ -42,10 +42,11 @@ internal fun PlayerRuntimeController.attachMpvView(view: NuvioMpvSurfaceView?) {
         view.applySubtitleStyle(_uiState.value.effectiveSubtitleStyle, _uiState.value.effectiveAssSubtitleStyle)
         view.setSubtitleDelayMs(mpvSubtitleDelayMs(_uiState.value.subtitleDelayMs))
         view.applyStereoPcmOverride(
-            forceStereo = TtsAudioStereoPolicy.shouldForceStereoPcm(
+            forceStereo = TtsAudioStereoPolicy.shouldForceStereoPcmForMpv(
                 isBluetooth = currentAudioOutputRoute?.isBluetooth == true,
                 ttsEnabled = _uiState.value.ttsConfig.enabled,
-                ttsAutoStereoDownmix = _uiState.value.ttsConfig.autoStereoDownmix
+                ttsAutoStereoDownmix = _uiState.value.ttsConfig.autoStereoDownmix,
+                ttsSurroundAc3MixEnabled = _uiState.value.ttsConfig.surroundAc3MixEnabled
             ),
             reloadOutput = false
         )
@@ -171,10 +172,11 @@ internal fun PlayerRuntimeController.initializeMpvPlayer(
         view.applySubtitleStyle(_uiState.value.effectiveSubtitleStyle, _uiState.value.effectiveAssSubtitleStyle)
         view.setSubtitleDelayMs(mpvSubtitleDelayMs(_uiState.value.subtitleDelayMs))
         view.applyStereoPcmOverride(
-            forceStereo = TtsAudioStereoPolicy.shouldForceStereoPcm(
+            forceStereo = TtsAudioStereoPolicy.shouldForceStereoPcmForMpv(
                 isBluetooth = currentAudioOutputRoute?.isBluetooth == true,
                 ttsEnabled = _uiState.value.ttsConfig.enabled,
-                ttsAutoStereoDownmix = _uiState.value.ttsConfig.autoStereoDownmix
+                ttsAutoStereoDownmix = _uiState.value.ttsConfig.autoStereoDownmix,
+                ttsSurroundAc3MixEnabled = _uiState.value.ttsConfig.surroundAc3MixEnabled
             ),
             reloadOutput = false
         )

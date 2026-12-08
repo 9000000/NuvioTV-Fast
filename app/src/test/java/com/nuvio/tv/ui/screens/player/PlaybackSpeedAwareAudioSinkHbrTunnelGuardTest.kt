@@ -17,7 +17,7 @@ class PlaybackSpeedAwareAudioSinkHbrTunnelGuardTest {
 
     @Test
     fun everyHbrFormat_demandsNonTunnelledVideo() {
-        val sink = PlaybackSpeedAwareAudioSink(sink = PlainSink())
+        val sink = surroundSink()
         for (mime in HBR_MIMES) {
             assertTrue(mime, sink.hbrDemandsNonTunnelledVideo(format(mime)))
         }
@@ -25,7 +25,7 @@ class PlaybackSpeedAwareAudioSinkHbrTunnelGuardTest {
 
     @Test
     fun otherFormats_keepTheirTunnel() {
-        val sink = PlaybackSpeedAwareAudioSink(sink = PlainSink())
+        val sink = surroundSink()
         for (mime in NON_HBR_MIMES) {
             assertFalse(mime, sink.hbrDemandsNonTunnelledVideo(format(mime)))
         }
@@ -34,7 +34,7 @@ class PlaybackSpeedAwareAudioSinkHbrTunnelGuardTest {
 
     @Test
     fun stillDemandsIt_whileTheFormatIsBeingDecodedToPcm() {
-        val sink = PlaybackSpeedAwareAudioSink(sink = PlainSink())
+        val sink = surroundSink()
         sink.setPlaybackParameters(PlaybackParameters(1.25f))
         assertTrue(sink.shouldForcePcmForFormat(format(MimeTypes.AUDIO_TRUEHD)))
         assertTrue(sink.hbrDemandsNonTunnelledVideo(format(MimeTypes.AUDIO_TRUEHD)))
@@ -45,7 +45,7 @@ class PlaybackSpeedAwareAudioSinkHbrTunnelGuardTest {
         val denyAll = AudioPassthroughPolicy(
             allowAc3 = false, allowEac3 = false, allowTrueHd = false, allowDts = false, allowDtsHd = false
         )
-        val sink = PlaybackSpeedAwareAudioSink(sink = PlainSink(), passthroughPolicy = denyAll)
+        val sink = surroundSink(passthroughPolicy = denyAll)
         val trueHd = format(MimeTypes.AUDIO_TRUEHD)
         assertEquals(AudioSink.SINK_FORMAT_UNSUPPORTED, sink.getFormatSupport(trueHd))
         assertTrue(sink.hbrDemandsNonTunnelledVideo(trueHd))
@@ -55,14 +55,14 @@ class PlaybackSpeedAwareAudioSinkHbrTunnelGuardTest {
 
     @Test
     fun iecRule_isUnchanged() {
-        val sink = PlaybackSpeedAwareAudioSink(sink = PlainSink())
+        val sink = surroundSink()
         assertFalse(sink.demandsNonTunnelledVideo(format(MimeTypes.AUDIO_TRUEHD)))
         assertFalse(sink.demandsNonTunnelledVideo(format(MimeTypes.AUDIO_AC3)))
     }
 
     @Test
     fun tunnelAudioClass_isPcm_whenSpeedForcesDecode() {
-        val sink = PlaybackSpeedAwareAudioSink(sink = PlainSink())
+        val sink = surroundSink()
         sink.setPlaybackParameters(PlaybackParameters(1.25f))
         sink.configure(format(MimeTypes.AUDIO_TRUEHD), 0, null)
         assertEquals(PlaybackSpeedAwareAudioSink.TUNNEL_AUDIO_CLASS_PCM, sink.currentTunnelAudioClass)
@@ -74,10 +74,17 @@ class PlaybackSpeedAwareAudioSinkHbrTunnelGuardTest {
 
     @Test
     fun tunnelAudioClass_isBitstream_whenPassthroughIsLive() {
-        val sink = PlaybackSpeedAwareAudioSink(sink = PlainSink())
+        val sink = surroundSink()
         sink.configure(format(MimeTypes.AUDIO_AC3), 0, null)
         assertEquals(MimeTypes.AUDIO_AC3, sink.currentTunnelAudioClass)
     }
+
+    private fun surroundSink(
+        passthroughPolicy: AudioPassthroughPolicy = AudioPassthroughPolicy.ALLOW_ALL
+    ): SurroundIecAudioSinkDecorator = SurroundIecAudioSinkDecorator(
+        upstreamSink = PlaybackSpeedAwareAudioSink(sink = PlainSink()),
+        passthroughPolicy = passthroughPolicy
+    )
 
     private fun format(mime: String): Format = Format.Builder()
         .setSampleMimeType(mime)

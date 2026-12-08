@@ -157,7 +157,7 @@ private fun PlayerRuntimeController.keepFormatsForPlayingBitstream(
     reason: String,
     next: SurroundResolveResult
 ): Boolean {
-    val sink = playbackSpeedAwareAudioSink ?: return false
+    val sink = surroundIecAudioSink ?: return false
     val bitstreamPlaying = sink.isIecHbrActive() || sink.isDirectPlaybackActive()
     if (!bitstreamPlaying) return false
     val hdmi = AudioChainProbe.hdmiPlugSnapshot(context)
@@ -212,7 +212,7 @@ private fun PlayerRuntimeController.commitSurroundResolution(
 ) {
     val routeKey = currentAudioOutputRoute?.key ?: inputs.routeKey
     val policy = surround.resolution.policy
-    val policyChanged = playbackSpeedAwareAudioSink?.setPassthroughPolicy(policy) == true
+    val policyChanged = surroundIecAudioSink?.setPassthroughPolicy(policy) == true
     currentAudioPassthroughPolicy = policy
     ffmpegAudioRenderer?.applyDownmixSettings(
         downmixEnabled = surround.downmixEnabled,
@@ -242,7 +242,7 @@ private fun PlayerRuntimeController.commitSurroundResolution(
     )
     if (!changed) return
     val wasPlaying = hasActivePlayIntent() && !userPausedManually
-    playbackSpeedAwareAudioSink?.notifyAudioProcessingRequirementChanged()
+    notifyActiveAudioSinkCapabilitiesChanged()
     _exoPlayer?.let { player ->
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().build()
         if (!wasPlaying || userPausedManually) {

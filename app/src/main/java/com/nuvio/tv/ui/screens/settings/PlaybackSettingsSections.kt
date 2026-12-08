@@ -110,6 +110,7 @@ private fun PlaybackSectionContent(
         PlaybackSection.PLAYER_INTERFACE -> PlaybackPlayerInterfaceSection(playerSettings, onUpdate)
         PlaybackSection.AUDIO -> PlaybackAudioSection(playerSettings, onUpdate, onOpenDialog)
         PlaybackSection.SUBTITLES -> PlaybackSubtitlesSection(playerSettings, onUpdate, onOpenDialog, customFontName)
+        PlaybackSection.TTS -> PlaybackTtsSection(playerSettings, onUpdate, onOpenDialog)
         PlaybackSection.VIDEO -> PlaybackVideoSection(playerSettings, transparentLetterbox, zeroDoviLevel5, onUpdate, onOpenDialog)
         PlaybackSection.BUFFER_NETWORK -> PlaybackBufferNetworkSection(playerSettings, onUpdate, onMemorySettingChanged)
         PlaybackSection.P2P -> PlaybackP2pSection(p2p, onUpdate, onOpenDialog, onClearTorrentCache)
@@ -157,7 +158,8 @@ internal fun PlaybackSettingsDialogs(
         )
         else -> {
             AutoPlaySettingsDialogs(dialog, settings, installedAddonNames, enabledPluginNames, onUpdate, onDismiss)
-            AudioSettingsDialogs(dialog, settings, onUpdate, onDismiss, ttsVoices)
+            AudioSettingsDialogs(dialog, settings, onUpdate, onDismiss)
+            TtsSettingsDialogs(dialog, settings, onUpdate, onDismiss, ttsVoices)
             SubtitleSettingsDialogs(dialog, settings, onUpdate, onDismiss, customFontName, onPickCustomFont, onClearCustomFont)
             VideoSettingsDialogs(dialog, settings, onUpdate, onDismiss)
             P2pSettingsDialogs(dialog, p2p, onUpdate, onDismiss)

@@ -6,7 +6,6 @@ import com.nuvio.tv.data.repository.AddonPlayerEventTarget
 import android.app.Activity
 import android.content.Context
 import android.media.AudioDeviceCallback
-import android.media.audiofx.LoudnessEnhancer
 import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.media3.common.C
@@ -492,6 +491,8 @@ class PlayerRuntimeController(
     @Volatile var exoPlayerView: androidx.media3.ui.PlayerView? = null
     internal var _loadControl: DefaultLoadControl? = null
     internal var playbackSpeedAwareAudioSink: PlaybackSpeedAwareAudioSink? = null
+    internal var surroundIecAudioSink: SurroundIecAudioSinkDecorator? = null
+    internal var ttsAudioSink: TtsAudioSinkDecorator? = null
 
     internal var progressJob: Job? = null
     internal var vodTelemetryJob: Job? = null
@@ -720,7 +721,6 @@ class PlayerRuntimeController(
     internal val ffmpegTtsPcmSink = FfmpegTtsPcmSink { ffmpegAudioRenderer }
     internal val gainAudioProcessor = GainAudioProcessor()
     internal val nightModeAudioProcessor = NightModeAudioProcessor()
-    internal var loudnessEnhancer: LoudnessEnhancer? = null
     internal var trackSelector: DefaultTrackSelector? = null
     internal var currentMediaSession: MediaSession? = null
     internal var mpvMediaSessionPlayer: MpvMediaSessionPlayer? = null

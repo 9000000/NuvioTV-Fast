@@ -441,4 +441,120 @@ class TtsAudioStereoPolicyTest {
         assertTrue(btConfig.forceStereoPcm)
         assertEquals(AudioOutputChannels.CHANNELS_2_0, btConfig.audioOutputChannels)
     }
+
+    @Test
+    fun `mpv forces stereo PCM when tts is enabled with either autoStereo or surroundAc3Mix`() {
+        assertTrue(
+            TtsAudioStereoPolicy.shouldForceStereoPcmForMpv(
+                isBluetooth = false,
+                ttsEnabled = true,
+                ttsAutoStereoDownmix = false,
+                ttsSurroundAc3MixEnabled = true
+            )
+        )
+        assertTrue(
+            TtsAudioStereoPolicy.shouldForceStereoPcmForMpv(
+                isBluetooth = false,
+                ttsEnabled = true,
+                ttsAutoStereoDownmix = true,
+                ttsSurroundAc3MixEnabled = false
+            )
+        )
+        assertFalse(
+            TtsAudioStereoPolicy.shouldForceStereoPcmForMpv(
+                isBluetooth = false,
+                ttsEnabled = true,
+                ttsAutoStereoDownmix = false,
+                ttsSurroundAc3MixEnabled = false
+            )
+        )
+        assertFalse(
+            TtsAudioStereoPolicy.shouldForceStereoPcmForMpv(
+                isBluetooth = false,
+                ttsEnabled = false,
+                ttsAutoStereoDownmix = true,
+                ttsSurroundAc3MixEnabled = true
+            )
+        )
+        assertTrue(
+            TtsAudioStereoPolicy.shouldForceStereoPcmForMpv(
+                isBluetooth = true,
+                ttsEnabled = false,
+                ttsAutoStereoDownmix = false,
+                ttsSurroundAc3MixEnabled = false
+            )
+        )
+    }
+
+    @Test
+    fun `force optical passthrough with software decoder disables tunneling compatibility`() {
+        val opticalPreferDevice = PlayerSettings(
+            decoderPriority = 1,
+            forceOpticalPassthrough = true,
+            tunnelingEnabled = true
+        )
+        assertTrue(opticalPreferDevice.isForceOpticalActive)
+        assertFalse(opticalPreferDevice.isTunnelingCompatible)
+        assertFalse(opticalPreferDevice.effectiveTunnelingEnabled)
+
+        val opticalDeviceOnly = PlayerSettings(
+            decoderPriority = 0,
+            forceOpticalPassthrough = true,
+            tunnelingEnabled = true
+        )
+        assertFalse(opticalDeviceOnly.isForceOpticalActive)
+        assertTrue(opticalDeviceOnly.isTunnelingCompatible)
+        assertTrue(opticalDeviceOnly.effectiveTunnelingEnabled)
+
+        val preferApp = PlayerSettings(
+            decoderPriority = 2,
+            forceOpticalPassthrough = false,
+            tunnelingEnabled = true,
+            downmixEnabled = true
+        )
+        assertFalse(preferApp.isTunnelingCompatible)
+        assertFalse(preferApp.effectiveTunnelingEnabled)
+        assertTrue(preferApp.effectiveDownmixEnabled)
+
+        val preferDeviceDownmix = PlayerSettings(
+            decoderPriority = 1,
+            downmixEnabled = true
+        )
+        assertFalse(preferDeviceDownmix.effectiveDownmixEnabled)
+
+        val preferAppWithOptical = PlayerSettings(
+            decoderPriority = 2,
+            downmixEnabled = true,
+            forceOpticalPassthrough = true
+        )
+        assertTrue(preferAppWithOptical.isForceOpticalActive)
+        assertFalse(preferAppWithOptical.effectiveDownmixEnabled)
+    }
+
+    @Test
+    fun `force optical passthrough pauses at non-1x playback speed and restores at 1x`() {
+        val settings = PlayerSettings(
+            decoderPriority = 1,
+            forceOpticalPassthrough = true,
+            ttsEnabled = false
+        )
+
+        val normalSpeed = TtsAudioStereoPolicy.resolveEffectiveOutput(
+            isBluetooth = false,
+            ttsEnabled = false,
+            ttsAutoStereoDownmix = true,
+            settings = settings,
+            playbackSpeed = 1.0f
+        )
+        assertTrue(normalSpeed.forceOpticalPassthrough)
+
+        val fastSpeed = TtsAudioStereoPolicy.resolveEffectiveOutput(
+            isBluetooth = false,
+            ttsEnabled = false,
+            ttsAutoStereoDownmix = true,
+            settings = settings,
+            playbackSpeed = 1.25f
+        )
+        assertFalse(fastSpeed.forceOpticalPassthrough)
+    }
 }

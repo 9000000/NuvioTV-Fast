@@ -878,6 +878,7 @@
     <string name="playback_external_send_skip_segments_sub">Gửi mốc thời gian phần giới thiệu và đoạn kết sang trình phát bên ngoài để tự động bỏ qua. Chỉ hỗ trợ trên các trình phát tương thích; trình phát khác sẽ không sử dụng thông tin này.</string>
     <string name="playback_section_subtitles">Phụ đề</string>
     <string name="playback_section_subtitles_desc">Ngôn ngữ, kiểu và chế độ kết xuất.</string>
+    <string name="playback_section_tts_desc">Thuyết minh ngoại tuyến, tốc độ đọc, hạ tiếng phim và trộn 5.1 AC-3.</string>
     <string name="playback_afr_off">Tắt</string>
     <string name="playback_afr_off_sub">Không thay đổi tần số quét màn hình.</string>
     <string name="playback_afr_on_start">Khi bắt đầu</string>
@@ -944,10 +945,14 @@
     <string name="audio_decoder_priority">Thứ tự ưu tiên bộ giải mã</string>
     <string name="audio_enable_downmix_title">Bật tính năng hạ kênh âm thanh</string>
     <string name="audio_enable_downmix_subtitle">Sử dụng đường dẫn hạ kênh âm thanh của FFmpeg. Yêu cầu bật Ưu tiên bộ giải mã ứng dụng (FFmpeg). Khi tắt, âm thanh sẽ sử dụng lại đường dẫn xử lý trước đây của Android/thiết bị.</string>
+    <string name="audio_enable_downmix_sub_force_optical">Không khả dụng khi đang bật Buộc chuyển mã AC-3 (luôn xuất AC-3 5.1).</string>
     <string name="audio_tunneled">Phát lại qua đường hầm</string>
     <string name="audio_tunneled_sub">Đồng bộ âm thanh/video ở cấp phần cứng. Có thể cải thiện việc phát lại trên một số thiết bị Android TV</string>
     <string name="audio_force_optical_passthrough">Buộc chuyển mã AC-3 (Cổng quang/SPDIF)</string>
     <string name="audio_force_optical_passthrough_sub">Chuyển mã các định dạng đa kênh (TrueHD, DTS, AAC...) sang Dolby Digital 5.1 theo thời gian thực cho kết nối Cổng quang/SPDIF.</string>
+    <string name="audio_tunneled_sub_prefer_app">Không khả dụng khi thứ tự ưu tiên đang đặt là Ưu tiên bộ giải mã ứng dụng (FFmpeg)</string>
+    <string name="audio_tunneled_sub_force_optical">Không khả dụng khi đang bật Buộc chuyển mã AC-3 (Cổng quang/SPDIF)</string>
+    <string name="audio_surround_allow_ac3_sub_force_optical">Bắt buộc bật khi đang sử dụng Buộc chuyển mã AC-3 (Cổng quang/SPDIF).</string>
     <!-- DV7 Handling Mode -->
     <string name="dv7_handling_title">Xử lý Dolby Vision</string>
     <string name="dv7_handling_dialog_subtitle">Chọn cách xử lý luồng DV khi phát</string>
@@ -2162,7 +2167,7 @@
     <string name="audio_mix_persist_off">Lưu giữa các phiên: TẮT</string>
     <string name="audio_mix_range">Khoảng: %1$d dB đến %2$d dB</string>
     <string name="audio_mix_range_saved">Khoảng: %1$d dB đến %2$d dB (đã lưu)</string>
-    <string name="audio_mix_unavailable">Khuếch đại không có sẵn trên thiết bị này</string>
+    <string name="audio_mix_unavailable">Khuếch đại không khả dụng khi đang passthrough bitstream hoặc trên thiết bị này</string>
     <string name="audio_center_mix_label">Hạ kênh: Mức trộn kênh trung tâm</string>
     <string name="audio_center_mix_value_db">%1$d dB</string>
     <string name="audio_center_mix_help">Mức trộn kênh trung tâm tính bằng dB theo siêu dữ liệu hoặc mặc định (-3 dB)</string>

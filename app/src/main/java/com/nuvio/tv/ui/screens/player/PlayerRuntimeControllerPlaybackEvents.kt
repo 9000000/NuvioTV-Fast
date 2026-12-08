@@ -231,15 +231,23 @@ internal fun PlayerRuntimeController.skipInterval(interval: SkipInterval): Boole
     return true
 }
 
+internal fun PlayerRuntimeController.isExoBitstreamOutputActive(): Boolean {
+    if (isUsingMpvEngine()) return false
+    return (ttsAudioSink?.isDirectPlaybackActive() == true) ||
+        (surroundIecAudioSink?.isIecHbrActive() == true) ||
+        isTtsAc3MixActive()
+}
+
 internal fun PlayerRuntimeController.applyAudioAmplification(db: Int) {
     val clampedDb = db.coerceIn(AUDIO_AMPLIFICATION_MIN_DB, AUDIO_AMPLIFICATION_MAX_DB)
-    val isAudioAmplificationAvailable = isUsingMpvEngine() || _exoPlayer != null
+    val isBitstreamOutput = isExoBitstreamOutputActive()
+    val isAudioAmplificationAvailable = isUsingMpvEngine() || (_exoPlayer != null && !isBitstreamOutput)
     val wasActive = gainAudioProcessor.isGainEnabled()
     gainAudioProcessor.setGainDb(if (isAudioAmplificationAvailable) clampedDb else AUDIO_AMPLIFICATION_MIN_DB)
     val isActiveNow = gainAudioProcessor.isGainEnabled()
 
     if (wasActive != isActiveNow && !isUsingMpvEngine()) {
-        playbackSpeedAwareAudioSink?.notifyAudioProcessingRequirementChanged()
+        notifyActiveAudioSinkCapabilitiesChanged()
         _exoPlayer?.let { player ->
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().build()
         }
@@ -263,7 +271,7 @@ internal fun PlayerRuntimeController.applyNightMode(mode: NightMode) {
     nightModeAudioProcessor.setMode(mode)
 
     if (wasActive != nightModeAudioProcessor.isNightModeEnabled()) {
-        playbackSpeedAwareAudioSink?.notifyAudioProcessingRequirementChanged()
+        notifyActiveAudioSinkCapabilitiesChanged()
         _exoPlayer?.let { player ->
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().build()
         }
@@ -283,7 +291,8 @@ internal fun PlayerRuntimeController.updateAudioControlAvailability(
     selectedAudioIndex: Int = _uiState.value.selectedAudioTrackIndex
 ) {
     val selectedTrack = audioTracks.getOrNull(selectedAudioIndex)
-    val isAudioAmplificationAvailable = isUsingMpvEngine() || _exoPlayer != null
+    val isBitstreamOutput = isExoBitstreamOutputActive()
+    val isAudioAmplificationAvailable = isUsingMpvEngine() || (_exoPlayer != null && !isBitstreamOutput)
     val isCenterMixAvailable =
         ffmpegAudioRenderer?.isCenterMixActive() == true &&
             !isTtsAc3MixActive() &&
@@ -297,7 +306,8 @@ internal fun PlayerRuntimeController.updateAudioControlAvailability(
         state.copy(
             isAudioAmplificationAvailable = isAudioAmplificationAvailable,
             isCenterMixAvailable = isCenterMixAvailable,
-            isNightModeAvailable = _exoPlayer != null && !isUsingMpvEngine()
+            isNightModeAvailable = _exoPlayer != null && !isUsingMpvEngine() && !isBitstreamOutput,
+            isDirectPassthroughActive = if (isUsingMpvEngine()) state.isDirectPassthroughActive else isBitstreamOutput
         )
     }
 }
@@ -1991,16 +2001,6 @@ fun PlayerRuntimeController.onEvent(
         is PlayerEvent.OnSetPlaybackSpeed -> {
             if (partyBlocksControl()) return
             partyRateNudge = null
-            if (isUsingMpvEngine()) {
-                setPlaybackSpeedInternal(event.speed)
-            } else {
-                _exoPlayer?.let { player ->
-                    player.setPlaybackSpeed(event.speed)
-                    player.trackSelectionParameters = player.trackSelectionParameters
-                        .buildUpon()
-                        .build()
-                }
-            }
             _uiState.update {
                 it.copy(
                     playbackSpeed = event.speed,
@@ -2008,6 +2008,17 @@ fun PlayerRuntimeController.onEvent(
                     showSubtitleTimingDialog = false,
                     showSubtitleDelayOverlay = false
                 )
+            }
+            if (isUsingMpvEngine()) {
+                setPlaybackSpeedInternal(event.speed)
+            } else {
+                _exoPlayer?.let { player ->
+                    onTtsOrOpticalPlaybackSpeedChanged()
+                    player.setPlaybackSpeed(event.speed)
+                    player.trackSelectionParameters = player.trackSelectionParameters
+                        .buildUpon()
+                        .build()
+                }
             }
             contentId?.takeIf { it.isNotBlank() }?.let { id ->
                 scope.launch { trackPreferenceDataStore.savePlaybackSpeed(id, event.speed) }
@@ -2611,7 +2622,7 @@ internal data class PlaybackStatsRuntimeSnapshot(
 )
 
 internal fun PlayerRuntimeController.buildPlaybackStatsRuntimeSnapshot(): PlaybackStatsRuntimeSnapshot {
-    val sink = playbackSpeedAwareAudioSink
+    val sink = surroundIecAudioSink
     return PlaybackStatsRuntimeSnapshot(
         streamInfo = buildStreamInfoData(),
         hudSample = playbackAnalyticsDiagnostics.hudSample(),

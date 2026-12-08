@@ -376,6 +376,9 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
                     frameRateMatchingMode = settings.frameRateMatchingMode,
                     tunnelingEnabled = settings.effectiveTunnelingEnabled &&
                             !tunnelingBlockedByUsbAudio &&
+                            !isSafeAudioModeActiveForCurrentPlayback &&
+                            !isTtsAudioRouteOverrideActive() &&
+                            !tunnelingDisabledStreamUrls.contains(currentStreamUrl) &&
                             resolvedInternalPlayerEngine != InternalPlayerEngine.MVP_PLAYER,
                     persistAudioAmplification = settings.persistAudioAmplification,
                     audioAmplificationDb = resolvedAudioAmplificationDb,
@@ -401,6 +404,14 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
             }
             if (settings.nightMode != currentState.nightMode) {
                 applyNightMode(settings.nightMode)
+            }
+            if (!isUsingMpvEngine()) {
+                _exoPlayer?.let { player ->
+                    val desiredSkipSilence = settings.skipSilence && !settings.ttsEnabled
+                    if (player.skipSilenceEnabled != desiredSkipSilence) {
+                        player.skipSilenceEnabled = desiredSkipSilence
+                    }
+                }
             }
 
             if (settings.rememberAudioDelayPerDevice && !wasRememberingAudioDelayPerDevice) {
@@ -1215,7 +1226,7 @@ internal fun PlayerRuntimeController.maybeScheduleTunnelAvSyncWatchdog() {
                 PlayerTunnelAvSyncPolicy.Decision.Stop -> return@launch
                 PlayerTunnelAvSyncPolicy.Decision.None -> Unit
                 PlayerTunnelAvSyncPolicy.Decision.DisableTunnelingAndRebuild -> {
-                    val audioClass = playbackSpeedAwareAudioSink?.currentTunnelAudioClass
+                    val audioClass = surroundIecAudioSink?.currentTunnelAudioClass
                     val audioLabel = audioClass ?: "unknown"
                     val response = PlayerTunnelAvSyncPolicy.stallResponse(
                         result.reason, currentStreamUrl, tunnelStallStrike
@@ -1475,8 +1486,8 @@ internal fun PlayerRuntimeController.observeSubtitleTts() {
                     null
                 }
                 val sinkDesynced = desiredExoStereo != null && (
-                    playbackSpeedAwareAudioSink?.isTtsForceStereoPcm() != desiredExoStereo.forceStereoForTts ||
-                        playbackSpeedAwareAudioSink?.isTtsAc3MixMode() != desiredExoStereo.ttsAc3SurroundMix ||
+                    ttsAudioSink?.isTtsForceStereoPcm() != desiredExoStereo.forceStereoForTts ||
+                        ttsAudioSink?.isTtsAc3MixMode() != desiredExoStereo.ttsAc3SurroundMix ||
                         ttsStereoDownmixAudioProcessor.isEnabled() != desiredExoStereo.forceStereoForTts
                     )
                 previousRouteSignature = routeSignature
@@ -1492,7 +1503,7 @@ internal fun PlayerRuntimeController.observeSubtitleTts() {
                     // Live slider update for voice/center/surround gains without interrupting playback.
                     FfmpegTtsAc3Bridge.setTtsMixConfig(
                         renderer = ffmpegAudioRenderer,
-                        enabled = playbackSpeedAwareAudioSink?.isTtsAc3MixMode() == true,
+                        enabled = ttsAudioSink?.isTtsAc3MixMode() == true,
                         voiceGain = config.voiceVolume,
                         centerDuckGain = config.movieVolume,
                         surroundDuckGain = config.surroundDuckVolume
@@ -1536,11 +1547,10 @@ internal fun PlayerRuntimeController.observeSubtitleTts() {
             movieVolume = _uiState.map { it.ttsConfig.movieVolume }
         ).collect { (isSpeaking, movieVolume) ->
             val isPassthrough = if (isUsingMpvEngine()) {
-                false
+                mpvView?.isAudioPassthroughActiveNow() == true
             } else {
-                playbackSpeedAwareAudioSink?.let { sink ->
-                    sink.isDirectPlaybackActive() || sink.isIecHbrActive()
-                } ?: _uiState.value.isDirectPassthroughActive
+                (ttsAudioSink?.isDirectPlaybackActive() == true) ||
+                    (surroundIecAudioSink?.isIecHbrActive() == true)
             }
             if (_uiState.value.isDirectPassthroughActive != isPassthrough) {
                 _uiState.update { it.copy(isDirectPassthroughActive = isPassthrough) }

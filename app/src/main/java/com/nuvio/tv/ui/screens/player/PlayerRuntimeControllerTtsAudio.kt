@@ -1,0 +1,261 @@
+package com.nuvio.tv.ui.screens.player
+
+import android.util.Log
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * Isolated runtime bridge for Offline Subtitle TTS audio modes (2.0 Stereo PCM & 5.1 AC-3 Mix).
+ *
+ * Keeps upstream audio routing untouched when TTS is disabled; all TTS-specific sink/processor/
+ * renderer/MPV transitions live in this file.
+ */
+internal fun PlayerRuntimeController.isTtsStereoForceActive(): Boolean =
+    _uiState.value.ttsConfig.shouldForceStereoDownmix
+
+internal fun PlayerRuntimeController.isTtsAc3MixActive(): Boolean =
+    ttsAudioSink?.isTtsAc3MixMode() == true ||
+        FfmpegTtsAc3Bridge.isTtsAc3MixActive(ffmpegAudioRenderer)
+
+internal fun PlayerRuntimeController.isTtsAudioRouteOverrideActive(): Boolean =
+    isTtsStereoForceActive() || isTtsAc3MixActive()
+
+internal fun PlayerRuntimeController.onTtsAudioRouteChanged(
+    reason: String,
+    isBluetooth: Boolean
+): Boolean {
+    if (!isUsingMpvEngine() && _exoPlayer != null && !isBluetooth && isTtsAc3MixActive()) {
+        applyEffectiveAudioStereoModeInPlace(reason)
+        return true
+    }
+    return false
+}
+
+internal fun PlayerRuntimeController.onTtsTracksChanged() {
+    if (isUsingMpvEngine() || _exoPlayer == null || !_uiState.value.ttsConfig.enabled) return
+    val desired = resolveEffectiveStereoAudioConfig()
+    val sinkDesynced =
+        ttsAudioSink?.isTtsAc3MixMode() != desired.ttsAc3SurroundMix ||
+            ttsAudioSink?.isTtsForceStereoPcm() != desired.forceStereoForTts ||
+            ttsStereoDownmixAudioProcessor.isEnabled() != desired.forceStereoForTts
+    if (sinkDesynced) {
+        applyEffectiveAudioStereoModeInPlace("track_changed")
+    }
+}
+
+internal fun PlayerRuntimeController.onTtsOrOpticalPlaybackSpeedChanged() {
+    if (isUsingMpvEngine() || _exoPlayer == null) return
+    if (_uiState.value.ttsConfig.enabled || currentPlayerSettingsForReport.isForceOpticalActive) {
+        applyEffectiveAudioStereoModeInPlace("playback_speed")
+    }
+}
+
+internal fun PlayerRuntimeController.resolveEffectiveStereoAudioConfig(
+    ttsConfig: com.nuvio.tv.core.tts.SubtitleTtsConfig = _uiState.value.ttsConfig
+): EffectiveAudioStereoOutputConfig {
+    val player = _exoPlayer
+    val ttsSink = ttsAudioSink
+    val surroundSink = surroundIecAudioSink
+    val isBluetooth = currentAudioOutputRoute?.isBluetooth == true
+    val settings = currentPlayerSettingsForReport
+    val effectiveCachedDecoderPriority = if (ffmpegAudioRenderer != null) {
+        DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+    } else {
+        cachedDecoderPriority
+    }
+    val nativeTtsAc3Supported = FfmpegTtsAc3Bridge.isSupported(ffmpegAudioRenderer)
+    val supportsAc3Output = (ttsSink?.supportsAc3DirectOutput()
+        ?: surroundSink?.supportsAc3DirectOutput()
+        ?: false) && TtsAudioStereoPolicy.isAc3AllowedBySettings(settings)
+    val selectedTrackChannels = _uiState.value.audioTracks
+        .getOrNull(_uiState.value.selectedAudioTrackIndex)
+        ?.channelCount
+        ?.takeIf { it > 0 }
+    val activeChannelCount = player?.audioFormat?.channelCount?.takeIf { it > 0 }
+        ?: selectedTrackChannels
+        ?: 6
+    return TtsAudioStereoPolicy.resolveEffectiveOutput(
+        isBluetooth = isBluetooth,
+        ttsEnabled = ttsConfig.enabled,
+        ttsAutoStereoDownmix = ttsConfig.autoStereoDownmix,
+        settings = settings,
+        lastSurround = lastAppliedSurroundResolve,
+        cachedDecoderPriority = effectiveCachedDecoderPriority,
+        activeAudioMimeType = player?.audioFormat?.sampleMimeType,
+        ttsSurroundAc3MixEnabled = ttsConfig.surroundAc3MixEnabled,
+        playbackSpeed = _uiState.value.playbackSpeed,
+        supportsAc3Output = supportsAc3Output,
+        activeChannelCount = activeChannelCount,
+        nativeTtsAc3MixSupported = nativeTtsAc3Supported || ffmpegAudioRenderer == null
+    )
+}
+
+internal fun PlayerRuntimeController.applyEffectiveAudioStereoModeInPlace(reason: String) {
+    val player = _exoPlayer ?: return
+    val speedSink = playbackSpeedAwareAudioSink
+    val surroundSink = surroundIecAudioSink
+    val ttsSink = ttsAudioSink
+    val isBluetooth = currentAudioOutputRoute?.isBluetooth == true
+    val ttsConfig = _uiState.value.ttsConfig
+    val settings = currentPlayerSettingsForReport
+    val config = resolveEffectiveStereoAudioConfig(ttsConfig)
+
+    if (config.requiresRebuildForSoftwareDecoder) {
+        Log.i(
+            PlayerRuntimeController.TAG,
+            "TTS audio mode ($reason) needs FFmpeg software audio renderer for ${player.audioFormat?.sampleMimeType}; " +
+                "rebuilding ExoPlayer at current position"
+        )
+        ttsStereoDownmixAudioProcessor.setEnabled(config.forceStereoForTts)
+        ttsSink?.setTtsForceStereoPcm(config.forceStereoForTts)
+        ttsSink?.setTtsAc3MixMode(config.ttsAc3SurroundMix)
+        scheduleOwnedPlaybackRecovery(player.currentPosition, 0L)
+        return
+    }
+
+    val wasPlaying = hasActivePlayIntent() && !userPausedManually
+    val btChanged = speedSink?.setBluetoothForcePcm(isBluetooth) == true
+    val ttsSinkChanged = ttsSink?.setTtsForceStereoPcm(config.forceStereoForTts) == true
+    val ttsAc3MixChanged = ttsSink?.setTtsAc3MixMode(config.ttsAc3SurroundMix) == true
+    val processorChanged = ttsStereoDownmixAudioProcessor.setEnabled(config.forceStereoForTts)
+
+    ffmpegAudioRenderer?.applyDownmixSettings(
+        downmixEnabled = config.ffmpegDownmixEnabled,
+        audioOutputChannels = config.ffmpegAudioOutputChannels,
+        downmixNormalizationEnabled = !settings.maintainOriginalAudioOnDownmix,
+        lfeMixLevel = settings.downmixLfeLevel.level,
+        forceOpticalPassthrough = config.forceOpticalPassthrough,
+        deniedTranscodeMimes = config.deniedTranscodeMimes
+    )
+    val nativeMixApplied = FfmpegTtsAc3Bridge.setTtsMixConfig(
+        renderer = ffmpegAudioRenderer,
+        enabled = config.ttsAc3SurroundMix,
+        voiceGain = ttsConfig.voiceVolume,
+        centerDuckGain = ttsConfig.movieVolume,
+        surroundDuckGain = ttsConfig.surroundDuckVolume
+    )
+    subtitleTtsCoordinator.setPcmSink(
+        if (config.ttsAc3SurroundMix && nativeMixApplied) ffmpegTtsPcmSink else null
+    )
+
+    val desiredTunneling = baseTunnelingActiveForCurrentPlayback &&
+        !isSafeAudioModeActiveForCurrentPlayback &&
+        !config.disableTunneling
+    isTunnelingActiveForCurrentPlayback = desiredTunneling
+    if (!desiredTunneling) {
+        cancelTunnelAvSyncWatchdog()
+    }
+    if (_uiState.value.tunnelingEnabled != (desiredTunneling && !isUsingMpvEngine())) {
+        _uiState.update { it.copy(tunnelingEnabled = desiredTunneling && !isUsingMpvEngine()) }
+    }
+    val selector = trackSelector
+    val tunnelingChanged = if (selector != null && selector.parameters.tunnelingEnabled != desiredTunneling) {
+        selector.setParameters(
+            selector.buildUponParameters().setTunnelingEnabled(desiredTunneling)
+        )
+        true
+    } else {
+        false
+    }
+
+    val anyChanged = btChanged || ttsSinkChanged || ttsAc3MixChanged || processorChanged || tunnelingChanged
+    if (!anyChanged) {
+        Log.d(
+            PlayerRuntimeController.TAG,
+            "Effective audio stereo policy already in sync (reason=$reason, bt=$isBluetooth, " +
+                "ttsForceStereo=${config.forceStereoForTts}, ttsAc3Mix=${config.ttsAc3SurroundMix}); " +
+                if (wasPlaying) "player keeps running" else "player stays paused"
+        )
+        val isPassthroughNow = if (config.forceStereoPcm) {
+            false
+        } else {
+            (ttsSink?.isDirectPlaybackActive() == true) ||
+                (surroundSink?.isIecHbrActive() == true)
+        }
+        val duckingScale = if (config.ttsAc3SurroundMix && nativeMixApplied) {
+            1f
+        } else {
+            PlayerTtsVolumeDuckingPolicy.resolveDuckingVolumeScale(
+                isSpeaking = subtitleTtsCoordinator.isSpeaking.value,
+                isDirectPassthroughActive = isPassthroughNow,
+                configuredMovieVolume = ttsConfig.movieVolume
+            )
+        }
+        player.volume = duckingScale
+        updateAudioControlAvailability()
+        if (!wasPlaying || userPausedManually) {
+            player.playWhenReady = false
+            player.pause()
+        }
+        return
+    }
+
+    Log.i(
+        PlayerRuntimeController.TAG,
+        "Applying effective audio stereo mode in place (reason=$reason, bt=$isBluetooth, " +
+            "ttsForceStereo=${config.forceStereoForTts}, ttsAc3Mix=${config.ttsAc3SurroundMix}, " +
+            "optical=${config.forceOpticalPassthrough}, tunneling=$desiredTunneling)"
+    )
+
+    if (processorChanged) {
+        ttsSink?.requestPcmReconfigureForAudioProcessorChange()
+    }
+    notifyActiveAudioSinkCapabilitiesChanged()
+    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().build()
+    if (!wasPlaying || userPausedManually) {
+        player.playWhenReady = false
+        player.pause()
+    }
+
+    val isPassthroughNow = if (config.forceStereoPcm) {
+        false
+    } else {
+        (ttsSink?.isDirectPlaybackActive() == true) ||
+            (surroundSink?.isIecHbrActive() == true)
+    }
+    if (_uiState.value.isDirectPassthroughActive != isPassthroughNow) {
+        _uiState.update { it.copy(isDirectPassthroughActive = isPassthroughNow) }
+    }
+    updateAudioControlAvailability()
+    val duckingScale = if (config.ttsAc3SurroundMix && nativeMixApplied) {
+        1f
+    } else {
+        PlayerTtsVolumeDuckingPolicy.resolveDuckingVolumeScale(
+            isSpeaking = subtitleTtsCoordinator.isSpeaking.value,
+            isDirectPassthroughActive = isPassthroughNow,
+            configuredMovieVolume = ttsConfig.movieVolume
+        )
+    }
+    player.volume = duckingScale
+
+    if (!config.forceStereoPcm && !config.ttsAc3SurroundMix && reason == "tts_toggle") {
+        if (ttsSinkChanged || ttsAc3MixChanged) {
+            scope.launch { applySurroundResolutionInPlace("tts_disabled") }
+        }
+        schedulePassthroughReturnCheck("tts disabled")
+    }
+}
+
+internal fun PlayerRuntimeController.applyEffectiveMpvAudioStereoModeInPlace(reason: String) {
+    val view = mpvView ?: return
+    val wasPlaying = hasActivePlayIntent() && !userPausedManually
+    val ttsConfig = _uiState.value.ttsConfig
+    val forceStereo = TtsAudioStereoPolicy.shouldForceStereoPcmForMpv(
+        isBluetooth = currentAudioOutputRoute?.isBluetooth == true,
+        ttsEnabled = ttsConfig.enabled,
+        ttsAutoStereoDownmix = ttsConfig.autoStereoDownmix,
+        ttsSurroundAc3MixEnabled = ttsConfig.surroundAc3MixEnabled
+    )
+    Log.i(
+        PlayerRuntimeController.TAG,
+        "Applying effective MPV audio stereo mode in place (reason=$reason, forceStereo=$forceStereo)"
+    )
+    view.applyStereoPcmOverride(forceStereo = forceStereo, reloadOutput = true)
+    // ao-reload can drop live properties; re-pin the current per-route delay and gain/ducking level.
+    view.setAudioDelayMs(_uiState.value.audioDelayMs)
+    view.applyAudioAmplificationDb(_uiState.value.audioAmplificationDb)
+    if (!wasPlaying || userPausedManually) {
+        view.setPaused(true)
+    }
+}
