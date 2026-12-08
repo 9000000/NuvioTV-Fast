@@ -3922,6 +3922,9 @@
     <string name="tts_allow_network_fallback_subtitle">Use online voice if offline voice is not installed</string>
     <string name="tts_movie_volume_title">Movie Volume While Speaking</string>
     <string name="tts_movie_volume_subtitle">Lower background audio so voice is clear</string>
+    <string name="tts_movie_volume_center_subtitle">Controls original dialogue channel (Center) level while TTS speaks in 5.1 AC-3 mode</string>
+    <string name="tts_surround_duck_volume_title">Surround Channels Volume (5.1)</string>
+    <string name="tts_surround_duck_volume_subtitle">Independent level for surround &amp; bass channels (FL/FR/BL/BR/LFE) while TTS speaks</string>
     <string name="tts_voice_volume_title">Voice Volume</string>
     <string name="tts_voice_volume_subtitle">Adjust volume of spoken subtitles</string>
     <string name="tts_base_speed_title">Base Speech Speed</string>
@@ -3935,6 +3938,10 @@
     <string name="tts_transliterate_names_subtitle">Pronounce English character names, places, and terms naturally in Vietnamese</string>
     <string name="tts_hide_subtitles_title">Hide Visual Subtitles</string>
     <string name="tts_hide_subtitles_subtitle">Only hear voice without displaying text on screen</string>
+    <string name="tts_surround_ac3_mix_title">Keep 5.1 Surround (Realtime AC-3 Mix)</string>
+    <string name="tts_surround_ac3_mix_subtitle">Mix TTS narration into the Center channel of 5.1 PCM and re-encode to Dolby Digital AC-3 5.1 (auto falls back to Stereo on Bluetooth or non-1x speed)</string>
+    <string name="tts_surround_ac3_mix_manual_ac3_disabled_warning">AC-3 passthrough is turned off in Manual Surround settings, so 5.1 AC-3 narration mix will stay inactive to respect your audio configuration.</string>
+    <string name="tts_surround_ac3_mix_override_note">While 5.1 AC-3 narration mix is enabled, FFmpeg 5.1 audio is used temporarily and Tunneling / 2.0 downmix are paused; your original audio settings are automatically restored when narration is turned off.</string>
     <string name="tts_auto_stereo_title">Auto switch audio to 2.0 Stereo</string>
     <string name="tts_auto_stereo_subtitle">Temporarily disable passthrough and downmix to 2.0 PCM while TTS is active; restore original channels when off</string>
     <string name="tts_install_voice_title">Install Offline Voice Data</string>

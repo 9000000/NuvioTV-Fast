@@ -8,6 +8,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
+import com.nuvio.tv.core.player.AudioPassthroughPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -160,6 +161,28 @@ class PlaybackSpeedAwareAudioSinkTtsTest {
 
         assertEquals(1, delegate.configureCount)
         assertEquals(0, delegate.flushCount)
+    }
+
+    @Test
+    fun `supportsAc3DirectOutput respects passthroughPolicy denying AC-3 unless forceAc3Support is enabled`() {
+        val delegate = RecordingSink()
+        val sink = PlaybackSpeedAwareAudioSink(sink = delegate)
+        assertTrue(sink.supportsAc3DirectOutput())
+
+        val denyAc3Policy = AudioPassthroughPolicy(
+            allowAc3 = false,
+            softwareDecodersAvailable = true
+        )
+        sink.setPassthroughPolicy(denyAc3Policy)
+        assertFalse(sink.supportsAc3DirectOutput())
+        assertEquals(AudioSink.SINK_FORMAT_UNSUPPORTED, sink.getFormatSupport(surroundFormat(MimeTypes.AUDIO_AC3)))
+
+        val forcedOpticalSink = PlaybackSpeedAwareAudioSink(
+            sink = delegate,
+            forceAc3Support = true
+        )
+        forcedOpticalSink.setPassthroughPolicy(denyAc3Policy)
+        assertTrue(forcedOpticalSink.supportsAc3DirectOutput())
     }
 
     private fun surroundFormat(mime: String): Format = Format.Builder()

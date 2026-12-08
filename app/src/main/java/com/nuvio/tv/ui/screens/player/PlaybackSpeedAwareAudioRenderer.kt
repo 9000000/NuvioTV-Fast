@@ -39,6 +39,9 @@ internal class PlaybackSpeedAwareAudioRenderer(
         }
         val formatHasDrm = format.cryptoType != C.CRYPTO_TYPE_NONE
         val supportsFormatDrm = supportsFormatDrm(format)
+        if (playbackSpeedAwareAudioSink.shouldRouteToFfmpegForTtsAc3Mix(format)) {
+            return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
+        }
         val forcePcm = playbackSpeedAwareAudioSink.shouldForcePcmForFormat(format)
 
         var audioOffloadSupport = AUDIO_OFFLOAD_NOT_SUPPORTED
@@ -112,7 +115,9 @@ internal class PlaybackSpeedAwareAudioRenderer(
         // strand the track: AudioPassthroughPolicy only denies the five formats the
         // bundled FFmpeg decoder handles, and only while softwareDecodersAvailable is
         // true, which already requires the FFmpeg renderer to be in the renderer list.
-        if (playbackSpeedAwareAudioSink.isPolicyDeniedPassthrough(format)) {
+        if (playbackSpeedAwareAudioSink.isPolicyDeniedPassthrough(format) ||
+            playbackSpeedAwareAudioSink.shouldRouteToFfmpegForTtsAc3Mix(format)
+        ) {
             return emptyList()
         }
         val decoderInfos = if (!playbackSpeedAwareAudioSink.shouldForcePcmForFormat(format) && playbackSpeedAwareAudioSink.supportsFormat(format)) {

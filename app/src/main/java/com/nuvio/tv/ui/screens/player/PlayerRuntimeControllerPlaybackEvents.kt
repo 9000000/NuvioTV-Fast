@@ -285,7 +285,9 @@ internal fun PlayerRuntimeController.updateAudioControlAvailability(
     val selectedTrack = audioTracks.getOrNull(selectedAudioIndex)
     val isAudioAmplificationAvailable = isUsingMpvEngine() || _exoPlayer != null
     val isCenterMixAvailable =
-        ffmpegAudioRenderer?.isCenterMixActive() == true && (selectedTrack?.channelCount ?: 0) > 2
+        ffmpegAudioRenderer?.isCenterMixActive() == true &&
+            !isTtsAc3MixActive() &&
+            (selectedTrack?.channelCount ?: 0) > 2
     val clampedDb = _uiState.value.audioAmplificationDb
         .coerceIn(AUDIO_AMPLIFICATION_MIN_DB, AUDIO_AMPLIFICATION_MAX_DB)
     gainAudioProcessor.setGainDb(
@@ -2574,6 +2576,12 @@ fun PlayerRuntimeController.onEvent(
         }
         is PlayerEvent.OnSetTtsAutoStereoDownmix -> {
             scope.launch { playerSettingsDataStore.setTtsAutoStereoDownmix(event.enabled) }
+        }
+        is PlayerEvent.OnSetTtsSurroundAc3MixEnabled -> {
+            scope.launch { playerSettingsDataStore.setTtsSurroundAc3MixEnabled(event.enabled) }
+        }
+        is PlayerEvent.OnSetTtsSurroundDuckVolume -> {
+            scope.launch { playerSettingsDataStore.setTtsSurroundDuckVolume(event.volume) }
         }
         is PlayerEvent.OnPreviewTtsVoice -> {
             if (event.sampleText != null) {

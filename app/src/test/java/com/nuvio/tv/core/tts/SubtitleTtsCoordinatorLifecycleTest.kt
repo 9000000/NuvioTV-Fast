@@ -54,14 +54,14 @@ class SubtitleTtsCoordinatorLifecycleTest {
         coordinator.onSubtitleCueChanged("Xin chào", ctx)
 
         verify(exactly = 0) {
-            engine.speak(any(), any(), any(), any(), any(), any(), any(), any())
+            engine.speak(any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
 
         coordinator.setPlaybackActive(true)
 
         val spoken = mutableListOf<String>()
         verify(exactly = 1) {
-            engine.speak(capture(spoken), any(), any(), any(), any(), any(), any(), any())
+            engine.speak(capture(spoken), any(), any(), any(), any(), any(), any(), any(), any())
         }
         assertEquals(listOf("Xin chào."), spoken)
     }
@@ -80,7 +80,7 @@ class SubtitleTtsCoordinatorLifecycleTest {
         coordinator.setPlaybackActive(true)
 
         verify(exactly = 0) {
-            engine.speak(any(), any(), any(), any(), any(), any(), any(), any())
+            engine.speak(any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
     }
 
@@ -97,7 +97,7 @@ class SubtitleTtsCoordinatorLifecycleTest {
         coordinator.setPlaybackActive(true)
 
         verify(exactly = 1) {
-            engine.speak(any(), any(), any(), any(), any(), any(), any(), any())
+            engine.speak(any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
     }
 
@@ -118,7 +118,7 @@ class SubtitleTtsCoordinatorLifecycleTest {
         coordinator.setPlaybackActive(true)
 
         verify(exactly = 1) {
-            engine.speak(any(), any(), any(), any(), any(), any(), any(), any())
+            engine.speak(any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
 
         // User-initiated seek clears history so re-watching the scene speaks again
@@ -126,7 +126,7 @@ class SubtitleTtsCoordinatorLifecycleTest {
         coordinator.onSubtitleCueChanged("Câu đang phát", ctx)
 
         verify(exactly = 2) {
-            engine.speak(any(), any(), any(), any(), any(), any(), any(), any())
+            engine.speak(any(), any(), any(), any(), any(), any(), any(), any(), any())
         }
     }
 
@@ -146,6 +146,7 @@ class SubtitleTtsCoordinatorLifecycleTest {
                 volume = any(),
                 allowNetworkVoiceFallback = any(),
                 preferredLanguageCode = any(),
+                usePcmSinkIfAvailable = false,
                 onCompleted = null,
             )
         }
@@ -268,7 +269,7 @@ class SubtitleTtsCoordinatorLifecycleTest {
 
         val spoken = mutableListOf<String>()
         verify(exactly = 2) {
-            engine.speak(capture(spoken), any(), any(), any(), any(), any(), any(), any())
+            engine.speak(capture(spoken), any(), any(), any(), any(), any(), any(), any(), any())
         }
         assertEquals(listOf("Gặp Tô ni Xờ tác.", "Hello Tony Stark."), spoken)
     }

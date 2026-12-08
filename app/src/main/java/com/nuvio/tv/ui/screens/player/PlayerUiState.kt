@@ -502,6 +502,8 @@ sealed class PlayerEvent {
     data class OnSetTtsTransliterateEnglishNames(val enabled: Boolean) : PlayerEvent()
     data class OnSetTtsHideSubtitlesWhenEnabled(val hideSubtitles: Boolean) : PlayerEvent()
     data class OnSetTtsAutoStereoDownmix(val enabled: Boolean) : PlayerEvent()
+    data class OnSetTtsSurroundAc3MixEnabled(val enabled: Boolean) : PlayerEvent()
+    data class OnSetTtsSurroundDuckVolume(val volume: Float) : PlayerEvent()
     data class OnPreviewTtsVoice(val sampleText: String? = null) : PlayerEvent()
     data object OnOpenTtsVoiceInstaller : PlayerEvent()
 }

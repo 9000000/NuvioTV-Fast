@@ -1,6 +1,13 @@
-## Current FFmpeg AAR (0.9.3-beta-nt1)
+## Current FFmpeg AAR (0.9.3-beta-nt1 + TTS 5.1 AC-3 Realtime Mix)
 
 `lib-decoder-ffmpeg-release.aar` SHA-256:
+`6aaf236feeb9dc4a8cf6de3891769756ba34635af701bafaa532a94b243223ee`.
+
+Rebuilt locally from `:ffmpeg-decoder-downmix` (`ffmpeg_jni.cc`, `FfmpegAudioDecoder.java`, `FfmpegAudioRenderer.java`) against FFmpeg n7.0.2 (LGPL 2.1, 15 decoders + `--enable-encoder=ac3`) and Android NDK 29.0.14206865 (4 ABIs with 16KB ELF alignment). Adds native SPSC float TTS ring buffer, `SwrContext` mono resampler, 5.1 Center/Surround independent envelope ducking + Kodi limiter before AC-3 5.1 (640 kbps) encoding, and `AUDIO_AC3` decode→mix→re-encode routing when `ttsAc3MixEnabled` is active.
+
+### Previous FFmpeg AAR (0.9.3-beta-nt1)
+
+Previous SHA-256:
 `0c6fd345c8f4911b9d03d86d2d45187f3b696c91d1adaad5b0e9917ad5238831`.
 
 The shipped `lib-decoder-ffmpeg-release.aar` was built from the module sources in

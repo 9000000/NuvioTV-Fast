@@ -7,6 +7,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.decoder.ffmpeg.FfmpegLibrary
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -29,6 +30,7 @@ internal class PlaybackSpeedAwareAudioSink(
     initialForcePcm: Boolean = false,
     forcePcmForBluetooth: Boolean = false,
     forcePcmForTts: Boolean = false,
+    ttsAc3MixMode: Boolean = false,
     passthroughPolicy: AudioPassthroughPolicy = AudioPassthroughPolicy.ALLOW_ALL,
     private val onDiagnosticEvent: ((String) -> Unit)? = null,
     // Claims AC-3 up to 5.1 whatever the platform reports, for Force AC-3 and for
@@ -56,6 +58,9 @@ internal class PlaybackSpeedAwareAudioSink(
 
     @Volatile
     private var ttsForceStereoPcm: Boolean = forcePcmForTts
+
+    @Volatile
+    private var ttsAc3MixMode: Boolean = ttsAc3MixMode
 
     @Volatile
     private var passthroughPolicy: AudioPassthroughPolicy = passthroughPolicy
@@ -147,6 +152,44 @@ internal class PlaybackSpeedAwareAudioSink(
     }
 
     fun isTtsForceStereoPcm(): Boolean = ttsForceStereoPcm
+
+    fun setTtsAc3MixMode(enabled: Boolean): Boolean {
+        val was = ttsAc3MixMode
+        ttsAc3MixMode = enabled
+        return was != enabled
+    }
+
+    fun isTtsAc3MixMode(): Boolean = ttsAc3MixMode
+
+    /** Returns true if the sink can output Dolby Digital AC-3 5.1 directly (natively or forced). */
+    fun supportsAc3DirectOutput(): Boolean {
+        if (bluetoothForcePcm || startedWithForcedPcm) return false
+        if (forceAc3Support) return true
+        val probe = Format.Builder()
+            .setSampleMimeType(MimeTypes.AUDIO_AC3)
+            .setChannelCount(6)
+            .setSampleRate(48000)
+            .build()
+        if (isPolicyDeniedPassthrough(probe)) return false
+        return super.getFormatSupport(probe) == AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+    }
+
+    /**
+     * When TTS 5.1 AC-3 Mix is active, route multichannel compressed tracks (including native AC-3)
+     * away from MediaCodecAudioRenderer so FfmpegAudioRenderer decodes, mixes TTS into Center, and
+     * re-encodes to AC-3 5.1.
+     */
+    fun shouldRouteToFfmpegForTtsAc3Mix(format: Format): Boolean {
+        if (!ttsAc3MixMode || bluetoothForcePcm || ttsForceStereoPcm || playbackSpeed != 1f) {
+            return false
+        }
+        val mime = format.sampleMimeType ?: return false
+        if (mime == MimeTypes.AUDIO_RAW) return false
+        if (format.channelCount in 1..2) return false
+        if (!supportsAc3DirectOutput()) return false
+        return runCatching { FfmpegLibrary.isAvailable() && FfmpegLibrary.supportsFormat(mime) }
+            .getOrDefault(false)
+    }
 
     fun setPassthroughPolicy(policy: AudioPassthroughPolicy): Boolean {
         if (policy == passthroughPolicy) return false
@@ -310,8 +353,12 @@ internal class PlaybackSpeedAwareAudioSink(
     }
 
     override fun setPlaybackParameters(playbackParameters: PlaybackParameters) {
+        val previousSpeed = playbackSpeed
         playbackSpeed = normalizeSpeed(playbackParameters.speed)
         var shouldNotify = markPcmFallbackIfNeeded(currentInputFormat, playbackSpeed)
+        if (ttsAc3MixMode && ((previousSpeed == 1f) != (playbackSpeed == 1f))) {
+            shouldNotify = true
+        }
         // Going above 1x latches forcePcm for the session. Clear it when back at 1.0x
         // so passthrough can recover (unless recovery, Bluetooth, or TTS stereo requires PCM).
         if (playbackSpeed == 1f &&

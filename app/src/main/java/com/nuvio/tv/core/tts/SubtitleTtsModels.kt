@@ -59,6 +59,8 @@ data class SubtitleTtsConfig(
     val waitForCueCompletion: Boolean = false,
     val hideSubtitlesWhenEnabled: Boolean = false,
     val autoStereoDownmix: Boolean = true,
+    val surroundAc3MixEnabled: Boolean = false,
+    val surroundDuckVolume: Float = SubtitleTtsTimingCalculator.DEFAULT_SURROUND_DUCK_VOLUME,
     val transliterateEnglishNames: Boolean = true,
     val preferredLanguageCode: String = GoogleOfflineTtsVoiceSelector.DEFAULT_LANGUAGE,
 ) {
@@ -68,7 +70,11 @@ data class SubtitleTtsConfig(
 
     /** Whether playback audio should be temporarily forced to 2.0 Stereo PCM while TTS is active. */
     val shouldForceStereoDownmix: Boolean
-        get() = enabled && autoStereoDownmix
+        get() = enabled && autoStereoDownmix && !surroundAc3MixEnabled
+
+    /** Whether playback audio prefers realtime 5.1 AC-3 center-mix narration when supported. */
+    val shouldUseSurroundAc3Mix: Boolean
+        get() = enabled && surroundAc3MixEnabled
 }
 
 /**
@@ -93,6 +99,11 @@ fun PlayerSettings.toSubtitleTtsConfig(): SubtitleTtsConfig = SubtitleTtsConfig(
     waitForCueCompletion = ttsWaitForCueCompletion,
     hideSubtitlesWhenEnabled = ttsHideSubtitlesWhenEnabled,
     autoStereoDownmix = ttsAutoStereoDownmix,
+    surroundAc3MixEnabled = ttsSurroundAc3MixEnabled,
+    surroundDuckVolume = SubtitleTtsTimingCalculator.clampVolume(
+        value = ttsSurroundDuckVolume,
+        fallback = SubtitleTtsTimingCalculator.DEFAULT_SURROUND_DUCK_VOLUME,
+    ),
     transliterateEnglishNames = ttsTransliterateEnglishNames,
     preferredLanguageCode = GoogleOfflineTtsVoiceSelector.resolvePreferredLanguageCode(
         preferredSubtitleLanguage = subtitleStyle.preferredLanguage,

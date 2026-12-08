@@ -5,6 +5,7 @@ import com.nuvio.tv.core.player.SurroundFormatResolver
 import com.nuvio.tv.core.tts.toSubtitleTtsConfig
 import com.nuvio.tv.data.local.AudioOutputChannels
 import com.nuvio.tv.data.local.PlayerSettings
+import com.nuvio.tv.data.local.SurroundFormatMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -222,5 +223,222 @@ class TtsAudioStereoPolicyTest {
         ).toSubtitleTtsConfig()
         assertFalse(optedOutConfig.autoStereoDownmix)
         assertFalse(optedOutConfig.shouldForceStereoDownmix)
+    }
+
+    @Test
+    fun `tts surround AC-3 mix stays 5_1 without forcing stereo on multichannel HDMI`() {
+        val settings = PlayerSettings(
+            ttsEnabled = true,
+            ttsAutoStereoDownmix = true,
+            ttsSurroundAc3MixEnabled = true,
+            ttsSurroundDuckVolume = 0.70f,
+            decoderPriority = 2
+        )
+
+        val config = TtsAudioStereoPolicy.resolveEffectiveOutput(
+            isBluetooth = false,
+            ttsEnabled = true,
+            ttsAutoStereoDownmix = true,
+            settings = settings,
+            ttsSurroundAc3MixEnabled = true,
+            playbackSpeed = 1f,
+            supportsAc3Output = true,
+            activeChannelCount = 6,
+            nativeTtsAc3MixSupported = true
+        )
+
+        assertTrue(config.ttsAc3SurroundMix)
+        assertFalse(config.forceStereoForTts)
+        assertFalse(config.forceStereoPcm)
+        assertFalse(config.downmixEnabled)
+        assertEquals(AudioOutputChannels.CHANNELS_5_1, config.audioOutputChannels)
+        assertTrue(config.disableTunneling)
+        assertFalse(config.requiresRebuildForSoftwareDecoder)
+    }
+
+    @Test
+    fun `tts surround AC-3 mix falls back to stereo on Bluetooth, non-1x speed, or stereo track`() {
+        val settings = PlayerSettings(
+            ttsEnabled = true,
+            ttsAutoStereoDownmix = true,
+            ttsSurroundAc3MixEnabled = true,
+            decoderPriority = 2
+        )
+
+        val btConfig = TtsAudioStereoPolicy.resolveEffectiveOutput(
+            isBluetooth = true,
+            ttsEnabled = true,
+            ttsAutoStereoDownmix = true,
+            settings = settings,
+            ttsSurroundAc3MixEnabled = true,
+            playbackSpeed = 1f,
+            supportsAc3Output = true,
+            activeChannelCount = 6
+        )
+        assertFalse(btConfig.ttsAc3SurroundMix)
+        assertTrue(btConfig.forceStereoPcm)
+
+        val speedConfig = TtsAudioStereoPolicy.resolveEffectiveOutput(
+            isBluetooth = false,
+            ttsEnabled = true,
+            ttsAutoStereoDownmix = true,
+            settings = settings,
+            ttsSurroundAc3MixEnabled = true,
+            playbackSpeed = 1.25f,
+            supportsAc3Output = true,
+            activeChannelCount = 6
+        )
+        assertFalse(speedConfig.ttsAc3SurroundMix)
+        assertTrue(speedConfig.forceStereoForTts)
+
+        val stereoTrackConfig = TtsAudioStereoPolicy.resolveEffectiveOutput(
+            isBluetooth = false,
+            ttsEnabled = true,
+            ttsAutoStereoDownmix = true,
+            settings = settings,
+            ttsSurroundAc3MixEnabled = true,
+            playbackSpeed = 1f,
+            supportsAc3Output = true,
+            activeChannelCount = 2
+        )
+        assertFalse(stereoTrackConfig.ttsAc3SurroundMix)
+        assertTrue(stereoTrackConfig.forceStereoForTts)
+    }
+
+    @Test
+    fun `tts surround AC-3 mix requests software decoder rebuild when decoderPriority is zero`() {
+        val settings = PlayerSettings(
+            ttsEnabled = true,
+            ttsSurroundAc3MixEnabled = true,
+            decoderPriority = 0
+        )
+
+        val config = TtsAudioStereoPolicy.resolveEffectiveOutput(
+            isBluetooth = false,
+            ttsEnabled = true,
+            ttsAutoStereoDownmix = true,
+            settings = settings,
+            cachedDecoderPriority = 0,
+            ttsSurroundAc3MixEnabled = true,
+            supportsAc3Output = true,
+            activeChannelCount = 6
+        )
+        assertTrue(config.ttsAc3SurroundMix)
+        assertTrue(config.requiresRebuildForSoftwareDecoder)
+    }
+
+    @Test
+    fun `player settings maps ttsSurroundAc3MixEnabled and clamps ttsSurroundDuckVolume`() {
+        val config = PlayerSettings(
+            ttsEnabled = true,
+            ttsAutoStereoDownmix = true,
+            ttsSurroundAc3MixEnabled = true,
+            ttsSurroundDuckVolume = 0.75f
+        ).toSubtitleTtsConfig()
+        assertTrue(config.shouldUseSurroundAc3Mix)
+        assertFalse(config.shouldForceStereoDownmix)
+        assertEquals(0.75f, config.surroundDuckVolume, 0.0001f)
+    }
+
+    @Test
+    fun `tts disabled preserves 100 percent of upstream settings even when ttsSurroundAc3MixEnabled is true`() {
+        val settings = PlayerSettings(
+            decoderPriority = 1,
+            tunnelingEnabled = true,
+            downmixEnabled = false,
+            audioOutputChannels = AudioOutputChannels.CHANNELS_7_1,
+            forceOpticalPassthrough = true,
+            ttsEnabled = false,
+            ttsAutoStereoDownmix = false,
+            ttsSurroundAc3MixEnabled = true
+        )
+        val lastSurround = SurroundResolveResult(
+            resolution = SurroundFormatResolver.Resolution.INERT,
+            targetChannels = 6,
+            downmixEnabled = true,
+            audioOutputChannels = AudioOutputChannels.CHANNELS_5_1,
+            deniedTranscodeMimes = setOf(MimeTypes.AUDIO_TRUEHD)
+        )
+
+        val config = TtsAudioStereoPolicy.resolveEffectiveOutput(
+            isBluetooth = false,
+            ttsEnabled = false,
+            ttsAutoStereoDownmix = false,
+            settings = settings,
+            lastSurround = lastSurround,
+            ttsSurroundAc3MixEnabled = true,
+            supportsAc3Output = true,
+            activeChannelCount = 6
+        )
+
+        assertFalse(config.ttsAc3SurroundMix)
+        assertFalse(config.forceStereoForTts)
+        assertFalse(config.forceStereoPcm)
+        assertFalse(config.disableTunneling)
+        assertTrue(config.forceOpticalPassthrough)
+        assertTrue(config.downmixEnabled)
+        assertEquals(AudioOutputChannels.CHANNELS_5_1, config.audioOutputChannels)
+        assertEquals(setOf(MimeTypes.AUDIO_TRUEHD), config.deniedTranscodeMimes)
+        assertFalse(config.requiresRebuildForSoftwareDecoder)
+    }
+
+    @Test
+    fun `isAc3AllowedBySettings respects manual surround AC-3 disabled preference`() {
+        val manualAc3Off = PlayerSettings(
+            surroundFormatMode = SurroundFormatMode.MANUAL,
+            allowAc3Passthrough = false,
+            forceOpticalPassthrough = false,
+            decoderPriority = 1
+        )
+        assertFalse(TtsAudioStereoPolicy.isAc3AllowedBySettings(manualAc3Off))
+
+        val manualAc3On = manualAc3Off.copy(allowAc3Passthrough = true)
+        assertTrue(TtsAudioStereoPolicy.isAc3AllowedBySettings(manualAc3On))
+
+        val autoMode = PlayerSettings(
+            surroundFormatMode = SurroundFormatMode.AUTO,
+            allowAc3Passthrough = false
+        )
+        assertTrue(TtsAudioStereoPolicy.isAc3AllowedBySettings(autoMode))
+
+        val opticalOverride = manualAc3Off.copy(forceOpticalPassthrough = true, decoderPriority = 2)
+        assertTrue(TtsAudioStereoPolicy.isAc3AllowedBySettings(opticalOverride))
+    }
+
+    @Test
+    fun `tts 5_1 AC-3 mix with autoStereoDownmix off disables tunneling and keeps bluetooth stereo fallback`() {
+        val settings = PlayerSettings(
+            decoderPriority = 1,
+            tunnelingEnabled = true,
+            ttsEnabled = true,
+            ttsAutoStereoDownmix = false,
+            ttsSurroundAc3MixEnabled = true
+        )
+
+        val hdmiConfig = TtsAudioStereoPolicy.resolveEffectiveOutput(
+            isBluetooth = false,
+            ttsEnabled = true,
+            ttsAutoStereoDownmix = false,
+            settings = settings,
+            ttsSurroundAc3MixEnabled = true,
+            supportsAc3Output = true,
+            activeChannelCount = 6
+        )
+        assertTrue(hdmiConfig.ttsAc3SurroundMix)
+        assertTrue(hdmiConfig.disableTunneling)
+        assertFalse(hdmiConfig.forceStereoForTts)
+
+        val btConfig = TtsAudioStereoPolicy.resolveEffectiveOutput(
+            isBluetooth = true,
+            ttsEnabled = true,
+            ttsAutoStereoDownmix = false,
+            settings = settings,
+            ttsSurroundAc3MixEnabled = true,
+            supportsAc3Output = false,
+            activeChannelCount = 6
+        )
+        assertFalse(btConfig.ttsAc3SurroundMix)
+        assertTrue(btConfig.forceStereoPcm)
+        assertEquals(AudioOutputChannels.CHANNELS_2_0, btConfig.audioOutputChannels)
     }
 }

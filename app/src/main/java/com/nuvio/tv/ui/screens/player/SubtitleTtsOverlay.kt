@@ -2,13 +2,18 @@
 
 package com.nuvio.tv.ui.screens.player
 
+import android.view.KeyEvent
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -25,10 +30,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -71,6 +78,9 @@ internal fun SubtitleTtsOverlay(
     onTransliterateEnglishNamesChange: (Boolean) -> Unit,
     onHideSubtitlesChange: (Boolean) -> Unit,
     onAutoStereoDownmixChange: (Boolean) -> Unit,
+    supportsSurroundAc3Mix: Boolean = true,
+    onSurroundAc3MixChange: (Boolean) -> Unit = {},
+    onSurroundDuckVolumeChange: (Float) -> Unit = {},
     onPreviewVoice: () -> Unit,
     onOpenVoiceInstaller: () -> Unit,
     onDismiss: () -> Unit,
@@ -262,6 +272,21 @@ internal fun SubtitleTtsOverlay(
                             )
                         }
 
+                        if (supportsSurroundAc3Mix && config.surroundAc3MixEnabled) {
+                            item(key = "tts_surround_duck_volume") {
+                                val surroundPct = kotlin.math.round(config.surroundDuckVolume * 100f).toInt().coerceIn(0, 100)
+                                TtsSliderCard(
+                                    title = stringResource(R.string.tts_surround_duck_volume_title),
+                                    valuePercent = surroundPct,
+                                    stepPercent = 5,
+                                    onValuePercentChange = { pct ->
+                                        onSurroundDuckVolumeChange(pct / 100f)
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+
                         item(key = "tts_voice_volume") {
                             val voiceVolLabel = "${(config.voiceVolume * 100).toInt()}%"
                             TtsActionCard(
@@ -370,6 +395,18 @@ internal fun SubtitleTtsOverlay(
                                 onClick = { onHideSubtitlesChange(!config.hideSubtitlesWhenEnabled) },
                                 modifier = Modifier.fillMaxWidth()
                             )
+                        }
+
+                        if (supportsSurroundAc3Mix) {
+                            item(key = "tts_surround_ac3_mix") {
+                                TtsActionCard(
+                                    title = stringResource(R.string.tts_surround_ac3_mix_title),
+                                    value = if (config.surroundAc3MixEnabled) onText else offText,
+                                    isChecked = config.surroundAc3MixEnabled,
+                                    onClick = { onSurroundAc3MixChange(!config.surroundAc3MixEnabled) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
 
                         item(key = "tts_auto_stereo_downmix") {
@@ -542,6 +579,102 @@ private fun TtsActionCard(
                     imageVector = trailingIcon,
                     contentDescription = null,
                     tint = valueTextColor
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TtsSliderCard(
+    title: String,
+    valuePercent: Int,
+    stepPercent: Int,
+    onValuePercentChange: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val clamped = valuePercent.coerceIn(0, 100)
+    val fraction = clamped / 100f
+
+    Card(
+        onClick = {
+            val next = if (clamped >= 100) 0 else (clamped + stepPercent).coerceAtMost(100)
+            onValuePercentChange(next)
+        },
+        modifier = modifier.onPreviewKeyEvent { event ->
+            val native = event.nativeKeyEvent
+            if (native.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+            when (native.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    val next = (clamped - stepPercent).coerceAtLeast(0)
+                    if (next != clamped) onValuePercentChange(next)
+                    true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    val next = (clamped + stepPercent).coerceAtMost(100)
+                    if (next != clamped) onValuePercentChange(next)
+                    true
+                }
+                else -> false
+            }
+        },
+        colors = CardDefaults.colors(
+            containerColor = Color(0x22FFFFFF),
+            focusedContainerColor = Color(0x33FFFFFF)
+        ),
+        border = CardDefaults.border(
+            border = Border(
+                border = BorderStroke(NuvioTheme.spacing.xxs, Color.White.copy(alpha = 0.14f)),
+                shape = RoundedCornerShape(NuvioTheme.radii.md)
+            ),
+            focusedBorder = Border(
+                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                shape = RoundedCornerShape(NuvioTheme.radii.md)
+            )
+        ),
+        shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
+        scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = NuvioTheme.spacing.md, vertical = NuvioTheme.spacing.sm)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = NuvioTheme.spacing.sm)
+                )
+                Text(
+                    text = "$clamped%",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = NuvioTheme.colors.Secondary
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color.White.copy(alpha = 0.18f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(NuvioTheme.colors.Secondary)
                 )
             }
         }

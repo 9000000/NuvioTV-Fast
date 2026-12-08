@@ -3,10 +3,12 @@ package com.nuvio.tv.ui.screens.player
 import androidx.media3.common.MimeTypes
 import com.nuvio.tv.data.local.AudioOutputChannels
 import com.nuvio.tv.data.local.PlayerSettings
+import com.nuvio.tv.data.local.SurroundFormatMode
 
 internal data class EffectiveAudioStereoOutputConfig(
     val forceStereoForTts: Boolean,
     val forceStereoPcm: Boolean,
+    val ttsAc3SurroundMix: Boolean = false,
     val forceOpticalPassthrough: Boolean,
     val downmixEnabled: Boolean,
     val audioOutputChannels: AudioOutputChannels,
@@ -40,6 +42,38 @@ internal object TtsAudioStereoPolicy {
         ttsAutoStereoDownmix: Boolean
     ): Boolean = ttsEnabled && ttsAutoStereoDownmix
 
+    /**
+     * Respects the user's original Manual Surround setting when deciding if TTS 5.1 AC-3 mix
+     * may engage: if AC-3 passthrough was explicitly disabled (and Force Optical is off),
+     * TTS 5.1 AC-3 mix will not override that preference.
+     */
+    fun isAc3AllowedBySettings(settings: PlayerSettings): Boolean {
+        if (settings.forceOpticalPassthrough && settings.decoderPriority != 0) return true
+        if (settings.surroundFormatMode == SurroundFormatMode.MANUAL && !settings.allowAc3Passthrough) {
+            return false
+        }
+        return true
+    }
+
+    fun shouldUseAc3SurroundMixForTts(
+        isBluetooth: Boolean,
+        ttsEnabled: Boolean,
+        ttsSurroundAc3MixEnabled: Boolean,
+        playbackSpeed: Float = 1f,
+        supportsAc3Output: Boolean = true,
+        activeChannelCount: Int = 6,
+        nativeTtsAc3MixSupported: Boolean = true
+    ): Boolean {
+        if (!ttsEnabled || !ttsSurroundAc3MixEnabled) return false
+        if (isBluetooth) return false
+        if (playbackSpeed != 1f) return false
+        if (!supportsAc3Output || !nativeTtsAc3MixSupported) return false
+        // Unknown channelCount (<= 0) is allowed so container-unknown surround codecs (TrueHD/DTS)
+        // can enter FFmpeg AC-3 mix; confirmed mono/stereo (1..2) falls back to regular stereo PCM.
+        if (activeChannelCount in 1..2) return false
+        return true
+    }
+
     fun shouldForceStereoPcm(
         isBluetooth: Boolean,
         ttsEnabled: Boolean,
@@ -58,21 +92,39 @@ internal object TtsAudioStereoPolicy {
         settings: PlayerSettings,
         lastSurround: SurroundResolveResult? = null,
         cachedDecoderPriority: Int = settings.decoderPriority,
-        activeAudioMimeType: String? = null
+        activeAudioMimeType: String? = null,
+        ttsSurroundAc3MixEnabled: Boolean = settings.ttsSurroundAc3MixEnabled,
+        playbackSpeed: Float = 1f,
+        supportsAc3Output: Boolean = true,
+        activeChannelCount: Int = 6,
+        nativeTtsAc3MixSupported: Boolean = true
     ): EffectiveAudioStereoOutputConfig {
-        val forceStereoForTts = shouldForceStereoForTts(ttsEnabled, ttsAutoStereoDownmix)
+        val ttsAc3SurroundMix = shouldUseAc3SurroundMixForTts(
+            isBluetooth = isBluetooth,
+            ttsEnabled = ttsEnabled,
+            ttsSurroundAc3MixEnabled = ttsSurroundAc3MixEnabled,
+            playbackSpeed = playbackSpeed,
+            supportsAc3Output = supportsAc3Output,
+            activeChannelCount = activeChannelCount,
+            nativeTtsAc3MixSupported = nativeTtsAc3MixSupported
+        )
+        val forceStereoForTts = !ttsAc3SurroundMix &&
+            shouldForceStereoForTts(ttsEnabled, ttsAutoStereoDownmix)
         val forceStereoPcm = isBluetooth || forceStereoForTts
         val forceOptical = !forceStereoPcm &&
+            !ttsAc3SurroundMix &&
             settings.forceOpticalPassthrough &&
             settings.decoderPriority != 0
 
         val downmixEnabled = when {
             forceStereoPcm -> true
+            ttsAc3SurroundMix -> false
             lastSurround != null -> lastSurround.downmixEnabled
             else -> settings.effectiveDownmixEnabled
         }
         val audioOutputChannels = when {
             forceStereoPcm -> AudioOutputChannels.CHANNELS_2_0
+            ttsAc3SurroundMix -> AudioOutputChannels.CHANNELS_5_1
             lastSurround != null -> lastSurround.audioOutputChannels
             else -> settings.audioOutputChannels
         }
@@ -81,37 +133,41 @@ internal object TtsAudioStereoPolicy {
         // in DefaultAudioSink so disabling TTS restores native 5.1/7.1 PCM immediately.
         val ffmpegDownmixEnabled = when {
             isBluetooth -> true
+            ttsAc3SurroundMix -> false
             lastSurround != null -> lastSurround.downmixEnabled
             else -> settings.effectiveDownmixEnabled
         }
         val ffmpegAudioOutputChannels = when {
             isBluetooth -> AudioOutputChannels.CHANNELS_2_0
+            ttsAc3SurroundMix -> AudioOutputChannels.CHANNELS_5_1
             lastSurround != null -> lastSurround.audioOutputChannels
             else -> settings.audioOutputChannels
         }
-        val deniedTranscodeMimes = if (forceStereoPcm) {
+        val deniedTranscodeMimes = if (forceStereoPcm || ttsAc3SurroundMix) {
             emptySet()
         } else {
             lastSurround?.deniedTranscodeMimes ?: emptySet()
         }
 
         // If ExoPlayer was built with decoderPriority == 0 (no FFmpeg audio renderer),
-        // switching a TrueHD/DTS bitstream track to stereo PCM requires rebuilding with
-        // the software audio renderer enabled so the track remains audible.
-        val requiresRebuild = forceStereoForTts &&
-            cachedDecoderPriority == 0 &&
-            isSoftwareOnlySurroundMime(activeAudioMimeType)
+        // switching to TTS 5.1 AC-3 mix or software-only TrueHD/DTS stereo PCM requires
+        // rebuilding with the FFmpeg audio renderer enabled.
+        val requiresRebuild = (ttsAc3SurroundMix && cachedDecoderPriority == 0) ||
+            (forceStereoForTts &&
+                cachedDecoderPriority == 0 &&
+                isSoftwareOnlySurroundMime(activeAudioMimeType))
 
         return EffectiveAudioStereoOutputConfig(
             forceStereoForTts = forceStereoForTts,
             forceStereoPcm = forceStereoPcm,
+            ttsAc3SurroundMix = ttsAc3SurroundMix,
             forceOpticalPassthrough = forceOptical,
             downmixEnabled = downmixEnabled,
             audioOutputChannels = audioOutputChannels,
             ffmpegDownmixEnabled = ffmpegDownmixEnabled,
             ffmpegAudioOutputChannels = ffmpegAudioOutputChannels,
             deniedTranscodeMimes = deniedTranscodeMimes,
-            disableTunneling = forceStereoForTts,
+            disableTunneling = forceStereoForTts || ttsAc3SurroundMix,
             requiresRebuildForSoftwareDecoder = requiresRebuild
         )
     }

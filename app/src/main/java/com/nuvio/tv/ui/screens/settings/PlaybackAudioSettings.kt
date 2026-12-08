@@ -127,7 +127,13 @@ internal fun PlaybackAudioSection(
 
         SettingsActionRow(
             title = stringResource(R.string.tts_movie_volume_title),
-            subtitle = stringResource(R.string.tts_movie_volume_subtitle),
+            subtitle = stringResource(
+                if (isExoEngine && settings.ttsSurroundAc3MixEnabled) {
+                    R.string.tts_movie_volume_center_subtitle
+                } else {
+                    R.string.tts_movie_volume_subtitle
+                }
+            ),
             value = "${(settings.ttsMovieVolume * 100).toInt()}%",
             enabled = enabled,
             onClick = {
@@ -138,6 +144,23 @@ internal fun PlaybackAudioSection(
                 onUpdate { setTtsMovieVolume(next) }
             }
         )
+
+        if (isExoEngine && settings.ttsSurroundAc3MixEnabled) {
+            val surroundPct = kotlin.math.round(settings.ttsSurroundDuckVolume * 100f).toInt().coerceIn(0, 100)
+            SliderSettingsItem(
+                title = stringResource(R.string.tts_surround_duck_volume_title),
+                subtitle = stringResource(R.string.tts_surround_duck_volume_subtitle),
+                value = surroundPct,
+                valueText = "$surroundPct%",
+                minValue = 0,
+                maxValue = 100,
+                step = 5,
+                enabled = enabled,
+                onValueChange = { pct ->
+                    onUpdate { setTtsSurroundDuckVolume(pct / 100f) }
+                }
+            )
+        }
 
         SettingsActionRow(
             title = stringResource(R.string.tts_voice_volume_title),
@@ -228,6 +251,35 @@ internal fun PlaybackAudioSection(
             onToggle = { onUpdate { setTtsHideSubtitlesWhenEnabled(!settings.ttsHideSubtitlesWhenEnabled) } },
             enabled = enabled
         )
+
+        if (isExoEngine) {
+            SettingsToggleRow(
+                title = stringResource(R.string.tts_surround_ac3_mix_title),
+                subtitle = stringResource(R.string.tts_surround_ac3_mix_subtitle),
+                checked = settings.ttsSurroundAc3MixEnabled,
+                onToggle = { onUpdate { setTtsSurroundAc3MixEnabled(!settings.ttsSurroundAc3MixEnabled) } },
+                enabled = enabled
+            )
+            if (settings.ttsSurroundAc3MixEnabled) {
+                val ac3DisabledInManual = settings.surroundFormatMode == SurroundFormatMode.MANUAL &&
+                    !settings.allowAc3Passthrough &&
+                    !(settings.forceOpticalPassthrough && settings.decoderPriority != 0)
+                val hasSoftOverride = settings.effectiveTunnelingEnabled ||
+                    settings.effectiveDownmixEnabled ||
+                    settings.forceOpticalPassthrough ||
+                    settings.decoderPriority == 0
+                if (ac3DisabledInManual) {
+                    SettingsNote(
+                        text = stringResource(R.string.tts_surround_ac3_mix_manual_ac3_disabled_warning),
+                        tone = SettingsNoteTone.Warning
+                    )
+                } else if (hasSoftOverride) {
+                    SettingsNote(
+                        text = stringResource(R.string.tts_surround_ac3_mix_override_note)
+                    )
+                }
+            }
+        }
 
         SettingsToggleRow(
             title = stringResource(R.string.tts_auto_stereo_title),

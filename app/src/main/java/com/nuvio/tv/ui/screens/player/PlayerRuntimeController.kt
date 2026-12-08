@@ -717,6 +717,7 @@ class PlayerRuntimeController(
     internal var lastNextEpisodeEvaluationUptimeMs: Long = 0L
     internal var bufferLogJob: Job? = null
     internal val ttsStereoDownmixAudioProcessor = TtsStereoDownmixAudioProcessor()
+    internal val ffmpegTtsPcmSink = FfmpegTtsPcmSink { ffmpegAudioRenderer }
     internal val gainAudioProcessor = GainAudioProcessor()
     internal val nightModeAudioProcessor = NightModeAudioProcessor()
     internal var loudnessEnhancer: LoudnessEnhancer? = null

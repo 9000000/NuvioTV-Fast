@@ -122,6 +122,7 @@ internal fun PlayerRuntimeController.releasePlayer(
     _loadControl = null
     currentBitrateAwareLoadControl = null
     currentParallelChunkOverheadMb = 0
+    subtitleTtsCoordinator.setPcmSink(null)
     ffmpegAudioRenderer = null
     updateAudioControlAvailability()
     playbackSpeedAwareAudioSink = null

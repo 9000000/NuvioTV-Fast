@@ -473,7 +473,9 @@ data class PlayerSettings(
     val ttsWaitForCueCompletion: Boolean = false,
     val ttsTransliterateEnglishNames: Boolean = true,
     val ttsHideSubtitlesWhenEnabled: Boolean = false,
-    val ttsAutoStereoDownmix: Boolean = true
+    val ttsAutoStereoDownmix: Boolean = true,
+    val ttsSurroundAc3MixEnabled: Boolean = false,
+    val ttsSurroundDuckVolume: Float = SubtitleTtsTimingCalculator.DEFAULT_SURROUND_DUCK_VOLUME
 ) {
     /** Prefer FFmpeg/extension audio decoder (EXTENSION_RENDERER_MODE_PREFER). */
     val isPreferAppDecoder: Boolean
@@ -1010,6 +1012,8 @@ class PlayerSettingsDataStore @Inject constructor(
     private val ttsTransliterateEnglishNamesKey = booleanPreferencesKey("tts_transliterate_english_names")
     private val ttsHideSubtitlesWhenEnabledKey = booleanPreferencesKey("tts_hide_subtitles_when_enabled")
     private val ttsAutoStereoDownmixKey = booleanPreferencesKey("tts_auto_stereo_downmix")
+    private val ttsSurroundAc3MixEnabledKey = booleanPreferencesKey("tts_surround_ac3_mix_enabled")
+    private val ttsSurroundDuckVolumeKey = floatPreferencesKey("tts_surround_duck_volume")
 
     private val migrationLoadControlDefaultsAlignedDoneKey = booleanPreferencesKey("migration_load_control_defaults_aligned_done")
     private val migrationLoadControlDefaultsRetunedDoneKey = booleanPreferencesKey("migration_load_control_defaults_retuned_done")
@@ -1533,7 +1537,16 @@ class PlayerSettingsDataStore @Inject constructor(
                 ttsWaitForCueCompletion = prefs[ttsWaitForCueCompletionKey] ?: false,
                 ttsTransliterateEnglishNames = prefs[ttsTransliterateEnglishNamesKey] ?: true,
                 ttsHideSubtitlesWhenEnabled = prefs[ttsHideSubtitlesWhenEnabledKey] ?: false,
-                ttsAutoStereoDownmix = prefs[ttsAutoStereoDownmixKey] ?: true
+                ttsAutoStereoDownmix = if (prefs[ttsSurroundAc3MixEnabledKey] == true) {
+                    false
+                } else {
+                    prefs[ttsAutoStereoDownmixKey] ?: true
+                },
+                ttsSurroundAc3MixEnabled = prefs[ttsSurroundAc3MixEnabledKey] ?: false,
+                ttsSurroundDuckVolume = SubtitleTtsTimingCalculator.clampVolume(
+                    value = prefs[ttsSurroundDuckVolumeKey] ?: SubtitleTtsTimingCalculator.DEFAULT_SURROUND_DUCK_VOLUME,
+                    fallback = SubtitleTtsTimingCalculator.DEFAULT_SURROUND_DUCK_VOLUME
+                )
             ).withAssSubtitleStyle(prefs)
         } catch (e: ClassCastException) {
             Log.w("PlayerSettingsDataStore", "Corrupt preference value, using defaults", e)
@@ -1980,6 +1993,27 @@ class PlayerSettingsDataStore @Inject constructor(
     suspend fun setTtsAutoStereoDownmix(enabled: Boolean) {
         store().edit { prefs ->
             prefs[ttsAutoStereoDownmixKey] = enabled
+            if (enabled) {
+                prefs[ttsSurroundAc3MixEnabledKey] = false
+            }
+        }
+    }
+
+    suspend fun setTtsSurroundAc3MixEnabled(enabled: Boolean) {
+        store().edit { prefs ->
+            prefs[ttsSurroundAc3MixEnabledKey] = enabled
+            if (enabled) {
+                prefs[ttsAutoStereoDownmixKey] = false
+            }
+        }
+    }
+
+    suspend fun setTtsSurroundDuckVolume(volume: Float) {
+        store().edit { prefs ->
+            prefs[ttsSurroundDuckVolumeKey] = SubtitleTtsTimingCalculator.clampVolume(
+                value = volume,
+                fallback = SubtitleTtsTimingCalculator.DEFAULT_SURROUND_DUCK_VOLUME
+            )
         }
     }
 

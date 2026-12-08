@@ -246,15 +246,31 @@ internal fun PlayerRuntimeController.initializePlayer(
             val playerSettings = playerSettingsDataStore.playerSettings.first()
             currentPlayerSettingsForReport = playerSettings
             _uiState.update { it.copy(ttsConfig = playerSettings.toSubtitleTtsConfig()) }
-            val forceStereoForTts = TtsAudioStereoPolicy.shouldForceStereoForTts(
-                ttsEnabled = playerSettings.ttsEnabled,
-                ttsAutoStereoDownmix = playerSettings.ttsAutoStereoDownmix
-            )
             rememberAudioDelayPerDeviceEnabled = playerSettings.rememberAudioDelayPerDevice
             // Always watch output-device changes so Bluetooth connect/disconnect can switch
             // PCM/passthrough policy in place (Media3 1.8.0 BT semantics; do not rebuild).
             registerAudioDelayRouteCallback()
             currentAudioOutputRoute = AudioOutputRouteDetector.detect(context)
+            // Bluetooth media sink (A2DP / LE Audio) and subtitle TTS (2.0 Stereo or 5.1 AC-3 Mix):
+            // resolve effective output early so Tunneling is never combined with FFmpeg audio at startup.
+            val isBluetoothAudioOutput = currentAudioOutputRoute?.isBluetooth == true ||
+                AudioOutputRouteDetector.isBluetoothMediaOutput(context)
+            @Suppress("DEPRECATION")
+            val deviceSupportsAc3Output = !isBluetoothAudioOutput &&
+                TtsAudioStereoPolicy.isAc3AllowedBySettings(playerSettings) && (
+                    playerSettings.forceOpticalPassthrough ||
+                        AudioCapabilities.getCapabilities(context).supportsEncoding(C.ENCODING_AC3)
+                    )
+            val effectiveStereoConfig = TtsAudioStereoPolicy.resolveEffectiveOutput(
+                isBluetooth = isBluetoothAudioOutput,
+                ttsEnabled = playerSettings.ttsEnabled,
+                ttsAutoStereoDownmix = playerSettings.ttsAutoStereoDownmix,
+                settings = playerSettings,
+                ttsSurroundAc3MixEnabled = playerSettings.ttsSurroundAc3MixEnabled,
+                playbackSpeed = _uiState.value.playbackSpeed,
+                supportsAc3Output = deviceSupportsAc3Output
+            )
+            val disableTunnelingForTts = effectiveStereoConfig.disableTunneling
             tunnelingBlockedByUsbAudio = playerSettings.effectiveTunnelingEnabled &&
                 AudioOutputRouteDetector.isUsbMediaOutput(context, currentAudioOutputRoute)
             if (tunnelingBlockedByUsbAudio) {
@@ -824,11 +840,11 @@ internal fun PlayerRuntimeController.initializePlayer(
                 }
             }.apply {
                 setParameters(buildUponParameters().setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true))
-                if (tunnelingActive && !safeAudioModeEnabled && !forceStereoForTts) {
+                if (tunnelingActive && !safeAudioModeEnabled && !disableTunnelingForTts) {
                     setParameters(buildUponParameters().setTunnelingEnabled(true))
                 } else if (safeAudioModeEnabled) {
                     setParameters(buildUponParameters().setTunnelingEnabled(false).setConstrainAudioChannelCountToDeviceCapabilities(true))
-                } else if (tunnelingActive && forceStereoForTts) {
+                } else if (tunnelingActive && disableTunnelingForTts) {
                     setParameters(buildUponParameters().setTunnelingEnabled(false))
                 }
                 if (audioDisabledForStream) {
@@ -933,26 +949,17 @@ internal fun PlayerRuntimeController.initializePlayer(
                     dv7AutoResult?.decision == DolbyVisionBaseLayerPolicy.Decision.CONVERT_TO_DV81
             val codecSelector = createDolbyVisionFallbackCodecSelector(convertToDv81Active = convertToDv81Active)
             scope.launch(kotlinx.coroutines.Dispatchers.Default) { softwareOnlyDecoderNames }
-            // Bluetooth media sink (A2DP / LE Audio) and subtitle TTS auto-stereo:
-            // decode to 2.0 Stereo PCM so AudioFlinger can mix speech or the BT stack can encode.
-            val isBluetoothAudioOutput = currentAudioOutputRoute?.isBluetooth == true ||
-                AudioOutputRouteDetector.isBluetoothMediaOutput(context)
-            val effectiveStereoConfig = TtsAudioStereoPolicy.resolveEffectiveOutput(
-                isBluetooth = isBluetoothAudioOutput,
-                ttsEnabled = playerSettings.ttsEnabled,
-                ttsAutoStereoDownmix = playerSettings.ttsAutoStereoDownmix,
-                settings = playerSettings
-            )
             // Force-optical must never win over Bluetooth or TTS auto-stereo.
             val isForcePassthroughActive = effectiveStereoConfig.forceOpticalPassthrough
             val pinOpticalCapabilitiesForRestore = !isBluetoothAudioOutput &&
                 playerSettings.forceOpticalPassthrough &&
                 playerSettings.decoderPriority != 0
-            // Prefer FFmpeg/extension audio decoder on BT/force-optical/fallback, and ensure FFmpeg
-            // is available as fallback when TTS auto-stereo starts with decoderPriority == 0.
+            // Prefer FFmpeg/extension audio decoder on BT/force-optical/TTS 5.1 AC-3 mix/fallback,
+            // and ensure FFmpeg is available as fallback when TTS auto-stereo starts with decoderPriority == 0.
             val effectiveDecoderPriority = when {
                 hasTriedAudioPcmFallback ||
                     isForcePassthroughActive ||
+                    effectiveStereoConfig.ttsAc3SurroundMix ||
                     isBluetoothAudioOutput -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                 effectiveStereoConfig.forceStereoForTts && playerSettings.decoderPriority == 0 ->
                     DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
@@ -967,6 +974,11 @@ internal fun PlayerRuntimeController.initializePlayer(
                     PlayerRuntimeController.TAG,
                     "Bluetooth media output active (route=${currentAudioOutputRoute?.key}): " +
                         "PCM-only sink, stereo downmix, no optical passthrough"
+                )
+            } else if (effectiveStereoConfig.ttsAc3SurroundMix) {
+                Log.i(
+                    PlayerRuntimeController.TAG,
+                    "Subtitle TTS 5.1 AC-3 mix active: decoding multichannel -> Center TTS mix -> AC-3 5.1 encode"
                 )
             } else if (effectiveStereoConfig.forceStereoForTts) {
                 Log.i(
@@ -1005,9 +1017,12 @@ internal fun PlayerRuntimeController.initializePlayer(
                 pinOpticalCapabilitiesForRestore = pinOpticalCapabilitiesForRestore,
                 bluetoothForcePcm = isBluetoothAudioOutput,
                 ttsForceStereoPcm = effectiveStereoConfig.forceStereoForTts,
+                ttsAc3MixMode = effectiveStereoConfig.ttsAc3SurroundMix,
                 playbackSpeedProvider = { _uiState.value.playbackSpeed },
                 initialForcePcm = hasTriedAudioPcmFallback || isBluetoothAudioOutput,
-                preferSoftwareAudioOnly = isBluetoothAudioOutput || effectiveStereoConfig.forceStereoForTts,
+                preferSoftwareAudioOnly = isBluetoothAudioOutput ||
+                    effectiveStereoConfig.forceStereoForTts ||
+                    effectiveStereoConfig.ttsAc3SurroundMix,
                 mapDv7ToHevc = mapDv7ToHevcEnabled,
                 isInBackgroundProvider = { isInBackground },
                 onPlaybackSpeedAwareAudioSinkCreated = { playbackSpeedAwareAudioSink = it },
@@ -1019,6 +1034,20 @@ internal fun PlayerRuntimeController.initializePlayer(
                         downmixNormalizationEnabled = !playerSettings.maintainOriginalAudioOnDownmix,
                         lfeMixLevel = playerSettings.downmixLfeLevel.level,
                         forceOpticalPassthrough = isForcePassthroughActive
+                    )
+                    val nativeTtsMixApplied = FfmpegTtsAc3Bridge.setTtsMixConfig(
+                        renderer = renderer,
+                        enabled = effectiveStereoConfig.ttsAc3SurroundMix,
+                        voiceGain = playerSettings.ttsVoiceVolume,
+                        centerDuckGain = playerSettings.ttsMovieVolume,
+                        surroundDuckGain = playerSettings.ttsSurroundDuckVolume
+                    )
+                    subtitleTtsCoordinator.setPcmSink(
+                        if (effectiveStereoConfig.ttsAc3SurroundMix && nativeTtsMixApplied) {
+                            ffmpegTtsPcmSink
+                        } else {
+                            null
+                        }
                     )
                     applyCenterMixLevel(_uiState.value.centerMixLevelDb)
                     updateAudioControlAvailability()
@@ -1240,7 +1269,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                     phase = "starting_stream",
                     message = context.getString(R.string.player_loading_starting)
                 )
-                val isTunneledPlayback = tunnelingActive && !safeAudioModeEnabled && !forceStereoForTts
+                val isTunneledPlayback = tunnelingActive && !safeAudioModeEnabled && !disableTunnelingForTts
                 // Hold playWhenReady=false through prepare() so audio does not race ahead
                 // while the video decoder is still opening. The first STATE_READY primes the
                 // pipeline (ColdStartPrime); synchronized play() begins in onRenderedFirstFrame().
@@ -2349,6 +2378,7 @@ private class SubtitleOffsetRenderersFactory(
     private val pinOpticalCapabilitiesForRestore: Boolean = false,
     private val bluetoothForcePcm: Boolean = false,
     private val ttsForceStereoPcm: Boolean = false,
+    private val ttsAc3MixMode: Boolean = false,
     private val playbackSpeedProvider: () -> Float,
     private val initialForcePcm: Boolean = false,
     /**
@@ -2454,7 +2484,9 @@ private class SubtitleOffsetRenderersFactory(
             sink = audioSinkForPlayback,
             initialForcePcm = initialForcePcm,
             forcePcmForBluetooth = bluetoothForcePcm,
-            forcePcmForTts = ttsForceStereoPcm
+            forcePcmForTts = ttsForceStereoPcm,
+            ttsAc3MixMode = ttsAc3MixMode,
+            forceAc3Support = forceOpticalPassthrough || pinOpticalCapabilitiesForRestore
         )
         playbackSpeedAwareAudioSink.setInitialPlaybackSpeed(playbackSpeedProvider())
         onPlaybackSpeedAwareAudioSinkCreated(playbackSpeedAwareAudioSink)

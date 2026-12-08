@@ -1460,26 +1460,43 @@ internal fun PlayerRuntimeController.observeDeviceLocalReleaseDecoderOnBackgroun
 
 internal fun PlayerRuntimeController.observeSubtitleTts() {
     scope.launch {
-        var previousForceStereoForTts: Boolean? = null
+        var previousRouteSignature: Pair<Boolean, Boolean>? = null
         playerSettingsDataStore.playerSettings
             .map { it.toSubtitleTtsConfig() }
             .distinctUntilChanged()
             .collect { config ->
                 _uiState.update { it.copy(ttsConfig = config) }
-                val forceStereoForTts = config.shouldForceStereoDownmix
-                val changed = previousForceStereoForTts != null &&
-                    previousForceStereoForTts != forceStereoForTts
-                val sinkDesynced = _exoPlayer != null &&
-                    (playbackSpeedAwareAudioSink?.isTtsForceStereoPcm() != forceStereoForTts ||
-                        ttsStereoDownmixAudioProcessor.isEnabled() != forceStereoForTts)
-                previousForceStereoForTts = forceStereoForTts
+                val routeSignature = config.shouldForceStereoDownmix to config.shouldUseSurroundAc3Mix
+                val routeChanged = previousRouteSignature != null &&
+                    previousRouteSignature != routeSignature
+                val desiredExoStereo = if (_exoPlayer != null && !isUsingMpvEngine()) {
+                    resolveEffectiveStereoAudioConfig(config)
+                } else {
+                    null
+                }
+                val sinkDesynced = desiredExoStereo != null && (
+                    playbackSpeedAwareAudioSink?.isTtsForceStereoPcm() != desiredExoStereo.forceStereoForTts ||
+                        playbackSpeedAwareAudioSink?.isTtsAc3MixMode() != desiredExoStereo.ttsAc3SurroundMix ||
+                        ttsStereoDownmixAudioProcessor.isEnabled() != desiredExoStereo.forceStereoForTts
+                    )
+                previousRouteSignature = routeSignature
                 if (isReleasingPlayer) return@collect
-                if (changed || sinkDesynced) {
+                if (routeChanged || sinkDesynced) {
                     if (isUsingMpvEngine()) {
+                        subtitleTtsCoordinator.setPcmSink(null)
                         applyEffectiveMpvAudioStereoModeInPlace("tts_toggle")
                     } else if (_exoPlayer != null) {
                         applyEffectiveAudioStereoModeInPlace("tts_toggle")
                     }
+                } else if (!isUsingMpvEngine() && config.shouldUseSurroundAc3Mix) {
+                    // Live slider update for voice/center/surround gains without interrupting playback.
+                    FfmpegTtsAc3Bridge.setTtsMixConfig(
+                        renderer = ffmpegAudioRenderer,
+                        enabled = playbackSpeedAwareAudioSink?.isTtsAc3MixMode() == true,
+                        voiceGain = config.voiceVolume,
+                        centerDuckGain = config.movieVolume,
+                        surroundDuckGain = config.surroundDuckVolume
+                    )
                 }
             }
     }
@@ -1528,11 +1545,17 @@ internal fun PlayerRuntimeController.observeSubtitleTts() {
             if (_uiState.value.isDirectPassthroughActive != isPassthrough) {
                 _uiState.update { it.copy(isDirectPassthroughActive = isPassthrough) }
             }
-            val duckingScale = PlayerTtsVolumeDuckingPolicy.resolveDuckingVolumeScale(
-                isSpeaking = isSpeaking,
-                isDirectPassthroughActive = isPassthrough,
-                configuredMovieVolume = movieVolume
-            )
+            val isNativeAc3TtsMixActive = !isUsingMpvEngine() &&
+                FfmpegTtsAc3Bridge.isTtsAc3MixActive(ffmpegAudioRenderer)
+            val duckingScale = if (isNativeAc3TtsMixActive) {
+                1f
+            } else {
+                PlayerTtsVolumeDuckingPolicy.resolveDuckingVolumeScale(
+                    isSpeaking = isSpeaking,
+                    isDirectPassthroughActive = isPassthrough,
+                    configuredMovieVolume = movieVolume
+                )
+            }
             _exoPlayer?.volume = duckingScale
             mpvView?.applyAudioOutputLevel(duckingVolumeScale = duckingScale)
         }

@@ -535,7 +535,7 @@
     <string name="settings_plugins">Trình mở rộng</string>
     <string name="settings_plugins_subtitle">Kho lưu trữ và nhà cung cấp</string>
     <string name="settings_integration">Tích hợp</string>
-    <string name="settings_playback">Phát lại</string>
+    <string name="settings_playback">Cài đặt Player</string>
     <string name="settings_trakt_subtitle">Mở màn hình kết nối Trakt</string>
     <string name="settings_tracking_title">Theo dõi</string>
     <string name="settings_tracking_description">Kết nối các dịch vụ theo dõi và chọn dịch vụ cung cấp dữ liệu cho Thư viện và Tiếp tục xem.</string>
@@ -606,7 +606,7 @@
     <string name="essential_subtitle_language">Ngôn ngữ phụ đề</string>
     <string name="essential_audio_language">Ngôn ngữ âm thanh</string>
     <string name="audio_lang_media_default">Phương tiện mặc định</string>
-    <string name="essential_playback_header_title">Phát lại</string>
+    <string name="essential_playback_header_title">Cài đặt Player</string>
     <string name="essential_playback_header_subtitle">Tùy chọn cơ bản về phát lại, phụ đề, âm thanh và P2P.</string>
     <string name="essential_stream_selection_subtitle">Chọn thủ công hoặc tự động phát luồng đầu tiên có sẵn.</string>
     <string name="essential_autoplay_next_episode">Tự động phát tập tiếp theo</string>
@@ -736,7 +736,7 @@
     <string name="settings_debrid_subtitle">Nguồn tài khoản đám mây thử nghiệm</string>
     <string name="settings_usenet_subtitle">Nhà cung cấp, trình chỉ mục, phát lại và chẩn đoán</string>
 
-    <string name="playback_title">Cài đặt phát lại</string>
+    <string name="playback_title">Cài đặt Player</string>
     <string name="playback_subtitle">Cấu hình phát lại video và tùy chọn phụ đề</string>
     <string name="cd_decrease">Giảm</string>
     <string name="cd_increase">Tăng</string>
@@ -3855,6 +3855,9 @@
     <string name="tts_allow_network_fallback_subtitle">Sử dụng giọng online nếu thiết bị chưa tải giọng offline</string>
     <string name="tts_movie_volume_title">Âm lượng phim khi thuyết minh</string>
     <string name="tts_movie_volume_subtitle">Giảm âm lượng phim nền để nghe rõ giọng đọc</string>
+    <string name="tts_movie_volume_center_subtitle">Chỉnh mức âm lượng kênh thoại gốc (Center) khi bật trộn 5.1 AC-3</string>
+    <string name="tts_surround_duck_volume_title">Âm lượng kênh vòm (5.1)</string>
+    <string name="tts_surround_duck_volume_subtitle">Chỉnh riêng mức giữ lại của các kênh vòm và trầm (FL/FR/BL/BR/LFE) khi thuyết minh đang đọc</string>
     <string name="tts_voice_volume_title">Âm lượng giọng đọc</string>
     <string name="tts_voice_volume_subtitle">Điều chỉnh mức âm lượng của lời thuyết minh</string>
     <string name="tts_base_speed_title">Tốc độ đọc cơ bản</string>
@@ -3868,6 +3871,10 @@
     <string name="tts_transliterate_names_subtitle">Đọc tự nhiên tên nhân vật, địa danh và thuật ngữ tiếng Anh theo ngữ âm tiếng Việt</string>
     <string name="tts_hide_subtitles_title">Ẩn chữ phụ đề trên màn hình</string>
     <string name="tts_hide_subtitles_subtitle">Chỉ nghe thuyết minh, không hiện chữ phụ đề trên màn hình</string>
+    <string name="tts_surround_ac3_mix_title">Giữ âm thanh 5.1 (Trộn AC-3 5.1)</string>
+    <string name="tts_surround_ac3_mix_subtitle">Trộn giọng thuyết minh vào kênh Center của PCM 5.1 rồi mã hóa Dolby Digital AC-3 5.1 thời gian thực (tự chuyển Stereo khi dùng Bluetooth hoặc tốc độ khác 1x)</string>
+    <string name="tts_surround_ac3_mix_manual_ac3_disabled_warning">AC-3 passthrough đang tắt trong Cài đặt âm thanh vòm (Thủ công), nên chế độ trộn thuyết minh AC-3 5.1 sẽ không kích hoạt để tôn trọng cấu hình gốc của bạn.</string>
+    <string name="tts_surround_ac3_mix_override_note">Khi bật thuyết minh trộn AC-3 5.1, ứng dụng tạm dùng FFmpeg 5.1 và tạm dừng Phát lại qua đường hầm / hạ kênh 2.0; toàn bộ cài đặt âm thanh gốc sẽ tự khôi phục khi tắt thuyết minh.</string>
     <string name="tts_auto_stereo_title">Tự động chuyển âm thanh về 2.0</string>
     <string name="tts_auto_stereo_subtitle">Tạm tắt passthrough và trộn về 2.0 Stereo để nghe rõ thuyết minh; tự trả lại kênh gốc khi tắt</string>
     <string name="tts_install_voice_title">Cài đặt dữ liệu giọng đọc ngoại tuyến</string>

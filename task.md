@@ -1,3 +1,96 @@
+# Danh Sách Task - Xử Lý Xung Đột Âm Thanh TTS (Bảo Toàn 100% Cài Đặt Gốc) & Đổi Tên Menu "Cài đặt Player" (`audit-audio-settings-conflicts`)
+
+> **Kế hoạch tương ứng**: [PLAN-audit-audio-settings-conflicts.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-audit-audio-settings-conflicts.md)
+> **Nguyên tắc**: Bảo toàn **100% cài đặt & logic âm thanh gốc của nhà phát triển** (không sửa `SurroundFormatResolver`, `downmixEnabled`, `useSystemPassthrough`, `forceOpticalPassthrough`, `tunnelingEnabled` gốc; khi `ttsEnabled == false` mọi đường dẫn giữ nguyên 100%). Chỉ xử lý các xung đột thuộc nhánh TTS (`C-01..C-04`, `M-01..M-04`, `L-01`) và đổi tên menu chính `"Phát lại"` → **`"Cài đặt Player"`** (`UI-LABEL-01`).
+
+---
+
+## 📋 Task Breakdown (`AUDIO-AUDIT`)
+
+- [x] **AUDIO-AUDIT-01**: Thực thi Mutual Exclusion 2 chiều nguyên tử chỉ giữa 2 cài đặt TTS (`ttsSurroundAc3MixEnabled` ↔ `ttsAutoStereoDownmix`) và chuẩn hóa dữ liệu cũ khi đọc trong `PlayerSettingsDataStore.kt` (`M-01`)
+  - **File**: [PlayerSettingsDataStore.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/data/local/PlayerSettingsDataStore.kt)
+
+- [x] **AUDIO-AUDIT-02**: Cho nhánh TTS 5.1 AC-3 tôn trọng chính sách AC-3 gốc của nhà phát triển: đồng bộ `supportsAc3DirectOutput()` với `passthroughPolicy` trong `PlaybackSpeedAwareAudioSink.kt` và thêm `isAc3AllowedBySettings()` trong `TtsAudioStereoPolicy.kt` (`C-03`) — không sửa logic passthrough gốc
+  - **File**: [PlaybackSpeedAwareAudioSink.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/player/PlaybackSpeedAwareAudioSink.kt), [TtsAudioStereoPolicy.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/player/TtsAudioStereoPolicy.kt)
+
+- [x] **AUDIO-AUDIT-03**: Vá 4 lỗi runtime chỉ thuộc nhánh TTS & dọn cảnh báo compiler: tắt tạm Tunneling khi `disableTunneling == true` lúc startup (`C-01`), bảo vệ `SurroundResolve` & `PassthroughReturn` khi `isTtsAc3MixActive()` và khôi phục `SurroundResolve` khi tắt TTS (`C-02`), dùng chung cấu hình hiệu lực trong `observeSubtitleTts()` (`C-04`), đồng bộ `isCenterMixAvailable` khi TTS 5.1 AC-3 chạy (`M-03`) và dọn cảnh báo dòng 369 (`L-01`)
+  - **Phụ thuộc**: `AUDIO-AUDIT-01`, `AUDIO-AUDIT-02`
+  - **File**: [PlayerRuntimeControllerInitialization.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerInitialization.kt), [PlayerRuntimeControllerSurroundResolve.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerSurroundResolve.kt), [PlayerRuntimeControllerAudioDelayRoutes.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerAudioDelayRoutes.kt), [PlayerRuntimeControllerObservers.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerObservers.kt), [PlayerRuntimeControllerPlaybackEvents.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerPlaybackEvents.kt)
+
+- [x] **AUDIO-AUDIT-04**: Ẩn AC-3 5.1 Mix & thanh trượt kênh vòm trên MPV Overlay (`M-02`), thêm ghi chú ngữ cảnh EN/VI ngay trong mục TTS của `PlaybackAudioSettings.kt` (`M-04`, không chạm các nút cài đặt gốc), và đổi tên menu chính Tiếng Việt `"Phát lại"` / `"Cài đặt phát lại"` → **`"Cài đặt Player"`** (`UI-LABEL-01`)
+  - **Phụ thuộc**: `AUDIO-AUDIT-01`, `AUDIO-AUDIT-03`
+  - **File**: [PlaybackAudioSettings.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/settings/PlaybackAudioSettings.kt), [SubtitleTtsOverlay.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/player/SubtitleTtsOverlay.kt), [PlayerScreen.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerScreen.kt), [strings.xml](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/res/values/strings.xml), [strings.xml](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/res/values-vi/strings.xml)
+
+- [x] **AUDIO-AUDIT-05**: Viết & chạy Unit Test (DataStore mutual exclusion, `TtsAudioStereoPolicy` bao gồm test chứng minh `ttsEnabled == false` bảo toàn 100% cài đặt gốc, `PlaybackSpeedAwareAudioSink`) + biên dịch xác minh `:app:compileFullDebugKotlin` & `:app:compilePlaystoreDebugKotlin`
+  - **Phụ thuộc**: `AUDIO-AUDIT-04`
+
+---
+
+# Danh Sách Task - Trộn TTS Thuyết Minh Vào PCM 5.1 → Encode AC-3 5.1 Realtime (`tts-51-ac3-realtime-mix`)
+
+> **Kế hoạch tương ứng**: [PLAN-tts-51-ac3-realtime-mix.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-tts-51-ac3-realtime-mix.md)
+> **Phạm vi**: Build trực tiếp trên máy Windows local (Docker 1 lần tạo FFmpeg n7.0.2 `.a` + Android NDK `29.0.14206865` / CMake `3.22.1`); thu PCM trực tiếp từ Google Offline TTS (`synthesizeToFile` + `onAudioAvailable` + WAV fallback), trộn vào kênh Center (`FC`) của luồng PCM 5.1 với **2 thanh trượt độc lập** (kênh thoại gốc `FC` và thanh trượt riêng cho mức giảm kênh vòm `FL/FR/BL/BR/LFE`) + Kodi limiter trong `ffmpeg_jni.cc`, mã hóa realtime sang **Dolby Digital AC-3 5.1 (640 kbps)**, giữ kiến trúc `float` sạch (chưa cần tối ưu riêng cho máy yếu), kèm fallback tự động về Stereo PCM.
+
+---
+
+## 📋 Task Breakdown (`TTS51`)
+
+### Phase 0: Chuẩn Bị Thư Viện Tĩnh FFmpeg n7.0.2 Trên Máy Local
+- [x] **TTS51-00**: Build 1 lần `libavcodec.a`, `libswresample.a`, `libavutil.a` (FFmpeg `n7.0.2`, 4 ABI) qua Docker Linux trên máy local, cấu hình `FFMPEG_SOURCE_DIR`/`FFMPEG_BUILD_DIR` trong `local.properties` và xác minh `:ffmpeg-decoder-downmix:assembleRelease -PuseLocalFfmpegDecoder=true` build thành công trên Windows
+  - **Vai trò**: Native Toolchain & Build Engineer
+
+### Phase 1: Lõi Native C++ Mixer & FFmpeg Renderer
+- [x] **TTS51-01**: Triển khai Native SPSC Ring Buffer (`float` mono), `SwrContext` resample TTS, bộ trộn 5.1 Center + Smooth Ducking 2 mức độc lập (`centerDuckGain` & `surroundDuckGain`) + Kodi Limiter và 4 JNI endpoints trong `ffmpeg_jni.cc`
+  - **Vai trò**: Native Audio / FFmpeg C++ Engineer
+  - **Phụ thuộc**: `TTS51-00`
+  - **File**: [ffmpeg_jni.cc](file:///f:/MyGithub/NuvioTV-Fast/ffmpeg-decoder-downmix/src/main/jni/ffmpeg_jni.cc)
+
+- [x] **TTS51-02**: Cập nhật `FfmpegAudioDecoder.java` và `FfmpegAudioRenderer.java` hỗ trợ `ttsAc3MixEnabled` (cho phép decode → mix → re-encode cả nguồn `AUDIO_AC3`) và cầu nối đẩy/xóa TTS PCM + cập nhật live gain
+  - **Vai trò**: Media3 FFmpeg Extension Engineer
+  - **Phụ thuộc**: `TTS51-01`
+  - **File**: [FfmpegAudioDecoder.java](file:///f:/MyGithub/NuvioTV-Fast/ffmpeg-decoder-downmix/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegAudioDecoder.java), [FfmpegAudioRenderer.java](file:///f:/MyGithub/NuvioTV-Fast/ffmpeg-decoder-downmix/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegAudioRenderer.java)
+
+### Phase 2: Google TTS PCM Capture Engine
+- [x] **TTS51-03**: Tạo `TtsPcmSink` interface và `WavPcmExtractor` (nhánh fallback đọc file WAV nếu OEM không gọi `onAudioAvailable`)
+  - **Vai trò**: Core TTS Audio Engineer
+  - **File**: `app/src/main/java/com/nuvio/tv/core/tts/TtsPcmSink.kt`, `app/src/main/java/com/nuvio/tv/core/tts/WavPcmExtractor.kt`
+
+- [x] **TTS51-04**: Mở rộng `GoogleOfflineTtsEngine.kt` hỗ trợ chế độ PCM Capture (`synthesizeToFile` + `onBeginSynthesis` + `onAudioAvailable` + đồng bộ `onCompleted` theo thời điểm cạn thực tế của ring buffer)
+  - **Vai trò**: Core TTS Audio Engineer
+  - **Phụ thuộc**: `TTS51-03`
+  - **File**: [GoogleOfflineTtsEngine.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/core/tts/GoogleOfflineTtsEngine.kt)
+
+### Phase 3: Chính Sách Định Tuyến Âm Thanh & AudioSink
+- [x] **TTS51-05**: Mở rộng `TtsAudioStereoPolicy.kt` bổ sung chế độ `ttsAc3SurroundMix` (tự động chọn 5.1 AC-3 Mix khi đủ điều kiện và fallback mượt về Stereo 2.0 cho Bluetooth / Speed ≠ 1x / Stereo track / không hỗ trợ AC-3)
+  - **Vai trò**: Player Audio Routing Architect
+  - **File**: [TtsAudioStereoPolicy.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/player/TtsAudioStereoPolicy.kt)
+
+- [x] **TTS51-06**: Cập nhật `PlaybackSpeedAwareAudioSink.kt` và `PlaybackSpeedAwareAudioRenderer.kt` từ chối passthrough gốc khi `ttsAc3MixMode` bật nhưng cho phép `ENCODING_AC3` đầu ra từ `FfmpegAudioRenderer` đi thẳng ra `AudioTrack`
+  - **Vai trò**: ExoPlayer Sink & Renderer Engineer
+  - **Phụ thuộc**: `TTS51-02`, `TTS51-05`
+  - **File**: [PlaybackSpeedAwareAudioSink.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/player/PlaybackSpeedAwareAudioSink.kt), [PlaybackSpeedAwareAudioRenderer.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/player/PlaybackSpeedAwareAudioRenderer.kt)
+
+### Phase 4: Điều Phối Runtime & Đồng Bộ Live
+- [x] **TTS51-07**: Tạo `FfmpegTtsPcmSink` (có guard tương thích ngược AAR cũ), nối vào `PlayerRuntimeControllerInitialization.kt`, `PlayerRuntimeControllerAudioDelayRoutes.kt`, `PlayerRuntimeControllerObservers.kt`, `SubtitleTtsCoordinator.kt` (hỗ trợ chỉnh live cả 2 mức giảm `centerDuckGain` & `surroundDuckGain`)
+  - **Vai trò**: Player Runtime Integration Engineer
+  - **Phụ thuộc**: `TTS51-04`, `TTS51-06`
+
+### Phase 5: DataStore, UI Cài Đặt & Thanh Trượt Kênh Vòm Riêng
+- [x] **TTS51-08**: Thêm `ttsSurroundAc3MixEnabled` và thanh trượt riêng `ttsSurroundDuckVolume` (`0%..100%`, bước `5%`, mặc định `65%`) vào `PlayerSettingsDataStore.kt`, `SubtitleTtsModels.kt`, `PlaybackAudioSettings.kt`, `PlaybackSettingsViewModel.kt`, `SubtitleTtsOverlay.kt`, `PlayerViewModel.kt` cùng chuỗi tiếng Anh / tiếng Việt (`values/strings.xml`, `values-vi/strings.xml`)
+  - **Vai trò**: Settings & TV UI Engineer
+  - **Phụ thuộc**: `TTS51-05`
+
+### Phase 6: Build AAR Local Bằng NDK Windows & Kiểm Chứng Toàn Diện
+- [x] **TTS51-09**: Chạy `:ffmpeg-decoder-downmix:assembleRelease -PuseLocalFfmpegDecoder=true` trên Windows (NDK `29.0.14206865`), xác minh 4 ABI (16KB ELF alignment), cập nhật `app/libs/lib-decoder-ffmpeg-release.aar` và `app/libs/README.md`
+  - **Vai trò**: Native Build & Release Engineer
+  - **Phụ thuộc**: `TTS51-01`, `TTS51-02`
+
+- [x] **TTS51-10**: Viết & chạy toàn bộ unit test (`TtsAudioStereoPolicyTest`, `WavPcmExtractorTest`, `PlaybackSpeedAwareAudioSinkTtsTest`, `SubtitleTtsLifecycleAndPlaybackGateTest`), biên dịch đa biến thể (`FullDebug`, `PlaystoreDebug`)
+  - **Vai trò**: QA & Verification Engineer
+  - **Phụ thuộc**: `TTS51-07`, `TTS51-08`, `TTS51-09`
+
+---
+
 # Danh Sách Task - Đồng Bộ `upstream/dev` → `tet2` (06-12-2026 – 08-12-2026) (`sync-dev-2026-12-08`)
 
 > **Kế hoạch tương ứng**: [PLAN-sync-dev-2026-12-08.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-sync-dev-2026-12-08.md)

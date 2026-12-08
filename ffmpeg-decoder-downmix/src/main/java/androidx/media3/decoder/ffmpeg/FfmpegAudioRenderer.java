@@ -66,6 +66,10 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
   private volatile boolean downmixActive;
   private volatile boolean forceOpticalPassthrough;
   private volatile Set<String> deniedTranscodeMimes = Collections.emptySet();
+  private volatile boolean ttsAc3MixEnabled;
+  private volatile float ttsVoiceGain = 1.0f;
+  private volatile float ttsCenterDuckGain = 0.25f;
+  private volatile float ttsSurroundDuckGain = 0.65f;
 
   public FfmpegAudioRenderer() {
     this(/* eventHandler= */ null, /* eventListener= */ null);
@@ -136,7 +140,7 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
     if (!FfmpegLibrary.supportsFormat(mimeType)) {
       return C.FORMAT_UNSUPPORTED_SUBTYPE;
     }
-    if (forceOpticalPassthrough && MimeTypes.AUDIO_AC3.equals(mimeType)) {
+    if (forceOpticalPassthrough && !ttsAc3MixEnabled && MimeTypes.AUDIO_AC3.equals(mimeType)) {
       return C.FORMAT_UNSUPPORTED_SUBTYPE;
     }
     boolean transcodeToAc3 = shouldTranscodeToAc3(format, mimeType);
@@ -206,6 +210,10 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
     decoder.setUserCenterMixLevelDb(userCenterMixLevelDb);
     decoder.setDownmixNormalizationEnabled(downmixNormalizationEnabled);
     decoder.setLfeMixLevel(lfeMixLevel);
+    if (transcodeToAc3) {
+      decoder.setTtsMixConfig(
+          ttsAc3MixEnabled, ttsVoiceGain, ttsCenterDuckGain, ttsSurroundDuckGain);
+    }
     activeDecoder = decoder;
     TraceUtil.endSection();
     return decoder;
@@ -274,6 +282,55 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
             : Collections.unmodifiableSet(new HashSet<>(mimeTypes));
   }
 
+  public void setTtsAc3MixEnabled(boolean enabled) {
+    ttsAc3MixEnabled = enabled;
+    @Nullable FfmpegAudioDecoder decoder = activeDecoder;
+    if (decoder != null) {
+      decoder.setTtsMixConfig(enabled, ttsVoiceGain, ttsCenterDuckGain, ttsSurroundDuckGain);
+    }
+  }
+
+  public void setTtsMixConfig(
+      boolean enabled, float voiceGain, float centerDuckGain, float surroundDuckGain) {
+    ttsAc3MixEnabled = enabled;
+    ttsVoiceGain = voiceGain;
+    ttsCenterDuckGain = centerDuckGain;
+    ttsSurroundDuckGain = surroundDuckGain;
+    @Nullable FfmpegAudioDecoder decoder = activeDecoder;
+    if (decoder != null) {
+      decoder.setTtsMixConfig(enabled, voiceGain, centerDuckGain, surroundDuckGain);
+    }
+  }
+
+  public void pushTtsPcm(
+      byte[] pcmData,
+      int offsetBytes,
+      int lengthBytes,
+      int sampleRate,
+      int channelCount,
+      boolean isFloat) {
+    @Nullable FfmpegAudioDecoder decoder = activeDecoder;
+    if (decoder != null) {
+      decoder.pushTtsPcm(pcmData, offsetBytes, lengthBytes, sampleRate, channelCount, isFloat);
+    }
+  }
+
+  public void clearTtsPcm() {
+    @Nullable FfmpegAudioDecoder decoder = activeDecoder;
+    if (decoder != null) {
+      decoder.clearTtsPcm();
+    }
+  }
+
+  public int getTtsBufferedMs() {
+    @Nullable FfmpegAudioDecoder decoder = activeDecoder;
+    return decoder != null ? decoder.getTtsBufferedMs() : 0;
+  }
+
+  public boolean isTtsAc3MixActive() {
+    return ttsAc3MixEnabled && isTranscodingToAc3();
+  }
+
   /** Returns whether this renderer is the active playback path for FFmpeg downmix + center mix. */
   public boolean isCenterMixActive() {
     return rendererEnabled && activeDecoder != null && downmixActive;
@@ -301,13 +358,25 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
   }
 
   private boolean shouldTranscodeToAc3(Format format, String mimeType) {
-    if (MimeTypes.AUDIO_AC3.equals(mimeType)) {
-      return false;
-    }
     boolean isDtsOrTrueHd = MimeTypes.AUDIO_DTS.equals(mimeType)
         || MimeTypes.AUDIO_DTS_HD.equals(mimeType)
         || MimeTypes.AUDIO_TRUEHD.equals(mimeType);
+    boolean isDolbySurround = MimeTypes.AUDIO_AC3.equals(mimeType)
+        || MimeTypes.AUDIO_E_AC3.equals(mimeType)
+        || MimeTypes.AUDIO_E_AC3_JOC.equals(mimeType);
     boolean eligible = format.channelCount > 2 || format.channelCount <= 0 || isDtsOrTrueHd;
+    if (ttsAc3MixEnabled) {
+      if (!eligible && !isDolbySurround) {
+        return false;
+      }
+      if (format.channelCount > 0 && format.channelCount <= 2) {
+        return false;
+      }
+      return sinkSupportsFormat(ac3OutputFormat(format));
+    }
+    if (MimeTypes.AUDIO_AC3.equals(mimeType)) {
+      return false;
+    }
     if (!eligible) {
       return false;
     }

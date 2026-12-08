@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFormat
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -14,8 +15,11 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
@@ -36,6 +40,10 @@ class GoogleOfflineTtsEngine @Inject constructor(
         private const val ACTION_TTS_SETTINGS = "com.android.settings.TTS_SETTINGS"
         private const val UTTERANCE_ID_PREFIX = "nuvio_tv_cue_"
         private const val TAG = "GoogleOfflineTtsEngine"
+        private const val PCM_DRAIN_POLL_MS = 40L
+        private const val PCM_DRAIN_DONE_THRESHOLD_MS = 25L
+        private const val PCM_DRAIN_MAX_WAIT_MS = 15_000L
+        private const val DEFAULT_SYNTH_SAMPLE_RATE = 24_000
 
         private val SPEECH_AUDIO_ATTRIBUTES: AudioAttributes by lazy {
             AudioAttributes.Builder()
@@ -53,7 +61,18 @@ class GoogleOfflineTtsEngine @Inject constructor(
         val volume: Float,
         val allowNetworkVoiceFallback: Boolean,
         val preferredLanguageCode: String,
+        val usePcmSinkIfAvailable: Boolean,
         val onCompleted: (() -> Unit)?,
+    )
+
+    private data class ActivePcmCapture(
+        val utteranceId: String,
+        val sink: TtsPcmSink,
+        val tempFile: File,
+        @Volatile var sampleRate: Int = DEFAULT_SYNTH_SAMPLE_RATE,
+        @Volatile var channelCount: Int = 1,
+        @Volatile var isFloat: Boolean = false,
+        @Volatile var receivedStreamingChunks: Boolean = false,
     )
 
     private val ttsLock = Any()
@@ -62,8 +81,14 @@ class GoogleOfflineTtsEngine @Inject constructor(
     private val ttsExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "NuvioTtsWorker").apply { isDaemon = true }
     }
+    private val drainExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "NuvioTtsDrain").apply { isDaemon = true }
+    }
 
     @Volatile private var tts: TextToSpeech? = null
+    @Volatile private var pcmSink: TtsPcmSink? = null
+    @Volatile private var activePcmCapture: ActivePcmCapture? = null
+    @Volatile private var activeDrainFuture: ScheduledFuture<*>? = null
     @Volatile private var isReady: Boolean = false
     @Volatile private var initFailed: Boolean = false
     @Volatile private var initAttempted: Boolean = false
@@ -141,6 +166,21 @@ class GoogleOfflineTtsEngine @Inject constructor(
     }
 
     /**
+     * Attaches or detaches a realtime PCM sink (e.g., native 5.1 AC-3 mixer). When attached and
+     * ready, speech is synthesized into PCM chunks instead of playing through Android AudioFlinger.
+     */
+    fun setPcmSink(sink: TtsPcmSink?) {
+        val previous = synchronized(ttsLock) {
+            val prev = pcmSink
+            pcmSink = sink
+            prev
+        }
+        if (previous != null && previous !== sink) {
+            runCatching { previous.clear() }
+        }
+    }
+
+    /**
      * Speaks [text] through Google TTS using only allowed voices (strictly offline when
      * [allowNetworkVoiceFallback] is `false`) matching [preferredLanguageCode].
      */
@@ -152,6 +192,7 @@ class GoogleOfflineTtsEngine @Inject constructor(
         volume: Float,
         allowNetworkVoiceFallback: Boolean,
         preferredLanguageCode: String = preferredLanguageCodeSnapshot,
+        usePcmSinkIfAvailable: Boolean = true,
         onCompleted: (() -> Unit)? = null,
     ) {
         if (text.isBlank()) return
@@ -169,6 +210,7 @@ class GoogleOfflineTtsEngine @Inject constructor(
             volume = SubtitleTtsTimingCalculator.clampVolume(volume),
             allowNetworkVoiceFallback = allowNetworkVoiceFallback,
             preferredLanguageCode = preferredLanguageCode,
+            usePcmSinkIfAvailable = usePcmSinkIfAvailable,
             onCompleted = onCompleted,
         )
 
@@ -223,22 +265,39 @@ class GoogleOfflineTtsEngine @Inject constructor(
     /** Returns `true` once Google TTS has signalled `onStart` for the currently active utterance. */
     fun hasActiveUtteranceStarted(): Boolean = activeUtteranceStarted
 
-    /** Queries the underlying Android `TextToSpeech` instance for live playback activity. */
+    /** Queries the underlying Android `TextToSpeech` instance or active PCM sink for live activity. */
     fun isEngineSpeakingNow(): Boolean {
+        val activeCapture = activePcmCapture
+        if (activeCapture != null && activeCapture.sink.getBufferedDurationMs() > PCM_DRAIN_DONE_THRESHOLD_MS) {
+            return true
+        }
         val instance = synchronized(ttsLock) { if (isReady) tts else null } ?: return false
         return runCatching { instance.isSpeaking }.getOrDefault(false)
     }
 
     /** Immediately stops current speech and clears pending/in-flight utterance callbacks. */
     fun stop() {
+        var fileToDelete: File? = null
+        var sinkToClear: TtsPcmSink? = null
         val readyInstance = synchronized(ttsLock) {
             _isSpeaking.value = false
             activeUtteranceStarted = false
             pendingUtterance = null
             activeUtteranceId.set(null)
             activeOnCompleted = null
+            cancelDrainFutureLocked()
+            activePcmCapture?.let { capture ->
+                fileToDelete = capture.tempFile
+                sinkToClear = capture.sink
+            }
+            activePcmCapture = null
+            if (sinkToClear == null) {
+                sinkToClear = pcmSink
+            }
             if (isReady) tts else null
         }
+        runCatching { sinkToClear?.clear() }
+        fileToDelete?.let { deleteTempFileQuietly(it) }
         if (readyInstance != null) {
             ttsExecutor.execute {
                 runCatching { readyInstance.stop() }
@@ -439,8 +498,51 @@ class GoogleOfflineTtsEngine @Inject constructor(
                         }
                     }
 
+                    override fun onBeginSynthesis(
+                        utteranceId: String?,
+                        sampleRateInHz: Int,
+                        audioFormat: Int,
+                        channelCount: Int,
+                    ) {
+                        if (utteranceId == null) return
+                        val capture = activePcmCapture
+                        if (capture != null && capture.utteranceId == utteranceId) {
+                            capture.sampleRate = sampleRateInHz.takeIf { it > 0 } ?: DEFAULT_SYNTH_SAMPLE_RATE
+                            capture.channelCount = channelCount.coerceIn(1, 2)
+                            capture.isFloat = audioFormat == AudioFormat.ENCODING_PCM_FLOAT
+                            synchronized(ttsLock) {
+                                if (activeUtteranceId.get() == utteranceId) {
+                                    activeUtteranceStarted = true
+                                    _isSpeaking.value = true
+                                }
+                            }
+                        }
+                    }
+
+                    override fun onAudioAvailable(utteranceId: String?, audio: ByteArray?) {
+                        if (utteranceId == null || audio == null || audio.isEmpty()) return
+                        val capture = activePcmCapture ?: return
+                        if (capture.utteranceId != utteranceId || activeUtteranceId.get() != utteranceId) {
+                            return
+                        }
+                        capture.receivedStreamingChunks = true
+                        capture.sink.pushPcm(
+                            pcmData = audio,
+                            offsetBytes = 0,
+                            lengthBytes = audio.size,
+                            sampleRate = capture.sampleRate,
+                            channelCount = capture.channelCount,
+                            isFloat = capture.isFloat,
+                        )
+                    }
+
                     override fun onDone(utteranceId: String?) {
-                        consumeCompletionCallback(utteranceId)
+                        val capture = activePcmCapture
+                        if (capture != null && capture.utteranceId == utteranceId) {
+                            handlePcmSynthesisDone(capture)
+                        } else {
+                            consumeCompletionCallback(utteranceId)
+                        }
                     }
 
                     @Deprecated("Deprecated in Java")
@@ -567,20 +669,63 @@ class GoogleOfflineTtsEngine @Inject constructor(
 
             if (activeUtteranceId.get() != utteranceId) return
 
-            val params = Bundle().apply {
-                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, utterance.volume)
+            val activeSink = if (utterance.usePcmSinkIfAvailable) {
+                pcmSink?.takeIf { it.isReadyForPcm() }
+            } else {
+                null
             }
-            val result = currentTts.speak(
-                utterance.text,
-                TextToSpeech.QUEUE_FLUSH,
-                params,
-                utteranceId,
-            )
-            if (result == TextToSpeech.ERROR) {
-                Log.w(TAG, "TextToSpeech.speak returned ERROR")
-                consumeCompletionCallback(utteranceId)
-            } else if (activeUtteranceId.get() == utteranceId) {
-                _isSpeaking.value = true
+
+            if (activeSink != null) {
+                val tempFile = createTempSynthFile(utteranceId)
+                val capture = ActivePcmCapture(
+                    utteranceId = utteranceId,
+                    sink = activeSink,
+                    tempFile = tempFile,
+                )
+                var oldFileToDelete: File? = null
+                synchronized(ttsLock) {
+                    if (activeUtteranceId.get() != utteranceId) {
+                        deleteTempFileQuietly(tempFile)
+                        return
+                    }
+                    cancelDrainFutureLocked()
+                    oldFileToDelete = activePcmCapture?.tempFile
+                    activePcmCapture = capture
+                }
+                oldFileToDelete?.let { deleteTempFileQuietly(it) }
+                // Drop stale speech from previous interrupted cue before pushing new narration.
+                activeSink.clear()
+
+                val synthParams = Bundle()
+                val result = currentTts.synthesizeToFile(
+                    utterance.text,
+                    synthParams,
+                    tempFile,
+                    utteranceId,
+                )
+                if (result == TextToSpeech.ERROR) {
+                    Log.w(TAG, "TextToSpeech.synthesizeToFile returned ERROR")
+                    deleteTempFileQuietly(tempFile)
+                    consumeCompletionCallback(utteranceId)
+                } else if (activeUtteranceId.get() == utteranceId) {
+                    _isSpeaking.value = true
+                }
+            } else {
+                val params = Bundle().apply {
+                    putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, utterance.volume)
+                }
+                val result = currentTts.speak(
+                    utterance.text,
+                    TextToSpeech.QUEUE_FLUSH,
+                    params,
+                    utteranceId,
+                )
+                if (result == TextToSpeech.ERROR) {
+                    Log.w(TAG, "TextToSpeech.speak returned ERROR")
+                    consumeCompletionCallback(utteranceId)
+                } else if (activeUtteranceId.get() == utteranceId) {
+                    _isSpeaking.value = true
+                }
             }
         }.onFailure { e ->
             Log.e(TAG, "GoogleOfflineTtsEngine speak failed", e)
@@ -602,34 +747,138 @@ class GoogleOfflineTtsEngine @Inject constructor(
         )
     }
 
+    private fun handlePcmSynthesisDone(capture: ActivePcmCapture) {
+        ttsExecutor.execute {
+            try {
+                if (activeUtteranceId.get() != capture.utteranceId) {
+                    return@execute
+                }
+                if (!capture.receivedStreamingChunks) {
+                    val wav = WavPcmExtractor.extract(capture.tempFile)
+                    if (wav != null && activeUtteranceId.get() == capture.utteranceId) {
+                        synchronized(ttsLock) {
+                            if (activeUtteranceId.get() == capture.utteranceId) {
+                                activeUtteranceStarted = true
+                                _isSpeaking.value = true
+                            }
+                        }
+                        capture.sink.pushPcm(
+                            pcmData = wav.bytes,
+                            offsetBytes = wav.dataOffset,
+                            lengthBytes = wav.dataLength,
+                            sampleRate = wav.sampleRate,
+                            channelCount = wav.channelCount,
+                            isFloat = wav.isFloat,
+                        )
+                    }
+                }
+            } finally {
+                deleteTempFileQuietly(capture.tempFile)
+            }
+
+            if (activeUtteranceId.get() != capture.utteranceId) {
+                return@execute
+            }
+            val remainingMs = capture.sink.getBufferedDurationMs()
+            if (remainingMs <= PCM_DRAIN_DONE_THRESHOLD_MS) {
+                consumeCompletionCallback(capture.utteranceId)
+                return@execute
+            }
+
+            val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(PCM_DRAIN_MAX_WAIT_MS)
+            synchronized(ttsLock) {
+                if (activeUtteranceId.get() != capture.utteranceId) return@execute
+                cancelDrainFutureLocked()
+                activeDrainFuture = drainExecutor.scheduleWithFixedDelay(
+                    {
+                        if (activeUtteranceId.get() != capture.utteranceId) {
+                            synchronized(ttsLock) { cancelDrainFutureLocked() }
+                            return@scheduleWithFixedDelay
+                        }
+                        val leftMs = capture.sink.getBufferedDurationMs()
+                        val timedOut = System.nanoTime() >= deadlineNanos
+                        if (leftMs <= PCM_DRAIN_DONE_THRESHOLD_MS || timedOut) {
+                            synchronized(ttsLock) { cancelDrainFutureLocked() }
+                            consumeCompletionCallback(capture.utteranceId)
+                        }
+                    },
+                    PCM_DRAIN_POLL_MS,
+                    PCM_DRAIN_POLL_MS,
+                    TimeUnit.MILLISECONDS,
+                )
+            }
+        }
+    }
+
+    private fun createTempSynthFile(utteranceId: String): File {
+        val dir = File(context.cacheDir, "tts_pcm_tmp")
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        return File(dir, "$utteranceId.wav")
+    }
+
+    private fun deleteTempFileQuietly(file: File) {
+        runCatching {
+            if (file.exists()) {
+                file.delete()
+            }
+        }
+    }
+
+    private fun cancelDrainFutureLocked() {
+        activeDrainFuture?.cancel(false)
+        activeDrainFuture = null
+    }
+
     private fun consumeCompletionCallback(utteranceId: String?) {
         if (utteranceId == null) return
+        var fileToDelete: File? = null
         val callback = synchronized(ttsLock) {
             if (activeUtteranceId.compareAndSet(utteranceId, null)) {
                 _isSpeaking.value = false
                 activeUtteranceStarted = false
+                cancelDrainFutureLocked()
+                if (activePcmCapture?.utteranceId == utteranceId) {
+                    fileToDelete = activePcmCapture?.tempFile
+                    activePcmCapture = null
+                }
                 activeOnCompleted.also { activeOnCompleted = null }
             } else {
                 null
             }
         }
+        fileToDelete?.let { deleteTempFileQuietly(it) }
         callback?.invoke()
     }
 
     private fun clearCompletionIfMatches(utteranceId: String?) {
         if (utteranceId == null) return
+        var fileToDelete: File? = null
         synchronized(ttsLock) {
             if (activeUtteranceId.compareAndSet(utteranceId, null)) {
                 _isSpeaking.value = false
                 activeUtteranceStarted = false
+                cancelDrainFutureLocked()
+                if (activePcmCapture?.utteranceId == utteranceId) {
+                    fileToDelete = activePcmCapture?.tempFile
+                    activePcmCapture = null
+                }
                 activeOnCompleted = null
             }
         }
+        fileToDelete?.let { deleteTempFileQuietly(it) }
     }
 
     private fun releaseInternalLocked(clearPending: Boolean) {
         _isSpeaking.value = false
         activeUtteranceStarted = false
+        cancelDrainFutureLocked()
+        activePcmCapture?.let { capture ->
+            deleteTempFileQuietly(capture.tempFile)
+            runCatching { capture.sink.clear() }
+        }
+        activePcmCapture = null
         appliedVoiceName = null
         appliedLanguageTag = null
         appliedPitch = Float.NaN

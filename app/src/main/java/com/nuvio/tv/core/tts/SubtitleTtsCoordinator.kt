@@ -297,6 +297,11 @@ class SubtitleTtsCoordinator internal constructor(
         }
     }
 
+    /** Attaches or detaches a realtime PCM sink (e.g. native 5.1 AC-3 mixer). */
+    fun setPcmSink(sink: TtsPcmSink?) {
+        engine.setPcmSink(sink)
+    }
+
     /** Speaks a preview sample even when subtitle TTS is disabled or outside a playback session. */
     fun previewVoice(
         sampleText: String = DEFAULT_SAMPLE_TEXT,
@@ -334,6 +339,7 @@ class SubtitleTtsCoordinator internal constructor(
             volume = previewVolume,
             allowNetworkVoiceFallback = effectiveConfig.allowNetworkVoiceFallback,
             preferredLanguageCode = effectiveConfig.preferredLanguageCode,
+            usePcmSinkIfAvailable = false,
             onCompleted = null,
         )
     }

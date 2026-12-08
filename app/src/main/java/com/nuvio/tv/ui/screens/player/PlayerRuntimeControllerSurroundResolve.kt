@@ -93,7 +93,7 @@ internal fun resolveSurroundForRoute(
 internal suspend fun PlayerRuntimeController.applySurroundResolutionInPlace(reason: String) {
     if (_exoPlayer == null || isUsingMpvEngine()) return
     val inputs = surroundResolveInputs ?: return
-    if (inputs.isBluetooth || currentAudioOutputRoute?.isBluetooth == true || isTtsStereoForceActive()) return
+    if (inputs.isBluetooth || currentAudioOutputRoute?.isBluetooth == true || isTtsAudioRouteOverrideActive()) return
     val settings = currentPlayerSettingsForReport
     val player = _exoPlayer
     var surround = readSurroundInPlace(inputs, settings)
@@ -128,7 +128,7 @@ internal suspend fun PlayerRuntimeController.applySurroundResolutionInPlace(reas
         if (isReleasingPlayer ||
             _exoPlayer !== player ||
             currentAudioOutputRoute?.isBluetooth == true ||
-            isTtsStereoForceActive()
+            isTtsAudioRouteOverrideActive()
         ) {
             AudioChainProbe.invalidate()
             return

@@ -831,6 +831,8 @@ suspend fun setSubtitleFontId(fontId: String) {
     suspend fun setTtsTransliterateEnglishNames(enabled: Boolean) = playerSettingsDataStore.setTtsTransliterateEnglishNames(enabled)
     suspend fun setTtsHideSubtitlesWhenEnabled(hideSubtitles: Boolean) = playerSettingsDataStore.setTtsHideSubtitlesWhenEnabled(hideSubtitles)
     suspend fun setTtsAutoStereoDownmix(enabled: Boolean) = playerSettingsDataStore.setTtsAutoStereoDownmix(enabled)
+    suspend fun setTtsSurroundAc3MixEnabled(enabled: Boolean) = playerSettingsDataStore.setTtsSurroundAc3MixEnabled(enabled)
+    suspend fun setTtsSurroundDuckVolume(volume: Float) = playerSettingsDataStore.setTtsSurroundDuckVolume(volume)
 
     fun previewTtsVoice(sampleText: String? = null) {
         if (sampleText != null) {

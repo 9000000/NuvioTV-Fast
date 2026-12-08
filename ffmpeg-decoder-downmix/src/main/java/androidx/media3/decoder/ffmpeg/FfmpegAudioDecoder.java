@@ -60,6 +60,7 @@ import java.util.List;
   private volatile float lfeMixLevel;
   private int outputBufferSize;
 
+  private final Object ttsNativeLock = new Object();
   private long nativeContext; // May be reassigned on resetting the codec.
   private boolean hasOutputFormat;
   private volatile int channelCount;
@@ -126,9 +127,11 @@ import java.util.List;
   protected FfmpegDecoderException decode(
       DecoderInputBuffer inputBuffer, SimpleDecoderOutputBuffer outputBuffer, boolean reset) {
     if (reset) {
-      nativeContext = ffmpegReset(nativeContext, extraData);
-      if (nativeContext == 0) {
-        return new FfmpegDecoderException("Error resetting (see logcat).");
+      synchronized (ttsNativeLock) {
+        nativeContext = ffmpegReset(nativeContext, extraData);
+        if (nativeContext == 0) {
+          return new FfmpegDecoderException("Error resetting (see logcat).");
+        }
       }
     }
     ByteBuffer inputData = Util.castNonNull(inputBuffer.data);
@@ -190,8 +193,12 @@ import java.util.List;
   @Override
   public void release() {
     super.release();
-    ffmpegRelease(nativeContext);
-    nativeContext = 0;
+    synchronized (ttsNativeLock) {
+      if (nativeContext != 0) {
+        ffmpegRelease(nativeContext);
+        nativeContext = 0;
+      }
+    }
   }
 
   /** Returns the channel count of output audio. */
@@ -225,6 +232,51 @@ import java.util.List;
    */
   public void setLfeMixLevel(float lfeMixLevel) {
     this.lfeMixLevel = lfeMixLevel;
+  }
+
+  public void setTtsMixConfig(
+      boolean enabled, float voiceGain, float centerDuckGain, float surroundDuckGain) {
+    synchronized (ttsNativeLock) {
+      if (nativeContext != 0) {
+        ffmpegSetTtsMixConfig(
+            nativeContext, enabled, voiceGain, centerDuckGain, surroundDuckGain);
+      }
+    }
+  }
+
+  public void pushTtsPcm(
+      byte[] pcmData,
+      int offsetBytes,
+      int lengthBytes,
+      int sampleRate,
+      int channelCount,
+      boolean isFloat) {
+    if (pcmData == null || lengthBytes <= 0) {
+      return;
+    }
+    synchronized (ttsNativeLock) {
+      if (nativeContext != 0) {
+        ffmpegPushTtsPcm(
+            nativeContext, pcmData, offsetBytes, lengthBytes, sampleRate, channelCount, isFloat);
+      }
+    }
+  }
+
+  public void clearTtsPcm() {
+    synchronized (ttsNativeLock) {
+      if (nativeContext != 0) {
+        ffmpegClearTtsPcm(nativeContext);
+      }
+    }
+  }
+
+  public int getTtsBufferedMs() {
+    synchronized (ttsNativeLock) {
+      if (nativeContext == 0) {
+        return 0;
+      }
+      return ffmpegGetTtsBufferedMs(nativeContext);
+    }
   }
 
   /**
@@ -368,4 +420,24 @@ import java.util.List;
   private native long ffmpegReset(long context, @Nullable byte[] extraData);
 
   private native void ffmpegRelease(long context);
+
+  private native void ffmpegSetTtsMixConfig(
+      long context,
+      boolean enabled,
+      float voiceGain,
+      float centerDuckGain,
+      float surroundDuckGain);
+
+  private native void ffmpegPushTtsPcm(
+      long context,
+      byte[] pcmData,
+      int offsetBytes,
+      int lengthBytes,
+      int sampleRate,
+      int channelCount,
+      boolean isFloat);
+
+  private native void ffmpegClearTtsPcm(long context);
+
+  private native int ffmpegGetTtsBufferedMs(long context);
 }
