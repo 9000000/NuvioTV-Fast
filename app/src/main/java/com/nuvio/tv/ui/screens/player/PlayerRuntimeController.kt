@@ -493,6 +493,7 @@ class PlayerRuntimeController(
     internal var playbackSpeedAwareAudioSink: PlaybackSpeedAwareAudioSink? = null
     internal var surroundIecAudioSink: SurroundIecAudioSinkDecorator? = null
     internal var ttsAudioSink: TtsAudioSinkDecorator? = null
+    internal var audioReselectPendingFor: ExoPlayer? = null
 
     internal var progressJob: Job? = null
     internal var vodTelemetryJob: Job? = null
@@ -533,6 +534,7 @@ class PlayerRuntimeController(
             )
         }
     internal var lastSidecarCueSignature: Long? = null
+    internal var lastSidecarTtsCueSignature: Long? = null
     internal var exoSubtitleViewRef: WeakReference<androidx.media3.ui.SubtitleView>? = null
     /** Cancels previous TEXT-track bounce jobs when subtitle delay is adjusted repeatedly. */
     internal var subtitleTimingRefreshJob: Job? = null

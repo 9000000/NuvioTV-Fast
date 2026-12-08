@@ -4,6 +4,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
 import com.nuvio.tv.core.player.AudioPassthroughPolicy
@@ -77,6 +78,121 @@ class PlaybackSpeedAwareAudioSinkHbrTunnelGuardTest {
         val sink = surroundSink()
         sink.configure(format(MimeTypes.AUDIO_AC3), 0, null)
         assertEquals(MimeTypes.AUDIO_AC3, sink.currentTunnelAudioClass)
+    }
+
+    @Test
+    fun tunnelingDecision_disablesForHbrOnIecPath_butKeepsForSystemPassthrough() {
+        assertTrue(
+            shouldDisableTunnelingForAudioDecision(
+                hbrDemandsNonTunnelledVideo = true,
+                iecClaimsHbr = false,
+                useSystemPassthrough = false,
+                tunnelAudioClass = MimeTypes.AUDIO_TRUEHD,
+                deadAudioClasses = emptySet()
+            )
+        )
+        assertFalse(
+            shouldDisableTunnelingForAudioDecision(
+                hbrDemandsNonTunnelledVideo = true,
+                iecClaimsHbr = false,
+                useSystemPassthrough = true,
+                tunnelAudioClass = MimeTypes.AUDIO_TRUEHD,
+                deadAudioClasses = emptySet()
+            )
+        )
+        assertTrue(
+            shouldDisableTunnelingForAudioDecision(
+                hbrDemandsNonTunnelledVideo = false,
+                iecClaimsHbr = true,
+                useSystemPassthrough = true,
+                tunnelAudioClass = MimeTypes.AUDIO_TRUEHD,
+                deadAudioClasses = emptySet()
+            )
+        )
+    }
+
+    @Test
+    fun tunnelingDecision_disablesForRememberedDeadAudioClass_onlyWhenMatched() {
+        assertTrue(
+            shouldDisableTunnelingForAudioDecision(
+                hbrDemandsNonTunnelledVideo = false,
+                iecClaimsHbr = false,
+                useSystemPassthrough = false,
+                tunnelAudioClass = MimeTypes.AUDIO_E_AC3,
+                deadAudioClasses = setOf(MimeTypes.AUDIO_E_AC3)
+            )
+        )
+        assertFalse(
+            shouldDisableTunnelingForAudioDecision(
+                hbrDemandsNonTunnelledVideo = false,
+                iecClaimsHbr = false,
+                useSystemPassthrough = false,
+                tunnelAudioClass = MimeTypes.AUDIO_AC3,
+                deadAudioClasses = setOf(MimeTypes.AUDIO_E_AC3)
+            )
+        )
+    }
+
+    @Test
+    fun audioRejectionLedger_stashCommitAndOutageForgetFlow() {
+        val ledger = AudioRejectionLedger()
+        val routeKey = "type:hdmi:1"
+        val trueHdEntry = AudioRejectionLedger.entry(routeKey, AudioPassthroughPolicy.Group.TRUEHD)
+        val ac3Entry = AudioRejectionLedger.entry(routeKey, AudioPassthroughPolicy.Group.AC3)
+
+        ledger.noteOpenRefused(routeKey, AudioPassthroughPolicy.Group.TRUEHD, nowMs = 1_000L)
+        ledger.stashPending("https://example.com/a.mkv", trueHdEntry)
+        val taken = ledger.takePendingFor("https://example.com/a.mkv")
+        assertEquals(trueHdEntry, taken)
+        val firstCommit = ledger.commit(taken!!, nowMs = 2_000L)
+        assertTrue(firstCommit.learn)
+        assertTrue(firstCommit.forget.isEmpty())
+
+        // A subsequent Dolby Core (AC-3) refusal on the same route without a bitstream open in
+        // between signals an output outage: do not learn AC-3 and forget the earlier TrueHD entry.
+        ledger.noteOpenRefused(routeKey, AudioPassthroughPolicy.Group.AC3, nowMs = 3_000L)
+        ledger.stashPending("https://example.com/b.mkv", ac3Entry)
+        val outageCommit = ledger.commit(ledger.takePendingFor("https://example.com/b.mkv")!!, nowMs = 4_000L)
+        assertFalse(outageCommit.learn)
+        assertEquals(listOf(trueHdEntry), outageCommit.forget)
+
+        // Clean bitstream open clears the outage evidence for that route.
+        assertTrue(ledger.noteBitstreamOpened(routeKey))
+        assertFalse(ledger.noteBitstreamOpened(routeKey))
+    }
+
+    @Test
+    fun surroundAacToAc3_defersMultichannelAacWithInitData_onlyWhenArmed() {
+        val sink = surroundSink()
+        val aac51 = Format.Builder()
+            .setSampleMimeType(MimeTypes.AUDIO_AAC)
+            .setChannelCount(6)
+            .setSampleRate(48_000)
+            .setInitializationData(listOf(byteArrayOf(0x11, 0xB0.toByte())))
+            .build()
+        val aacStereo = Format.Builder()
+            .setSampleMimeType(MimeTypes.AUDIO_AAC)
+            .setChannelCount(2)
+            .setSampleRate(48_000)
+            .setInitializationData(listOf(byteArrayOf(0x11, 0x90.toByte())))
+            .build()
+
+        assertFalse(sink.isSurroundAacTranscodedToAc3(aac51))
+        sink.setAc3TranscodeMimes(setOf(MimeTypes.AUDIO_AAC))
+        assertTrue(sink.isSurroundAacTranscodedToAc3(aac51))
+        assertTrue(sink.shouldDeferToExtensionDecoder(aac51))
+        assertFalse(sink.isSurroundAacTranscodedToAc3(aacStereo))
+    }
+
+    @Test
+    fun audioReselectGuard_waitsUntilTracksExistOnSamePlayer() {
+        val player = Any()
+        val other = Any()
+        assertFalse(audioReselectHasPlayingPeriod(Player.STATE_IDLE, tracksEmpty = false))
+        assertFalse(audioReselectHasPlayingPeriod(Player.STATE_BUFFERING, tracksEmpty = true))
+        assertTrue(audioReselectHasPlayingPeriod(Player.STATE_BUFFERING, tracksEmpty = false))
+        assertTrue(audioReselectResendDue(player, player, Player.STATE_READY, tracksEmpty = false))
+        assertFalse(audioReselectResendDue(player, other, Player.STATE_READY, tracksEmpty = false))
     }
 
     private fun surroundSink(

@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.MediaExtractor
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import androidx.media3.common.MimeTypes
@@ -48,6 +49,10 @@ object FrameRateUtils {
     )
 
     private var originalModeId: Int? = null
+
+    @Volatile
+    var lastSwitchRequestedAtElapsed: Long = 0L
+        private set
 
     private const val FRAME_RATE_CACHE_SIZE = 64
     private val frameRateCache = object : LinkedHashMap<String, FrameRateDetection>(FRAME_RATE_CACHE_SIZE, 0.75f, true) {
@@ -394,6 +399,7 @@ object FrameRateUtils {
             val layoutParams = window.attributes
             layoutParams.preferredDisplayModeId = modeBest.modeId
             window.attributes = layoutParams
+            lastSwitchRequestedAtElapsed = SystemClock.elapsedRealtime()
             Pair(modeBest, null)
         } ?: return null
 

@@ -45,6 +45,9 @@ internal class SurroundIecAudioSinkDecorator(
     private var passthroughPolicy: AudioPassthroughPolicy = passthroughPolicy
 
     @Volatile
+    private var ac3TranscodeMimes: Set<String> = emptySet()
+
+    @Volatile
     private var currentInputFormat: Format? = null
 
     val activeInputFormat: Format?
@@ -77,6 +80,26 @@ internal class SurroundIecAudioSinkDecorator(
         passthroughPolicy = policy
         return true
     }
+
+    fun setLowLatencyAc3Pacing(enabled: Boolean) {
+        passthroughPacer.setLowLatencyAc3(enabled)
+    }
+
+    fun setAc3TranscodeMimes(mimeTypes: Set<String>) {
+        ac3TranscodeMimes = mimeTypes
+    }
+
+    /** Surround AAC goes to the FFmpeg renderer, which sends it on as Dolby Digital 5.1. */
+    fun isSurroundAacTranscodedToAc3(format: Format): Boolean =
+        format.sampleMimeType == MimeTypes.AUDIO_AAC &&
+            format.channelCount > 2 &&
+            format.cryptoType == C.CRYPTO_TYPE_NONE &&
+            format.initializationData.isNotEmpty() &&
+            format.codecs?.contains("mp4a.40.42") != true &&
+            MimeTypes.AUDIO_AAC in ac3TranscodeMimes
+
+    fun shouldDeferToExtensionDecoder(format: Format): Boolean =
+        isPolicyDeniedPassthrough(format) || isSurroundAacTranscodedToAc3(format)
 
     fun isPolicyDeniedPassthrough(format: Format): Boolean {
         return passthroughPolicy.deniesPassthrough(format.sampleMimeType)

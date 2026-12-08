@@ -72,17 +72,20 @@ import com.nuvio.tv.core.util.findCause
 import com.nuvio.tv.ui.screens.settings.MemoryBudget
 import com.nuvio.tv.data.local.AudioLanguageOption
 import com.nuvio.tv.data.local.Dv7HandlingMode
+import com.nuvio.tv.data.local.FrameRateMatchingMode
 import com.nuvio.tv.data.local.SUBTITLE_LANGUAGE_FORCED
 import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.data.local.LibassRenderMode
 import com.nuvio.tv.data.local.PlayerSettings
 import com.nuvio.tv.data.repository.PlaybackIssueErrorInput
 import com.nuvio.tv.domain.model.Subtitle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.SocketTimeoutException
 import androidx.media3.common.Tracks
@@ -243,6 +246,7 @@ internal fun PlayerRuntimeController.initializePlayer(
             forceDv7ToHevc = false
             mpvDelayStartAfterAfrSwitch = false
             playerInitializationStartedAtMs = System.currentTimeMillis()
+            audioReselectPendingFor = null
             // Reset per playback; only the ExoPlayer custom-buffer path sets a real value.
             effectiveBackBufferDurationMs = 0
             currentBitrateAwareLoadControl = null
@@ -286,6 +290,8 @@ internal fun PlayerRuntimeController.initializePlayer(
                 currentSignature = currentChainSignature
             )
             val softwareDecodersAvailable = playerSettings.decoderPriority != 0
+            val preferFfmpegAudioActive = playerSettings.decoderPriority == 2 ||
+                url in preferFfmpegAudioStreamUrls
             val baseForceOpticalActive = !isBluetoothAudioOutput &&
                 playerSettings.forceOpticalPassthrough &&
                 softwareDecodersAvailable
@@ -295,13 +301,22 @@ internal fun PlayerRuntimeController.initializePlayer(
                 softwareDecodersAvailable = softwareDecodersAvailable,
                 forceOpticalActive = baseForceOpticalActive,
                 effectiveDownmixEnabled = playerSettings.effectiveDownmixEnabled,
-                effectiveAudioOutputChannels = playerSettings.audioOutputChannels
+                effectiveAudioOutputChannels = playerSettings.audioOutputChannels,
+                surroundAacToAc3Allowed = softwareDecodersAvailable &&
+                    !preferFfmpegAudioActive &&
+                    runCatching { androidx.media3.decoder.ffmpeg.FfmpegLibrary.isAvailable() }
+                        .getOrDefault(false)
             )
             surroundResolveInputs = initialSurroundInputs
             val initialSurround = resolveSurroundForRoute(
                 context = context,
                 playerSettings = playerSettings,
                 inputs = initialSurroundInputs
+            )
+            startSurroundRejectionReverifyIfNeeded(
+                routeKey = initialRouteKey,
+                isBluetooth = isBluetoothAudioOutput,
+                settings = playerSettings
             )
             lastAppliedSurroundResolve = initialSurround
             lastAppliedSurroundHdmi = if (isBluetoothAudioOutput) {
@@ -410,6 +425,16 @@ internal fun PlayerRuntimeController.initializePlayer(
                 headers = headers
             )
             resolveClipPlaylist(url = url, headers = headers, engine = effectiveInternalPlayerEngine)
+
+            val switchMarkBeforeAfr = com.nuvio.tv.core.player.FrameRateUtils.lastSwitchRequestedAtElapsed
+            val hdmiGapChecked = effectiveInternalPlayerEngine != InternalPlayerEngine.MVP_PLAYER &&
+                playerSettings.frameRateMatchingMode != FrameRateMatchingMode.OFF &&
+                !isBluetoothAudioOutput
+            val hdmiFormatsBeforeAfr = if (hdmiGapChecked) {
+                withContext(Dispatchers.Default) { PassthroughOutputReturn.liveEncodings(context) }
+            } else {
+                emptySet()
+            }
 
             val afrJob = async {
                 runAfrPreflightIfEnabled(
@@ -783,6 +808,23 @@ internal fun PlayerRuntimeController.initializePlayer(
 
             if (!afrPreflightGate.isCurrent(afrPreflightToken)) return@launch
 
+            if (hdmiGapChecked) {
+                val switchedThisStart =
+                    com.nuvio.tv.core.player.FrameRateUtils.lastSwitchRequestedAtElapsed != switchMarkBeforeAfr
+                val gap = AfrHdmiSoundGap.awaitIfDropped(
+                    switchedThisStart = switchedThisStart,
+                    before = hdmiFormatsBeforeAfr,
+                    requestedAtElapsed = com.nuvio.tv.core.player.FrameRateUtils.lastSwitchRequestedAtElapsed,
+                    read = { withContext(Dispatchers.Default) { PassthroughOutputReturn.liveEncodings(context) } }
+                )
+                Log.i(
+                    PlayerRuntimeController.TAG,
+                    "HDMI_SOUND_GAP: ${gap.reason.text}, build held ${gap.waitedMs} ms " +
+                        "before=$hdmiFormatsBeforeAfr now=${gap.formats}"
+                )
+                if (!afrPreflightGate.isCurrent(afrPreflightToken)) return@launch
+            }
+
             // ── Libass Setup (From 0.5.7-beta/Left) ──
             requestedUseLibassByUser = playerSettings.useLibass
             val useLibass = when {
@@ -897,12 +939,33 @@ internal fun PlayerRuntimeController.initializePlayer(
                     } else {
                         params
                     }
-                    return super.selectAllTracks(
+                    val initialSelections = super.selectAllTracks(
                         mappedTrackInfo,
                         rendererFormatSupports,
                         rendererMixedMimeTypeAdaptationSupports,
                         selectionParams
                     )
+                    if (selectionParams.tunnelingEnabled) {
+                        val selectedAudioFormat = extractSelectedAudioFormat(mappedTrackInfo, initialSelections)
+                        if (selectedAudioFormat != null &&
+                            shouldDisableTunnelingForSelectedAudioFormat(selectedAudioFormat)
+                        ) {
+                            Log.i(
+                                "NuvioTrackSelector",
+                                "Disabling tunneling for selected audio format " +
+                                    "mime=${selectedAudioFormat.sampleMimeType} " +
+                                    "class=${surroundIecAudioSink?.tunnelAudioClass(selectedAudioFormat)}"
+                            )
+                            isTunnelingActiveForCurrentPlayback = false
+                            return super.selectAllTracks(
+                                mappedTrackInfo,
+                                rendererFormatSupports,
+                                rendererMixedMimeTypeAdaptationSupports,
+                                selectionParams.buildUpon().setTunnelingEnabled(false).build()
+                            )
+                        }
+                    }
+                    return initialSelections
                 }
             }.apply {
                 setParameters(buildUponParameters().setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true))
@@ -1058,6 +1121,13 @@ internal fun PlayerRuntimeController.initializePlayer(
                 context = context,
                 subtitleDelayUsProvider = { subtitleDelayUs.get() + streamSubtitleDelayUs.get() },
                 audioDelayUsProvider = audioDelayUs::get,
+                ttsLookaheadUsProvider = {
+                    if (_uiState.value.shouldHideVisualSubtitles) {
+                        activeTtsAc3MixLookaheadUs()
+                    } else {
+                        0L
+                    }
+                },
                 shouldNormalizeCuePositionProvider = { true },
                 shouldStripSdhProvider = {
                     currentPlayerSettingsForReport.subtitleStyle.stripSdh
@@ -1541,6 +1611,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                                     // Read here unless onRenderedFirstFrame() already did:
                                     // marking the frame rendered keeps it from reading later.
                                     if (!firstFrameAlreadyRendered) loadExoChapters()
+                                    onSurroundPlaybackEstablished()
                                 }
                                 is PlayerStartupPlaybackPolicy.ReadyAction.ColdStartPrime -> {
                                     if (action.setPlayWhenReady) {
@@ -1659,6 +1730,7 @@ internal fun PlayerRuntimeController.initializePlayer(
 
                     override fun onTracksChanged(tracks: Tracks) {
                         updateAvailableTracks(tracks)
+                        resendPendingAudioReselect(this@apply)
                         syncTtsPlaybackActive()
                     }
 
@@ -1705,6 +1777,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                             currentDiagnostics = recordFirstFrameDiagnostics(this@apply, currentDiagnostics, playerSettings)
                             loadExoChapters()
                         }
+                        onSurroundPlaybackEstablished()
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
@@ -1844,6 +1917,7 @@ internal fun PlayerRuntimeController.initializePlayer(
 
                         // AudioTrack init (5001) / write (5002): try a light PCM rebuild first,
                         // then the heavier safe-audio / disable-audio path below.
+                        onSurroundAudioTrackInitFailed(error)
                         if (tryAudioTrackPcmFallback(error)) {
                             return
                         }
@@ -2439,6 +2513,7 @@ private class SubtitleOffsetRenderersFactory(
     context: Context,
     private val subtitleDelayUsProvider: () -> Long,
     private val audioDelayUsProvider: () -> Long,
+    private val ttsLookaheadUsProvider: () -> Long = { 0L },
     private val shouldNormalizeCuePositionProvider: () -> Boolean,
     private val shouldStripSdhProvider: () -> Boolean,
     private val isBuiltInSubtitleProvider: () -> Boolean,
@@ -2607,6 +2682,7 @@ private class SubtitleOffsetRenderersFactory(
             platformSink = baseAudioSink,
             pinnedOutputEncodings = pinnedOutputEncodings
         )
+        surroundIecAudioSink.setAc3TranscodeMimes(deniedTranscodeMimes)
         onSurroundIecAudioSinkCreated(surroundIecAudioSink)
 
         // Layer C (isolated custom TTS decorator): zero-impact pass-through when TTS is off.
@@ -2699,7 +2775,8 @@ private class SubtitleOffsetRenderersFactory(
             out[index] = SubtitleOffsetRenderer(
                 baseRenderer = out[index],
                 subtitleDelayUsProvider = subtitleDelayUsProvider,
-                audioDelayUsProvider = audioDelayUsProvider
+                audioDelayUsProvider = audioDelayUsProvider,
+                ttsLookaheadUsProvider = ttsLookaheadUsProvider
             )
         }
     }
@@ -2869,13 +2946,15 @@ private class CueNormalizingTextOutput(
 private class SubtitleOffsetRenderer(
     private val baseRenderer: Renderer,
     private val subtitleDelayUsProvider: () -> Long,
-    private val audioDelayUsProvider: () -> Long
+    private val audioDelayUsProvider: () -> Long,
+    private val ttsLookaheadUsProvider: () -> Long = { 0L }
 ) : ForwardingRenderer(baseRenderer) {
 
     override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
         val subtitleOffsetUs = subtitleDelayUsProvider()
         val audioOffsetUs = audioDelayUsProvider()
-        val adjustedPositionUs = (positionUs + audioOffsetUs - subtitleOffsetUs).coerceAtLeast(0L)
+        val ttsLookaheadUs = ttsLookaheadUsProvider()
+        val adjustedPositionUs = (positionUs + audioOffsetUs - subtitleOffsetUs + ttsLookaheadUs).coerceAtLeast(0L)
         
         super.render(adjustedPositionUs, elapsedRealtimeUs)
     }

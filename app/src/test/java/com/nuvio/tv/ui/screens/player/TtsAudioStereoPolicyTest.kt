@@ -257,6 +257,26 @@ class TtsAudioStereoPolicyTest {
     }
 
     @Test
+    fun `tts 5_1 AC-3 lookahead is non-zero only when TTS and 5_1 AC-3 mix are active`() {
+        assertEquals(
+            0L,
+            resolveTtsAc3MixLookaheadUs(ttsEnabled = false, ttsAc3MixActive = true, playbackSpeed = 1f)
+        )
+        assertEquals(
+            0L,
+            resolveTtsAc3MixLookaheadUs(ttsEnabled = true, ttsAc3MixActive = false, playbackSpeed = 1f)
+        )
+        assertEquals(
+            TTS_AC3_MIX_LOOKAHEAD_US,
+            resolveTtsAc3MixLookaheadUs(ttsEnabled = true, ttsAc3MixActive = true, playbackSpeed = 1f)
+        )
+        assertEquals(
+            (TTS_AC3_MIX_LOOKAHEAD_US * 1.5f).toLong(),
+            resolveTtsAc3MixLookaheadUs(ttsEnabled = true, ttsAc3MixActive = true, playbackSpeed = 1.5f)
+        )
+    }
+
+    @Test
     fun `tts surround AC-3 mix falls back to stereo on Bluetooth, non-1x speed, or stereo track`() {
         val settings = PlayerSettings(
             ttsEnabled = true,

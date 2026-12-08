@@ -17,6 +17,8 @@ internal class PassthroughWaterLevelPacer(
     private var positionAnchorUs: Long = C.TIME_UNSET
     private var sampleMimeType: String? = null
     private var iecPacked: Boolean = false
+    @Volatile
+    private var lowLatencyAc3: Boolean = false
     private var pacingReported: Boolean = false
 
     fun appliesTo(format: Format?): Boolean {
@@ -37,6 +39,10 @@ internal class PassthroughWaterLevelPacer(
 
     fun setIecPacked(packed: Boolean) {
         iecPacked = packed
+    }
+
+    fun setLowLatencyAc3(enabled: Boolean) {
+        lowLatencyAc3 = enabled
     }
 
     fun onPlay(nowMs: Long) {
@@ -121,6 +127,9 @@ internal class PassthroughWaterLevelPacer(
 
     fun writeAheadCeilingUs(): Long {
         if (iecPacked) return IEC_WRITE_AHEAD_US
+        if (lowLatencyAc3 && sampleMimeType == MimeTypes.AUDIO_AC3) {
+            return LOW_LATENCY_AC3_WRITE_AHEAD_US
+        }
         return if (sampleMimeType == MimeTypes.AUDIO_TRUEHD) {
             TRUEHD_WRITE_AHEAD_US
         } else {
@@ -139,6 +148,7 @@ internal class PassthroughWaterLevelPacer(
 
     companion object {
         const val MAX_WATER_LEVEL_US = 200_000L
+        const val LOW_LATENCY_AC3_WRITE_AHEAD_US = 80_000L
         const val TRUEHD_WRITE_AHEAD_US = 800_000L
         const val IEC_WRITE_AHEAD_US = 1_000_000L
         const val POSITION_LEAD_SLACK_US = 100_000L

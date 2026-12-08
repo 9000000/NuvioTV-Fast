@@ -137,6 +137,17 @@ fun PlaybackSettingsContent(
         showMemoryUsage = false
     }
 
+    LaunchedEffect(viewModel) {
+        viewModel.iecProbeFeedback.collect { feedback ->
+            val (messageRes, duration) = when (feedback) {
+                IecProbeFeedback.STARTED -> R.string.audio_surround_iec_probe_checking to Toast.LENGTH_SHORT
+                IecProbeFeedback.AVAILABLE -> R.string.audio_surround_iec_probe_available to Toast.LENGTH_LONG
+                IecProbeFeedback.UNAVAILABLE -> R.string.audio_surround_iec_probe_unavailable to Toast.LENGTH_LONG
+            }
+            Toast.makeText(context, context.getString(messageRes), duration).show()
+        }
+    }
+
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(14.dp)

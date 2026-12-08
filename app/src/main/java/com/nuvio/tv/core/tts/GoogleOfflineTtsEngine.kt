@@ -692,7 +692,6 @@ class GoogleOfflineTtsEngine @Inject constructor(
                     oldFileToDelete = activePcmCapture?.tempFile
                     activePcmCapture = capture
                 }
-                oldFileToDelete?.let { deleteTempFileQuietly(it) }
                 // Drop stale speech from previous interrupted cue before pushing new narration.
                 activeSink.clear()
 
@@ -703,6 +702,9 @@ class GoogleOfflineTtsEngine @Inject constructor(
                     tempFile,
                     utteranceId,
                 )
+                oldFileToDelete?.let { stale ->
+                    drainExecutor.execute { deleteTempFileQuietly(stale) }
+                }
                 if (result == TextToSpeech.ERROR) {
                     Log.w(TAG, "TextToSpeech.synthesizeToFile returned ERROR")
                     deleteTempFileQuietly(tempFile)
@@ -748,6 +750,46 @@ class GoogleOfflineTtsEngine @Inject constructor(
     }
 
     private fun handlePcmSynthesisDone(capture: ActivePcmCapture) {
+        val finishDrainCheck = Runnable {
+            if (activeUtteranceId.get() != capture.utteranceId) {
+                return@Runnable
+            }
+            val remainingMs = capture.sink.getBufferedDurationMs()
+            if (remainingMs <= PCM_DRAIN_DONE_THRESHOLD_MS) {
+                consumeCompletionCallback(capture.utteranceId)
+                return@Runnable
+            }
+
+            val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(PCM_DRAIN_MAX_WAIT_MS)
+            synchronized(ttsLock) {
+                if (activeUtteranceId.get() != capture.utteranceId) return@Runnable
+                cancelDrainFutureLocked()
+                activeDrainFuture = drainExecutor.scheduleWithFixedDelay(
+                    {
+                        if (activeUtteranceId.get() != capture.utteranceId) {
+                            synchronized(ttsLock) { cancelDrainFutureLocked() }
+                            return@scheduleWithFixedDelay
+                        }
+                        val leftMs = capture.sink.getBufferedDurationMs()
+                        val timedOut = System.nanoTime() >= deadlineNanos
+                        if (leftMs <= PCM_DRAIN_DONE_THRESHOLD_MS || timedOut) {
+                            synchronized(ttsLock) { cancelDrainFutureLocked() }
+                            consumeCompletionCallback(capture.utteranceId)
+                        }
+                    },
+                    PCM_DRAIN_POLL_MS,
+                    PCM_DRAIN_POLL_MS,
+                    TimeUnit.MILLISECONDS,
+                )
+            }
+        }
+        if (capture.receivedStreamingChunks) {
+            drainExecutor.execute {
+                deleteTempFileQuietly(capture.tempFile)
+                finishDrainCheck.run()
+            }
+            return
+        }
         ttsExecutor.execute {
             try {
                 if (activeUtteranceId.get() != capture.utteranceId) {
@@ -775,38 +817,7 @@ class GoogleOfflineTtsEngine @Inject constructor(
             } finally {
                 deleteTempFileQuietly(capture.tempFile)
             }
-
-            if (activeUtteranceId.get() != capture.utteranceId) {
-                return@execute
-            }
-            val remainingMs = capture.sink.getBufferedDurationMs()
-            if (remainingMs <= PCM_DRAIN_DONE_THRESHOLD_MS) {
-                consumeCompletionCallback(capture.utteranceId)
-                return@execute
-            }
-
-            val deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(PCM_DRAIN_MAX_WAIT_MS)
-            synchronized(ttsLock) {
-                if (activeUtteranceId.get() != capture.utteranceId) return@execute
-                cancelDrainFutureLocked()
-                activeDrainFuture = drainExecutor.scheduleWithFixedDelay(
-                    {
-                        if (activeUtteranceId.get() != capture.utteranceId) {
-                            synchronized(ttsLock) { cancelDrainFutureLocked() }
-                            return@scheduleWithFixedDelay
-                        }
-                        val leftMs = capture.sink.getBufferedDurationMs()
-                        val timedOut = System.nanoTime() >= deadlineNanos
-                        if (leftMs <= PCM_DRAIN_DONE_THRESHOLD_MS || timedOut) {
-                            synchronized(ttsLock) { cancelDrainFutureLocked() }
-                            consumeCompletionCallback(capture.utteranceId)
-                        }
-                    },
-                    PCM_DRAIN_POLL_MS,
-                    PCM_DRAIN_POLL_MS,
-                    TimeUnit.MILLISECONDS,
-                )
-            }
+            finishDrainCheck.run()
         }
     }
 

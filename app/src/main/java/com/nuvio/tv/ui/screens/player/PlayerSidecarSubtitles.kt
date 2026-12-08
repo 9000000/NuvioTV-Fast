@@ -108,6 +108,7 @@ internal fun PlayerRuntimeController.stopSidecarAddonSubtitle(clearView: Boolean
     originalSidecarSubtitleKey = null
     originalSidecarTimedCues = emptyList()
     lastSidecarCueSignature = null
+    lastSidecarTtsCueSignature = null
     if (clearView) {
         postToSubtitleView { view ->
             view.setTag(R.id.player_view_sidecar_generation_tag, null)
@@ -135,6 +136,7 @@ internal fun PlayerRuntimeController.startSidecarAddonSubtitle(
     AutoSyncSyncedSubtitle.clear() // AutoSync hook
     activeSidecarSubtitleKey = subtitleKey
     lastSidecarCueSignature = null
+    lastSidecarTtsCueSignature = null
     sidecarTimedCues = emptyList()
     postToSubtitleView { view ->
         view.setTag(R.id.player_view_sidecar_generation_tag, subtitleKey)
@@ -237,6 +239,7 @@ internal fun PlayerRuntimeController.commitPreparedSidecarSubtitle(
     val committedGeneration = activeSidecarGeneration
     sidecarTimedCues = cues
     lastSidecarCueSignature = null
+    lastSidecarTtsCueSignature = null
     postToSubtitleView { view ->
         view.setTag(R.id.player_view_sidecar_generation_tag, newUrl)
     }
@@ -270,6 +273,7 @@ internal fun PlayerRuntimeController.revertSidecarAutoSyncTimeline(): Boolean {
 
     sidecarTimedCues = originalCues
     lastSidecarCueSignature = null
+    lastSidecarTtsCueSignature = null
     AutoSyncSyncedSubtitle.clear()
     renderSidecarCuesAtCurrentPosition()
     return true
@@ -285,64 +289,109 @@ internal fun PlayerRuntimeController.renderSidecarCuesAtCurrentPosition() {
             subtitleDelayUs.get()
         ).coerceAtLeast(0L)
     val prefixMaxEndUs = sidecarCuePrefixMaxEndUs
-    val active = collectActiveSidecarCues(cues, positionUs, prefixMaxEndUs)
     val stripSdh = currentPlayerSettingsForReport.subtitleStyle.stripSdh
+    val ttsLeadUs = activeTtsAc3MixLookaheadUs()
+
+    // 1. Visual cues rendered at the exact playback position.
+    val active = collectActiveSidecarCues(cues, positionUs, prefixMaxEndUs)
     // Sign before sanitising, filtering and merging to skip that work while cues are
     // unchanged. stripSdh is included because it changes what filtering removes.
     val signature = activeCueSignature(active, stripSdh)
-    if (signature == lastSidecarCueSignature) return
-    lastSidecarCueSignature = signature
-    val sanitized = active.map { SubtitleMojibakeSanitizer.sanitizeCue(it) }
-    val filtered = if (stripSdh) SubtitleSdhFilter.filterCues(sanitized) else sanitized
-    val merged = PlayerSubtitleUtils.mergeOverlappingCues(filtered)
-    // Skip timing-context & next-cue scan entirely when subtitle TTS is disabled.
-    val timingContext = if (_uiState.value.ttsConfig.enabled) {
-        val activeTimed = collectSpeakableSidecarTimedCues(
-            cues = cues,
-            positionUs = positionUs,
-            stripSdh = stripSdh,
-            prefixMaxEndUs = prefixMaxEndUs,
-        )
-        if (activeTimed.isNotEmpty()) {
-            val earliestStartUs = activeTimed.minOf { it.startTimeUs }
-            val earliestStartMs = earliestStartUs / 1_000L
-            val latestEndUs = activeTimed.maxOf {
-                if (it.durationUs != androidx.media3.common.C.TIME_UNSET) {
-                    it.startTimeUs + it.durationUs
-                } else {
-                    it.startTimeUs + 2_000_000L
-                }
-            }
-            val latestEndMs = latestEndUs / 1_000L
-            val nextCueStartMs = findNextSidecarCueStartMs(cues, earliestStartUs, positionUs)
-            val text = merged.mapNotNull { it.text?.toString()?.takeIf(String::isNotBlank) }.joinToString("\n")
-            val speed = player.playbackParameters.speed
-            com.nuvio.tv.core.tts.SubtitleTimelineTimingHelper.createTimingContext(
-                rawText = text,
-                startMs = earliestStartMs,
-                endMs = latestEndMs,
-                playbackSpeed = speed,
-                nextCueStartMs = nextCueStartMs,
-                positionMs = positionUs / 1_000L
+    val visualChanged = signature != lastSidecarCueSignature
+    if (visualChanged) {
+        lastSidecarCueSignature = signature
+        val sanitized = active.map { SubtitleMojibakeSanitizer.sanitizeCue(it) }
+        val filtered = if (stripSdh) SubtitleSdhFilter.filterCues(sanitized) else sanitized
+        val merged = PlayerSubtitleUtils.mergeOverlappingCues(filtered)
+        val timingContext = if (ttsLeadUs == 0L && _uiState.value.ttsConfig.enabled) {
+            buildSidecarTtsTimingContext(
+                cues = cues,
+                positionUs = positionUs,
+                stripSdh = stripSdh,
+                prefixMaxEndUs = prefixMaxEndUs,
+                merged = merged,
+                playbackSpeed = player.playbackParameters.speed
             )
         } else {
             null
         }
-    } else {
-        null
-    }
-
-    val currentKey = activeSidecarSubtitleKey ?: return
-    val currentGeneration = activeSidecarGeneration.takeIf { it != 0L } ?: return
-    postToSubtitleView { view ->
-        if (
-            activeSidecarSubtitleKey == currentKey &&
-            activeSidecarGeneration == currentGeneration &&
-            view.getTag(R.id.player_view_sidecar_generation_tag) == currentKey
-        ) {
-            showSidecarCues(view, merged, timingContext)
+        val currentKey = activeSidecarSubtitleKey ?: return
+        val currentGeneration = activeSidecarGeneration.takeIf { it != 0L } ?: return
+        postToSubtitleView { view ->
+            if (
+                activeSidecarSubtitleKey == currentKey &&
+                activeSidecarGeneration == currentGeneration &&
+                view.getTag(R.id.player_view_sidecar_generation_tag) == currentKey
+            ) {
+                view.setCues(presentExoCues(merged))
+                if (ttsLeadUs == 0L) {
+                    subtitleCueTracker.updateWithTiming(merged, timingContext)
+                }
+            }
         }
     }
+
+    // 2. When 5.1 AC-3 TTS mixing is active, trigger TTS narration ahead of visual display
+    //    so synthesized speech mixed into the AC-3 bitstream lands in sync with on-screen text.
+    if (ttsLeadUs > 0L) {
+        val ttsPositionUs = positionUs + ttsLeadUs
+        val ttsActive = collectActiveSidecarCues(cues, ttsPositionUs, prefixMaxEndUs)
+        val ttsSignature = activeCueSignature(ttsActive, stripSdh)
+        if (ttsSignature != lastSidecarTtsCueSignature) {
+            lastSidecarTtsCueSignature = ttsSignature
+            val ttsSanitized = ttsActive.map { SubtitleMojibakeSanitizer.sanitizeCue(it) }
+            val ttsFiltered = if (stripSdh) SubtitleSdhFilter.filterCues(ttsSanitized) else ttsSanitized
+            val ttsMerged = PlayerSubtitleUtils.mergeOverlappingCues(ttsFiltered)
+            val ttsTimingContext = buildSidecarTtsTimingContext(
+                cues = cues,
+                positionUs = ttsPositionUs,
+                stripSdh = stripSdh,
+                prefixMaxEndUs = prefixMaxEndUs,
+                merged = ttsMerged,
+                playbackSpeed = player.playbackParameters.speed
+            )
+            subtitleCueTracker.updateWithTiming(ttsMerged, ttsTimingContext)
+        }
+    } else if (lastSidecarTtsCueSignature != null) {
+        lastSidecarTtsCueSignature = null
+    }
+}
+
+private fun buildSidecarTtsTimingContext(
+    cues: List<CuesWithTiming>,
+    positionUs: Long,
+    stripSdh: Boolean,
+    prefixMaxEndUs: LongArray,
+    merged: List<Cue>,
+    playbackSpeed: Float
+): com.nuvio.tv.core.tts.SubtitleCuePlaybackContext? {
+    val activeTimed = collectSpeakableSidecarTimedCues(
+        cues = cues,
+        positionUs = positionUs,
+        stripSdh = stripSdh,
+        prefixMaxEndUs = prefixMaxEndUs,
+    )
+    if (activeTimed.isEmpty()) return null
+    val earliestStartUs = activeTimed.minOf { it.startTimeUs }
+    val earliestStartMs = earliestStartUs / 1_000L
+    val latestEndUs = activeTimed.maxOf {
+        if (it.durationUs != androidx.media3.common.C.TIME_UNSET) {
+            it.startTimeUs + it.durationUs
+        } else {
+            it.startTimeUs + 2_000_000L
+        }
+    }
+    val latestEndMs = latestEndUs / 1_000L
+    val nextCueStartMs = findNextSidecarCueStartMs(cues, earliestStartUs, positionUs)
+    val text = merged.mapNotNull { it.text?.toString()?.takeIf(String::isNotBlank) }.joinToString("\n")
+    return com.nuvio.tv.core.tts.SubtitleTimelineTimingHelper.createTimingContext(
+        rawText = text,
+        startMs = earliestStartMs,
+        endMs = latestEndMs,
+        playbackSpeed = playbackSpeed,
+        nextCueStartMs = nextCueStartMs,
+        positionMs = positionUs / 1_000L
+    )
 }
 
 private fun PlayerRuntimeController.showSidecarCues(

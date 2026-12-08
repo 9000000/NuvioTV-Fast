@@ -126,6 +126,9 @@ internal fun PlayerRuntimeController.releasePlayer(
     ffmpegAudioRenderer = null
     updateAudioControlAvailability()
     playbackSpeedAwareAudioSink = null
+    surroundIecAudioSink = null
+    ttsAudioSink = null
+    audioReselectPendingFor = null
     resetPlaybackTimeline()
     subtitleCueTracker.reset()
     preserveTtsSpokenHistoryOnNextInit = !flushPlaybackState

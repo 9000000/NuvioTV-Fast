@@ -53,6 +53,14 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
   /** The number of input and output buffers. */
   private static final int NUM_BUFFERS = 16;
 
+  /**
+   * Low-latency buffer counts used when live TTS 5.1 AC-3 mixing is active. Keeping the decoder
+   * queue shallow (~64 ms for 2 AC-3 frames) avoids 500–1000 ms of pre-encoded audio sitting ahead
+   * of freshly pushed narration PCM.
+   */
+  private static final int TTS_AC3_NUM_INPUT_BUFFERS = 4;
+  private static final int TTS_AC3_NUM_OUTPUT_BUFFERS = 2;
+
   /** The default input buffer size. */
   private static final int DEFAULT_INPUT_BUFFER_SIZE = 960 * 6;
 
@@ -201,11 +209,15 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
       nativeOutputChannelCount = shouldRequestDownmix ? outputChannelCount : 0;
       downmixActive = shouldRequestDownmix;
     }
+    int numInputBuffers =
+        (transcodeToAc3 && ttsAc3MixEnabled) ? TTS_AC3_NUM_INPUT_BUFFERS : NUM_BUFFERS;
+    int numOutputBuffers =
+        (transcodeToAc3 && ttsAc3MixEnabled) ? TTS_AC3_NUM_OUTPUT_BUFFERS : NUM_BUFFERS;
     FfmpegAudioDecoder decoder =
         new FfmpegAudioDecoder(
             format,
-            NUM_BUFFERS,
-            NUM_BUFFERS,
+            numInputBuffers,
+            numOutputBuffers,
             initialInputBufferSize,
             nativeOutputChannelCount,
             outputLayoutName,

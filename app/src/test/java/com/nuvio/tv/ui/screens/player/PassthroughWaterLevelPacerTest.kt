@@ -149,6 +149,22 @@ class PassthroughWaterLevelPacerTest {
     }
 
     @Test
+    fun lowLatencyAc3_shrinksAc3CeilingWithoutAffectingOtherFormats() {
+        val ac3 = PassthroughWaterLevelPacer()
+        ac3.onFormat(mime(MimeTypes.AUDIO_AC3))
+        assertEquals(PassthroughWaterLevelPacer.MAX_WATER_LEVEL_US, ac3.writeAheadCeilingUs())
+        ac3.setLowLatencyAc3(true)
+        assertEquals(PassthroughWaterLevelPacer.LOW_LATENCY_AC3_WRITE_AHEAD_US, ac3.writeAheadCeilingUs())
+        ac3.setLowLatencyAc3(false)
+        assertEquals(PassthroughWaterLevelPacer.MAX_WATER_LEVEL_US, ac3.writeAheadCeilingUs())
+
+        val trueHd = PassthroughWaterLevelPacer()
+        trueHd.onFormat(mime(MimeTypes.AUDIO_TRUEHD))
+        trueHd.setLowLatencyAc3(true)
+        assertEquals(PassthroughWaterLevelPacer.TRUEHD_WRITE_AHEAD_US, trueHd.writeAheadCeilingUs())
+    }
+
+    @Test
     fun iecPacked_reportedPositionStillCannotRunAheadOfWrittenPts() {
         val pacer = PassthroughWaterLevelPacer()
         pacer.onFormat(mime(MimeTypes.AUDIO_TRUEHD))

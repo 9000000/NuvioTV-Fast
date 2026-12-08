@@ -2,6 +2,8 @@ package com.nuvio.tv.ui.screens.player
 
 import android.content.Context
 import android.util.Log
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import com.nuvio.tv.core.player.DeniedTranscodePlanner
 import com.nuvio.tv.core.player.SurroundFormatResolver
 import com.nuvio.tv.data.local.AudioOutputChannels
@@ -17,7 +19,8 @@ internal data class SurroundResolveInputs(
     val softwareDecodersAvailable: Boolean,
     val forceOpticalActive: Boolean,
     val effectiveDownmixEnabled: Boolean,
-    val effectiveAudioOutputChannels: AudioOutputChannels
+    val effectiveAudioOutputChannels: AudioOutputChannels,
+    val surroundAacToAc3Allowed: Boolean = false
 )
 
 internal data class SurroundResolveResult(
@@ -25,8 +28,14 @@ internal data class SurroundResolveResult(
     val targetChannels: Int?,
     val downmixEnabled: Boolean,
     val audioOutputChannels: AudioOutputChannels,
-    val deniedTranscodeMimes: Set<String>
+    val deniedTranscodeMimes: Set<String>,
+    val forceAc3: Boolean = false
 )
+
+internal fun downmixStopsAutoTranscode(
+    downmixEnabled: Boolean,
+    outputChannels: AudioOutputChannels
+): Boolean = downmixEnabled && outputChannels.channelCount <= 2
 
 internal fun resolveSurroundForRoute(
     context: Context,
@@ -64,7 +73,11 @@ internal fun resolveSurroundForRoute(
             softwareDecodersAvailable = inputs.softwareDecodersAvailable,
             forceOpticalActive = inputs.forceOpticalActive,
             learnedDeniedGroups = learnedDeniedGroups,
-            tvArcSoundbar = playerSettings.surroundTvArcSoundbar
+            tvArcSoundbar = playerSettings.surroundTvArcSoundbar,
+            downmixChosen = downmixStopsAutoTranscode(
+                inputs.effectiveDownmixEnabled,
+                inputs.effectiveAudioOutputChannels
+            )
         )
     }
     val surroundTargetChannels = surroundResolution.inferredChannelTarget
@@ -79,14 +92,16 @@ internal fun resolveSurroundForRoute(
     val deniedTranscodeMimes = DeniedTranscodePlanner.effectiveTranscodeMimes(
         policy = surroundResolution.policy,
         transcodeDeniedToAc3 = surroundResolution.transcodePreferred,
-        forcePassthroughActive = inputs.forceOpticalActive
+        forcePassthroughActive = inputs.forceOpticalActive,
+        surroundAacToAc3 = surroundResolution.surroundAacToAc3 && inputs.surroundAacToAc3Allowed
     )
     return SurroundResolveResult(
         resolution = surroundResolution,
         targetChannels = surroundTargetChannels,
         downmixEnabled = surroundDownmixEnabled,
         audioOutputChannels = surroundAudioOutputChannels,
-        deniedTranscodeMimes = deniedTranscodeMimes
+        deniedTranscodeMimes = deniedTranscodeMimes,
+        forceAc3 = inputs.forceOpticalActive
     )
 }
 
@@ -213,6 +228,7 @@ private fun PlayerRuntimeController.commitSurroundResolution(
     val routeKey = currentAudioOutputRoute?.key ?: inputs.routeKey
     val policy = surround.resolution.policy
     val policyChanged = surroundIecAudioSink?.setPassthroughPolicy(policy) == true
+    surroundIecAudioSink?.setAc3TranscodeMimes(surround.deniedTranscodeMimes)
     currentAudioPassthroughPolicy = policy
     ffmpegAudioRenderer?.applyDownmixSettings(
         downmixEnabled = surround.downmixEnabled,
@@ -242,15 +258,47 @@ private fun PlayerRuntimeController.commitSurroundResolution(
     )
     if (!changed) return
     val wasPlaying = hasActivePlayIntent() && !userPausedManually
-    notifyActiveAudioSinkCapabilitiesChanged()
-    _exoPlayer?.let { player ->
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().build()
-        if (!wasPlaying || userPausedManually) {
-            player.playWhenReady = false
-            player.pause()
-        }
+    val player = _exoPlayer ?: return
+    if (!reselectForAudioChange(player)) return
+    if (!wasPlaying || userPausedManually) {
+        player.playWhenReady = false
+        player.pause()
     }
 }
+
+/**
+ * Sends the sink's capabilities signal and reselects. A player that is stopped or has no tracks yet gets it once its
+ * tracks are in ([resendPendingAudioReselect]): a selection made just before the change must not keep the old formats.
+ */
+internal fun PlayerRuntimeController.reselectForAudioChange(player: ExoPlayer): Boolean {
+    if (!audioReselectHasPlayingPeriod(player.playbackState, player.currentTracks.isEmpty)) {
+        audioReselectPendingFor = player
+        return false
+    }
+    audioReselectPendingFor = null
+    notifyActiveAudioSinkCapabilitiesChanged()
+    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().build()
+    return true
+}
+
+internal fun PlayerRuntimeController.resendPendingAudioReselect(player: ExoPlayer) {
+    if (isReleasingPlayer) return
+    if (!audioReselectResendDue(audioReselectPendingFor, player, player.playbackState, player.currentTracks.isEmpty)) {
+        return
+    }
+    reselectForAudioChange(player)
+}
+
+/**
+ * A reselect has no playing period on a stopped player or before the first tracks and fails inside the player. The
+ * sink's capabilities signal reselects too, so it waits for the same moment.
+ */
+internal fun audioReselectHasPlayingPeriod(playbackState: Int, tracksEmpty: Boolean): Boolean =
+    playbackState != Player.STATE_IDLE && !tracksEmpty
+
+/** Only for the player the signal was held back from; a player built since reads the formats fresh. */
+internal fun audioReselectResendDue(pendingFor: Any?, player: Any, playbackState: Int, tracksEmpty: Boolean): Boolean =
+    pendingFor != null && pendingFor === player && audioReselectHasPlayingPeriod(playbackState, tracksEmpty)
 
 internal fun surroundResolveNeedsReselect(
     previous: SurroundResolveResult?,

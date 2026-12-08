@@ -2,10 +2,26 @@ package com.nuvio.tv.ui.screens.player
 
 import android.media.AudioDeviceInfo
 import android.util.Log
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlaybackException
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.exoplayer.trackselection.MappingTrackSelector
+import com.nuvio.tv.core.player.AudioPassthroughPolicy
+import com.nuvio.tv.data.local.PlayerSettings
 import com.nuvio.tv.ui.screens.player.iec.LiveDirectAudioPlayback
 import com.nuvio.tv.ui.screens.player.iec.PlatformIecAudioTrackFactory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
+
+private val activeRefusalProbeJobs = ConcurrentHashMap<String, Job>()
 
 /**
  * Isolated runtime bridge for the fork's Surround / IEC 61937 / Passthrough-Return / Tunnel-Watch
@@ -127,4 +143,221 @@ internal fun PlayerRuntimeController.notifyActiveAudioSinkCapabilitiesChanged() 
     ttsAudioSink?.notifyAudioProcessingRequirementChanged()
         ?: surroundIecAudioSink?.notifyAudioProcessingRequirementChanged()
         ?: playbackSpeedAwareAudioSink?.notifyAudioProcessingRequirementChanged()
+}
+
+/**
+ * Pure policy check for disarming video tunneling when the selected audio track requires
+ * non-tunnelled playback:
+ * 1) IEC 61937 HBR passthrough (TrueHD / DTS-HD / DTS:X / DTS Express) when System Passthrough is off,
+ *    or when IEC actively claims the format.
+ * 2) Audio classes already memorized by [PlayerTunnelAvSyncPolicy.deadAudioClasses] as broken under
+ *    tunneling on this hardware/output chain.
+ */
+internal fun shouldDisableTunnelingForAudioDecision(
+    hbrDemandsNonTunnelledVideo: Boolean,
+    iecClaimsHbr: Boolean,
+    useSystemPassthrough: Boolean,
+    tunnelAudioClass: String?,
+    deadAudioClasses: Set<String>
+): Boolean {
+    if (iecClaimsHbr) return true
+    if (!useSystemPassthrough && hbrDemandsNonTunnelledVideo) return true
+    if (tunnelAudioClass != null && tunnelAudioClass in deadAudioClasses) return true
+    return false
+}
+
+@OptIn(UnstableApi::class)
+internal fun extractSelectedAudioFormat(
+    mappedTrackInfo: MappingTrackSelector.MappedTrackInfo,
+    selections: Array<ExoTrackSelection.Definition?>
+): Format? {
+    for (rendererIndex in 0 until mappedTrackInfo.rendererCount) {
+        if (mappedTrackInfo.getRendererType(rendererIndex) != C.TRACK_TYPE_AUDIO) continue
+        val definition = selections.getOrNull(rendererIndex) ?: continue
+        val trackIndex = definition.tracks.firstOrNull() ?: continue
+        if (trackIndex in 0 until definition.group.length) {
+            return definition.group.getFormat(trackIndex)
+        }
+    }
+    return null
+}
+
+@OptIn(UnstableApi::class)
+internal fun PlayerRuntimeController.shouldDisableTunnelingForSelectedAudioFormat(
+    format: Format
+): Boolean {
+    val sink = surroundIecAudioSink ?: return false
+    return shouldDisableTunnelingForAudioDecision(
+        hbrDemandsNonTunnelledVideo = sink.hbrDemandsNonTunnelledVideo(format),
+        iecClaimsHbr = sink.demandsNonTunnelledVideo(format),
+        useSystemPassthrough = currentPlayerSettingsForReport.useSystemPassthrough,
+        tunnelAudioClass = sink.tunnelAudioClass(format),
+        deadAudioClasses = PlayerTunnelAvSyncPolicy.deadAudioClasses
+    )
+}
+
+/**
+ * Re-tests previously learned audio rejections once per route per session so a firmware update or
+ * receiver input change clears stale denials automatically.
+ */
+internal fun PlayerRuntimeController.startSurroundRejectionReverifyIfNeeded(
+    routeKey: String?,
+    isBluetooth: Boolean,
+    settings: PlayerSettings
+) {
+    if (isBluetooth || routeKey.isNullOrBlank()) return
+    if (settings.audioRejectionsConfirmed.isEmpty()) return
+    AudioRejectionReverifier.start(
+        routeKey = routeKey,
+        persisted = settings.audioRejectionsConfirmed
+    ) { verifiedEntry ->
+        scope.launch {
+            runCatching { playerSettingsDataStore.clearAudioRejection(verifiedEntry) }
+        }
+    }
+}
+
+/**
+ * Records a refused bitstream open (ERROR_CODE_AUDIO_TRACK_INIT_FAILED) into [AudioRejectionLedger]
+ * as pending until fallback playback succeeds, filtering out transient output contention via
+ * [CompressedOutputCheck].
+ */
+@OptIn(UnstableApi::class)
+internal fun PlayerRuntimeController.onSurroundAudioTrackInitFailed(error: PlaybackException) {
+    if (error.errorCode != PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED) return
+    if (isUsingMpvEngine() || isTtsAudioRouteOverrideActive()) return
+    if (hasTriedAudioPcmFallback) return
+    val route = currentAudioOutputRoute ?: return
+    if (route.isBluetooth) return
+    val routeKey = route.key
+    val failingFormat = (error.cause as? AudioSink.InitializationException)?.format
+        ?: (error as? ExoPlaybackException)?.rendererFormat
+        ?: surroundIecAudioSink?.activeInputFormat
+        ?: return
+    val group = AudioPassthroughPolicy.groupOf(failingFormat.sampleMimeType) ?: return
+    if (group == AudioPassthroughPolicy.Group.AC3 &&
+        currentPlayerSettingsForReport.forceOpticalPassthrough
+    ) {
+        return
+    }
+    val sink = surroundIecAudioSink
+    if (sink != null && sink.shouldForcePcmForFormat(failingFormat)) return
+
+    val streamUrl = currentStreamUrl
+    val refusedEncoding = PassthroughOutputReturn.encodingOf(failingFormat)
+    val live = PassthroughOutputReturn.liveEncodings(context)
+    val refusedListedLive = refusedEncoding != null && PassthroughOutputReturn.canPass(live, refusedEncoding)
+    val companionEncoding = if (refusedEncoding != null && refusedListedLive) {
+        CompressedOutputCheck.companionEncoding(refusedEncoding, live)
+    } else {
+        null
+    }
+    val ownTrackMayHold = CompressedOutputCheck.ownTrackMayHoldOutput(
+        ownPassthroughLive = LiveDirectAudioPlayback.ownTrackOpen(),
+        msSinceOwnCleared = LiveDirectAudioPlayback.msSinceOwnTrackClosed()
+    )
+
+    if (companionEncoding != null && !ownTrackMayHold) {
+        activeRefusalProbeJobs.remove(streamUrl)?.cancel()
+        val job = scope.launch(Dispatchers.IO) {
+            val companionOpened = AudioRejectionReverifier.opensNow(companionEncoding)
+            applySurroundRefusalEvidence(
+                streamUrl = streamUrl,
+                routeKey = routeKey,
+                group = group,
+                refusedListedLive = refusedListedLive,
+                companionOpened = companionOpened
+            )
+        }
+        activeRefusalProbeJobs[streamUrl] = job
+        job.invokeOnCompletion { activeRefusalProbeJobs.remove(streamUrl, job) }
+    } else {
+        applySurroundRefusalEvidence(
+            streamUrl = streamUrl,
+            routeKey = routeKey,
+            group = group,
+            refusedListedLive = refusedListedLive,
+            companionOpened = null
+        )
+    }
+}
+
+private fun PlayerRuntimeController.applySurroundRefusalEvidence(
+    streamUrl: String,
+    routeKey: String,
+    group: AudioPassthroughPolicy.Group,
+    refusedListedLive: Boolean,
+    companionOpened: Boolean?
+) {
+    if (CompressedOutputCheck.outputUnavailable(refusedListedLive, companionOpened)) {
+        Log.i(
+            PlayerRuntimeController.TAG,
+            "AUDIO_REJECTION_SKIPPED: route=$routeKey group=$group output unavailable (companion refused)"
+        )
+        return
+    }
+    val entry = AudioRejectionLedger.entry(routeKey, group)
+    AudioRejectionReverifier.ledger.noteOpenRefused(routeKey, group)
+    AudioRejectionReverifier.ledger.stashPending(streamUrl, entry)
+    saveAudioRefusalEvidence()
+    Log.i(
+        PlayerRuntimeController.TAG,
+        "AUDIO_REJECTION_STASHED: entry=$entry refusedListedLive=$refusedListedLive companionOpened=$companionOpened"
+    )
+}
+
+/**
+ * Called once playback renders its first frame (or tunneled ready):
+ * - Commits any stashed refusal for the current stream after PCM/safe-audio fallback succeeded.
+ * - Otherwise, if bitstream opened cleanly, clears outage evidence for the active route.
+ */
+internal fun PlayerRuntimeController.onSurroundPlaybackEstablished() {
+    if (isUsingMpvEngine() || isTtsAudioRouteOverrideActive()) return
+    val route = currentAudioOutputRoute ?: return
+    if (route.isBluetooth) return
+    val streamUrl = currentStreamUrl
+    val routeKey = route.key
+    val pendingProbe = activeRefusalProbeJobs[streamUrl]
+    if (pendingProbe != null && pendingProbe.isActive) {
+        scope.launch {
+            pendingProbe.join()
+            commitOrConfirmSurroundPlayback(streamUrl, routeKey)
+        }
+    } else {
+        commitOrConfirmSurroundPlayback(streamUrl, routeKey)
+    }
+}
+
+private fun PlayerRuntimeController.commitOrConfirmSurroundPlayback(
+    streamUrl: String,
+    routeKey: String
+) {
+    val pendingEntry = AudioRejectionReverifier.ledger.takePendingFor(streamUrl)
+    if (pendingEntry != null) {
+        val commit = AudioRejectionReverifier.ledger.commit(pendingEntry)
+        val pendingRoute = AudioRejectionLedger.routeOf(pendingEntry)
+        val pendingGroup = AudioRejectionLedger.groupOf(pendingEntry)
+        scope.launch {
+            if (commit.learn && pendingRoute != null && pendingGroup != null) {
+                runCatching {
+                    playerSettingsDataStore.recordAudioRejection(pendingRoute, pendingGroup.name)
+                }
+            }
+            for (forgetEntry in commit.forget) {
+                runCatching { playerSettingsDataStore.clearAudioRejection(forgetEntry) }
+            }
+            saveAudioRefusalEvidence()
+        }
+        Log.i(
+            PlayerRuntimeController.TAG,
+            "AUDIO_REJECTION_COMMIT: entry=$pendingEntry learn=${commit.learn} forget=${commit.forget}"
+        )
+        return
+    }
+    val sink = surroundIecAudioSink ?: return
+    if (sink.isDirectPlaybackActive() || sink.isIecHbrActive()) {
+        if (AudioRejectionReverifier.ledger.noteBitstreamOpened(routeKey)) {
+            saveAudioRefusalEvidence()
+        }
+    }
 }

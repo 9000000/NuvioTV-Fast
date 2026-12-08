@@ -34,6 +34,10 @@ internal class TtsAudioSinkDecorator(
     @Volatile
     private var ttsAc3MixMode: Boolean = ttsAc3MixMode
 
+    init {
+        surroundSink?.setLowLatencyAc3Pacing(this.ttsAc3MixMode)
+    }
+
     @Volatile
     private var listener: AudioSink.Listener? = null
 
@@ -61,6 +65,7 @@ internal class TtsAudioSinkDecorator(
     fun setTtsAc3MixMode(enabled: Boolean): Boolean {
         val changed = ttsAc3MixMode != enabled
         ttsAc3MixMode = enabled
+        surroundSink?.setLowLatencyAc3Pacing(enabled)
         return changed
     }
 
@@ -107,8 +112,12 @@ internal class TtsAudioSinkDecorator(
             .getOrDefault(false)
     }
 
-    fun isSurroundPolicyDeniedPassthrough(format: Format): Boolean =
-        surroundSink?.isPolicyDeniedPassthrough(format) == true
+    fun isSurroundPolicyDeniedPassthrough(format: Format): Boolean {
+        if (ttsForceStereoPcm) {
+            return surroundSink?.isPolicyDeniedPassthrough(format) == true
+        }
+        return surroundSink?.shouldDeferToExtensionDecoder(format) == true
+    }
 
     fun shouldForcePcmForFormat(format: Format): Boolean {
         if (ttsForceStereoPcm && PlaybackSpeedAwareAudioSink.isEncodedPassthroughCandidate(format)) {

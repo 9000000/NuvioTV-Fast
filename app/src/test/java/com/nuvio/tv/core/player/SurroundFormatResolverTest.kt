@@ -31,7 +31,8 @@ class SurroundFormatResolverTest {
         softwareDecodersAvailable: Boolean = true,
         forceOpticalActive: Boolean = false,
         learnedDeniedGroups: Set<Group> = emptySet(),
-        tvArcSoundbar: Boolean = false
+        tvArcSoundbar: Boolean = false,
+        downmixChosen: Boolean = false
     ): Resolution = SurroundFormatResolver.resolve(
         manualMode = manualMode,
         allowAc3 = allowAc3,
@@ -48,7 +49,8 @@ class SurroundFormatResolverTest {
         softwareDecodersAvailable = softwareDecodersAvailable,
         forceOpticalActive = forceOpticalActive,
         learnedDeniedGroups = learnedDeniedGroups,
-        tvArcSoundbar = tvArcSoundbar
+        tvArcSoundbar = tvArcSoundbar,
+        downmixChosen = downmixChosen
     )
 
     @Test
@@ -427,29 +429,54 @@ class SurroundFormatResolverTest {
     }
 
     @Test
-    fun tvArcSoundbar_isANoOp_inManualMode() {
-        val directs = listOf(null, allClaimed, nothingClaimed, tvReportOverArc, tvReportOverArc.copy(dts = true))
-        val pcm = listOf(null, 2, 6, 8)
-        for (direct in directs) for (maxPcm in pcm) for (arc in listOf(false, true)) {
-            for (target in listOf(null, 2, 6)) {
-                for (transcode in listOf(false, true)) {
-                    val manualOff = resolve(
-                        manualMode = true, allowTrueHd = false, allowDts = false, direct = direct,
-                        rawMaxPcmChannels = maxPcm, routeIsHdmiArc = arc, manualTranscodePreferred = transcode,
-                        manualChannelTargetChannels = target
-                    )
-                    val manualOn = resolve(
-                        manualMode = true, allowTrueHd = false, allowDts = false, direct = direct,
-                        rawMaxPcmChannels = maxPcm, routeIsHdmiArc = arc, manualTranscodePreferred = transcode,
-                        manualChannelTargetChannels = target, tvArcSoundbar = true
-                    )
-                    assertEquals(manualOff, manualOn)
-                }
-            }
-        }
+    fun tvArcSoundbar_inManualMode_keepsPassthroughListButCapsDecodedPcmAndEnablesAc3Transcode() {
+        val manual = resolve(
+            manualMode = true,
+            allowTrueHd = false,
+            allowDts = false,
+            direct = tvReportOverArc,
+            rawMaxPcmChannels = 6,
+            tvArcSoundbar = true
+        )
+        assertFalse(manual.policy.deniesPassthrough(MimeTypes.AUDIO_AC3))
+        assertTrue(manual.policy.deniesPassthrough(MimeTypes.AUDIO_TRUEHD))
+        assertTrue(manual.transcodePreferred)
+        assertEquals(2, manual.inferredChannelTarget)
+        assertTrue(manual.surroundAacToAc3)
+
         val allowedManual = resolve(manualMode = true, direct = tvReportOverArc, rawMaxPcmChannels = 6, tvArcSoundbar = true)
         assertFalse(allowedManual.policy.deniesPassthrough(MimeTypes.AUDIO_TRUEHD))
         assertNull(allowedManual.inferredChannelTarget)
+        assertTrue(allowedManual.surroundAacToAc3)
+    }
+
+    @Test
+    fun downmixChosen_stopsAutoTranscodeAndSurroundAacToAc3() {
+        val r = resolve(
+            direct = tvReportOverArc,
+            rawMaxPcmChannels = 2,
+            tvArcSoundbar = true,
+            downmixChosen = true
+        )
+        assertFalse(r.transcodePreferred)
+        assertFalse(r.surroundAacToAc3)
+    }
+
+    @Test
+    fun surroundAacToAc3_enabledOnArcSoundbar_andAddedByDeniedTranscodePlanner() {
+        val r = resolve(
+            direct = tvReportOverArc,
+            rawMaxPcmChannels = 6,
+            tvArcSoundbar = true
+        )
+        assertTrue(r.surroundAacToAc3)
+        val mimes = DeniedTranscodePlanner.effectiveTranscodeMimes(
+            policy = r.policy,
+            transcodeDeniedToAc3 = r.transcodePreferred,
+            forcePassthroughActive = false,
+            surroundAacToAc3 = r.surroundAacToAc3
+        )
+        assertTrue(MimeTypes.AUDIO_AAC in mimes)
     }
 
     @Test

@@ -953,6 +953,9 @@
     <string name="audio_tunneled_sub_prefer_app">Không khả dụng khi thứ tự ưu tiên đang đặt là Ưu tiên bộ giải mã ứng dụng (FFmpeg)</string>
     <string name="audio_tunneled_sub_force_optical">Không khả dụng khi đang bật Buộc chuyển mã AC-3 (Cổng quang/SPDIF)</string>
     <string name="audio_surround_allow_ac3_sub_force_optical">Bắt buộc bật khi đang sử dụng Buộc chuyển mã AC-3 (Cổng quang/SPDIF).</string>
+    <string name="audio_surround_iec_probe_checking">Đang kiểm tra truyền thẳng âm thanh lossless.</string>
+    <string name="audio_surround_iec_probe_available">Đã mở truyền thẳng lossless. TrueHD và DTS-HD sẽ được thử trên kết nối này.</string>
+    <string name="audio_surround_iec_probe_unavailable">Truyền thẳng lossless không khả dụng trên kết nối này. TrueHD và DTS-HD sẽ dùng mặc định của thiết bị.</string>
     <!-- DV7 Handling Mode -->
     <string name="dv7_handling_title">Xử lý Dolby Vision</string>
     <string name="dv7_handling_dialog_subtitle">Chọn cách xử lý luồng DV khi phát</string>
@@ -3876,8 +3879,8 @@
     <string name="tts_transliterate_names_subtitle">Đọc tự nhiên tên nhân vật, địa danh và thuật ngữ tiếng Anh theo ngữ âm tiếng Việt</string>
     <string name="tts_hide_subtitles_title">Ẩn chữ phụ đề trên màn hình</string>
     <string name="tts_hide_subtitles_subtitle">Chỉ nghe thuyết minh, không hiện chữ phụ đề trên màn hình</string>
-    <string name="tts_surround_ac3_mix_title">Giữ âm thanh 5.1 (Trộn AC-3 5.1)</string>
-    <string name="tts_surround_ac3_mix_subtitle">Trộn giọng thuyết minh vào kênh Center của PCM 5.1 rồi mã hóa Dolby Digital AC-3 5.1 thời gian thực (tự chuyển Stereo khi dùng Bluetooth hoặc tốc độ khác 1x)</string>
+    <string name="tts_surround_ac3_mix_title">Âm thanh 5.1</string>
+    <string name="tts_surround_ac3_mix_subtitle">Trộn giọng thuyết minh vào kênh Center 5.1 thời gian thực (tự chuyển Stereo khi dùng Bluetooth hoặc tốc độ khác 1x)</string>
     <string name="tts_surround_ac3_mix_manual_ac3_disabled_warning">AC-3 passthrough đang tắt trong Cài đặt âm thanh vòm (Thủ công), nên chế độ trộn thuyết minh AC-3 5.1 sẽ không kích hoạt để tôn trọng cấu hình gốc của bạn.</string>
     <string name="tts_surround_ac3_mix_override_note">Khi bật thuyết minh trộn AC-3 5.1, ứng dụng tạm dùng FFmpeg 5.1 và tạm dừng Phát lại qua đường hầm / hạ kênh 2.0; toàn bộ cài đặt âm thanh gốc sẽ tự khôi phục khi tắt thuyết minh.</string>
     <string name="tts_auto_stereo_title">Tự động chuyển âm thanh về 2.0</string>

@@ -11,6 +11,29 @@ import kotlinx.coroutines.launch
  * Keeps upstream audio routing untouched when TTS is disabled; all TTS-specific sink/processor/
  * renderer/MPV transitions live in this file.
  */
+/**
+ * Lead time applied to subtitle TTS triggering when live 5.1 AC-3 mixing is active,
+ * compensating for FFmpeg AC-3 encode/FIFO + passthrough AudioTrack + AVR decode + TTS synthesis.
+ */
+internal const val TTS_AC3_MIX_LOOKAHEAD_US: Long = 550_000L
+
+internal fun resolveTtsAc3MixLookaheadUs(
+    ttsEnabled: Boolean,
+    ttsAc3MixActive: Boolean,
+    playbackSpeed: Float
+): Long {
+    if (!ttsEnabled || !ttsAc3MixActive) return 0L
+    val safeSpeed = playbackSpeed.takeIf { it.isFinite() && it > 0f } ?: 1f
+    return (TTS_AC3_MIX_LOOKAHEAD_US * safeSpeed).toLong()
+}
+
+internal fun PlayerRuntimeController.activeTtsAc3MixLookaheadUs(): Long =
+    resolveTtsAc3MixLookaheadUs(
+        ttsEnabled = _uiState.value.ttsConfig.enabled,
+        ttsAc3MixActive = isTtsAc3MixActive(),
+        playbackSpeed = _uiState.value.playbackSpeed
+    )
+
 internal fun PlayerRuntimeController.isTtsStereoForceActive(): Boolean =
     _uiState.value.ttsConfig.shouldForceStereoDownmix
 
