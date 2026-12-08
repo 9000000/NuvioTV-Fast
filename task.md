@@ -1,3 +1,66 @@
+# Danh Sách Task - Đồng Bộ `upstream/dev` → `tet2` (06-12-2026 – 08-12-2026) (`sync-dev-2026-12-08`)
+
+> **Kế hoạch tương ứng**: [PLAN-sync-dev-2026-12-08.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-sync-dev-2026-12-08.md)
+> **Phạm vi**: Hợp nhất 35 commit / 15 PR (`94ed4ce87..638f24ad0`, 46 tệp) từ `upstream/dev` (bao trọn `origin/dev` `35c340214` + 2 PR mới nhất sáng 08-12-2026: `#5104`, `#5078`) sang `tet2`; xử lý 6 tệp `CONFLICT` (`ModernHomeRows.kt`, `ModernHomeHero.kt`, `MetaDetailsScreen.kt`, `EpisodesSection.kt`, `DiagnosticsCard.kt`, `DetailSeasonSelectionTest.kt`), kiểm toán 16 tệp auto-merge giao cắt, vá bẫy logic ẩn `hasUnresolvedEpisodeReturnRequest && !returnEpisodeFocusDismissed`, bảo toàn 100% tùy chỉnh `tet2` và xuất báo cáo chi tiết từng quyết định.
+
+---
+
+## 📋 Task Breakdown (`SYNC1208`)
+
+### Phase 1: Sao Lưu An Toàn & Khởi Tạo Merge
+- [x] **SYNC1208-01**: Tạo nhánh backup `backup-tet2-before-merge-20261208` tại `b097e3df8`, đồng bộ `dev` cục bộ và chạy `git merge --no-commit --no-ff upstream/dev`
+  - **Vai trò**: Git Release Architect
+  - **Mô tả**: Đã tạo backup `backup-tet2-before-merge-20261208` tại `b097e3df8`, fast-forward `dev` lên `upstream/dev` (`638f24ad0`), khởi tạo merge và xác nhận khớp chính xác 6 tệp xung đột.
+
+### Phase 2: Phẫu Thuật Giải Quyết 6 Tệp Xung Đột Trực Tiếp (`CONFLICT`)
+- [x] **SYNC1208-02**: Giải quyết xung đột `MetaDetailsScreen.kt`, `EpisodesSection.kt` và `DetailSeasonSelectionTest.kt` (PR `#5102`)
+  - **Vai trò**: Detail Focus & Leanback Engineer
+  - **Phụ thuộc**: `SYNC1208-01`
+  - **Mô tả**: Đã tích hợp `allowSeasonAdvance`, `returnEpisodeFocusDismissed`, `dismissReturnEpisodeFocus()`, `rowEpisodeFocusRequesters` và fix `SeasonTabs`; giữ nguyên `LeanbackNativeRow`, `hasPendingEpisodeFocusLock`, `shouldBlockSecondarySectionRestore`, `onPeopleNavigateUp`; vá 2 bẫy ngữ nghĩa ẩn (`hasUnresolvedEpisodeReturnRequest && !returnEpisodeFocusDismissed` và gỡ lời gọi `onRestoreFocusHandled()` sớm do auto-merge trong `EpisodesSection.kt`); gộp đủ toàn bộ test `tet2` + 2 test mới của `#5102`.
+  - **File**: [MetaDetailsScreen.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/detail/MetaDetailsScreen.kt), [EpisodesSection.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/detail/EpisodesSection.kt), [DetailSeasonSelectionTest.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/test/java/com/nuvio/tv/ui/screens/detail/DetailSeasonSelectionTest.kt)
+
+- [x] **SYNC1208-03**: Giải quyết xung đột `ModernHomeRows.kt` (PR `#5096`) và `ModernHomeHero.kt` (PR `#5104`)
+  - **Vai trò**: Home UI & Motion Engineer
+  - **Phụ thuộc**: `SYNC1208-01`
+  - **Mô tả**: Đã giữ nguyên 100% kiến trúc Leanback Native `tet2` trong `ModernHomeRows.kt` (xác minh `LeanbackModernRowAdapter.kt` chỉ chạy `ValueAnimator` trên thẻ đang focus); trong `ModernHomeHero.kt` áp dụng cơ chế `Animatable`/`releasingTrailer`/`retainedRequest` của `#5104` kèm `NuvioMotion`, đồng thời bảo toàn công tắc `NuvioTheme.animationsEnabled` (gắn `onSuccess` ở cả 2 nhánh và đọc `transitionProgressState.value` trong `graphicsLayer`).
+  - **File**: [ModernHomeRows.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRows.kt), [ModernHomeHero.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeHero.kt)
+
+- [x] **SYNC1208-04**: Giải quyết xung đột `DiagnosticsCard.kt` (PR `#5094`)
+  - **Vai trò**: Player Diagnostics Engineer
+  - **Phụ thuộc**: `SYNC1208-01`
+  - **Mô tả**: Đã nhận đầy đủ hiển thị Dolby Vision RPU (`dvEnhancementLayer`, `dvCmVersion`, `DolbyVisionMetadataFormatter.formatDiagnosticsSourceProfile`), giữ imports sạch của `tet2`.
+  - **File**: [DiagnosticsCard.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/screens/settings/DiagnosticsCard.kt)
+
+### Phase 3: Kiểm Toán 16 Tệp Auto-Merge & Tài Nguyên
+- [x] **SYNC1208-05**: Kiểm toán ngữ nghĩa nhóm Player/DV RPU, DataStore, Navigation, Enricher và Pause Overlay
+  - **Vai trò**: Core & Native Integration Auditor
+  - **Phụ thuộc**: `SYNC1208-02`, `SYNC1208-03`, `SYNC1208-04`
+  - **Mô tả**: Đã xác minh toàn bộ tùy chỉnh `tet2` trong `PlayerSettingsDataStore`, `ProfileDataStoreFactory`, `NuvioNavHost`, `Screen`, `PlayerRuntimeController*`, `PlayerUiState`, `MetaPreviewEnricher` và `PauseOverlay` đều còn nguyên vẹn 100%, 0 conflict marker còn sót.
+
+- [x] **SYNC1208-06**: Kiểm toán 5 tệp `values*/strings.xml` và đồng bộ chuỗi tiếng Việt mới
+  - **Vai trò**: Localization & Resources Specialist
+  - **Phụ thuộc**: `SYNC1208-01`
+  - **Mô tả**: Đã xác minh cả 6 tệp `values*/strings.xml` hợp lệ XML (0 trùng key), `stream_info_dolby_vision` đã có đầy đủ trong `values/strings.xml` và `values-vi/strings.xml`, bảo toàn chuỗi custom `tet2`.
+
+### Phase 4: Kiểm Chứng Tự Động (Unit Test + Multi-Variant & NDK Build)
+- [x] **SYNC1208-07**: Chạy toàn bộ bộ unit test mới và test hồi quy liên quan trên `:app:testFullDebugUnitTest`
+  - **Vai trò**: QA & Verification Engineer
+  - **Phụ thuộc**: `SYNC1208-05`, `SYNC1208-06`
+  - **Mô tả**: Đã chạy 12 nhóm unit test (21 test classes, **162/162 test PASS**, 0 failed, 0 skipped).
+
+- [x] **SYNC1208-08**: Biên dịch đa biến thể (`compileFullDebugKotlin`, `compilePlaystoreDebugKotlin`) & biên dịch native C++ `dovi_bridge`
+  - **Vai trò**: Build & Release Inspector
+  - **Phụ thuộc**: `SYNC1208-07`
+  - **Mô tả**: Đã biên dịch thành công `compileFullDebugKotlin`, `compileFullDebugJavaWithJavac`, `hiltJavaCompileFullDebug`, `compilePlaystoreDebugKotlin` và `mergeFullDebugNativeLibs` (`BUILD SUCCESSFUL`, 0 lỗi).
+
+### Phase 5: Hoàn Tất Merge & Báo Cáo Chi Tiết
+- [x] **SYNC1208-09**: Tạo merge commit hoàn chỉnh và lập báo cáo đối chiếu chi tiết cho người dùng
+  - **Vai trò**: Release Coordinator
+  - **Phụ thuộc**: `SYNC1208-08`
+  - **Mô tả**: Đã tạo merge commit trên `tet2` và bàn giao báo cáo đối chiếu chi tiết từng PR, tùy chỉnh giữ nguyên và điểm nâng cấp.
+
+---
+
 # Danh Sách Task - Kiểm Tra & Sửa Lỗi Di Chuyển, Focus Trong Chi Tiết Phim Bộ (`fix-series-detail-focus-navigation`)
 
 > **Kế hoạch tương ứng**: [PLAN-fix-series-detail-focus-navigation.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-fix-series-detail-focus-navigation.md)
