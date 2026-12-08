@@ -1,8 +1,10 @@
 package com.nuvio.tv.ui.screens.home
 
 
+import com.nuvio.tv.ui.theme.NuvioMotion
 import com.nuvio.tv.ui.theme.NuvioTheme
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -57,6 +59,8 @@ import com.nuvio.tv.ui.util.LocalRecompositionHighlighterEnabled
 import com.nuvio.tv.ui.util.contentTextDirection
 import com.nuvio.tv.ui.util.recompositionHighlighter
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
 import com.nuvio.tv.ui.components.ImdbRatingSourceLabel
 import com.nuvio.tv.ui.components.TrailerPlayer
 import androidx.compose.ui.geometry.Rect
@@ -132,12 +136,13 @@ internal fun ModernHeroMediaLayer(
     val shouldPlay by remember { derivedStateOf { shouldPlayHeroTrailer() } }
     val trailerRendered by remember { derivedStateOf { heroTrailerFirstFrameRendered() } }
     val animationsEnabled = NuvioTheme.animationsEnabled
-    val transitionProgressState = animateFloatAsState(
-        targetValue = if (shouldPlay && trailerRendered) 1f else 0f,
-        animationSpec = if (animationsEnabled) tween<Float>(durationMillis = 480) else snap<Float>(),
-        label = "heroBackdropTrailerCrossfadeProgress"
-    )
-    val transitionProgress = transitionProgressState.value
+    val transitionProgressState = remember { Animatable(0f) }
+    var loadedImageModel by remember { mutableStateOf<Any?>(null) }
+    var trailerBackdrop by remember { mutableStateOf<String?>(null) }
+    var releasingTrailer by remember { mutableStateOf(false) }
+    val trailerVisible by remember { derivedStateOf { transitionProgressState.value > 0f } }
+    val backgroundTrailerController = LocalBackgroundTrailerController.current
+    val retainedRequest = remember { arrayOfNulls<BackgroundTrailerRequest>(1) }
     val localContext = LocalContext.current
 
     // Backdrop URL is managed upstream (heroSceneStateLambda freezes it
@@ -165,9 +170,46 @@ internal fun ModernHeroMediaLayer(
                 .build()
         }
     }
+    val currentImageModel by rememberUpdatedState(imageModel)
     // Keep HeroBackdropState in sync for navigation transitions.
     LaunchedEffect(displayedBackdrop) {
         displayedBackdrop?.let { HeroBackdropState.update(it) }
+    }
+    LaunchedEffect(shouldPlay && trailerRendered) {
+        if (shouldPlay && trailerRendered) {
+            trailerBackdrop = displayedBackdrop
+            if (animationsEnabled) {
+                transitionProgressState.animateTo(1f, tween(durationMillis = 480))
+            } else {
+                transitionProgressState.snapTo(1f)
+            }
+            return@LaunchedEffect
+        }
+        if (transitionProgressState.value == 0f) return@LaunchedEffect
+        if (backgroundTrailerController == null) {
+            if (animationsEnabled) {
+                transitionProgressState.animateTo(0f, tween(durationMillis = 480))
+            } else {
+                transitionProgressState.snapTo(0f)
+            }
+            return@LaunchedEffect
+        }
+        releasingTrailer = true
+        try {
+            withTimeoutOrNull(HERO_TRAILER_HOLD_MS) {
+                snapshotFlow {
+                    displayedBackdrop != trailerBackdrop && loadedImageModel === currentImageModel
+                }.first { it }
+            }
+            if (animationsEnabled) {
+                transitionProgressState.animateTo(0f, tween(durationMillis = NuvioMotion.tokens.durations.overlay))
+            } else {
+                transitionProgressState.snapTo(0f)
+            }
+            delay(HERO_TRAILER_RELEASE_DELAY_MS)
+        } finally {
+            releasingTrailer = false
+        }
     }
 
     var heroMediaRect by remember { mutableStateOf<Rect?>(null) }
@@ -180,16 +222,17 @@ internal fun ModernHeroMediaLayer(
         if (animationsEnabled) {
             androidx.compose.animation.Crossfade(
                 targetState = imageModel,
-                animationSpec = tween(durationMillis = 280),
+                animationSpec = if (trailerVisible) snap() else tween(durationMillis = 280),
                 label = "heroBackdropCrossfade"
-            ) { model ->
+            ) { target ->
                 AsyncImage(
-                    model = model,
+                    model = target,
                     contentDescription = null,
+                    onSuccess = { loadedImageModel = target },
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            alpha = 1f - transitionProgress
+                            alpha = 1f - transitionProgressState.value
                         },
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.TopEnd
@@ -199,16 +242,16 @@ internal fun ModernHeroMediaLayer(
             AsyncImage(
                 model = imageModel,
                 contentDescription = null,
+                onSuccess = { loadedImageModel = imageModel },
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        alpha = 1f - transitionProgress
+                        alpha = 1f - transitionProgressState.value
                     },
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopEnd
             )
         }
-        val backgroundTrailerController = LocalBackgroundTrailerController.current
         if (backgroundTrailerController != null) {
             val fullScreenVal = isFullScreen()
             val mediaRect = heroMediaRect
@@ -226,16 +269,24 @@ internal fun ModernHeroMediaLayer(
                         autoCropLetterbox = fullScreenVal,
                         bounds = if (fullScreenVal) null else mediaRect,
                         overscanZoom = if (fullScreenVal) 1f else MODERN_TRAILER_OVERSCAN_ZOOM,
-                        alpha = { transitionProgressState.value },
+                        alpha = { if (releasingTrailer) 1f else transitionProgressState.value },
                         onEnded = { latestOnTrailerEnded() },
                         onFirstFrameRendered = { latestOnFirstFrameRendered() }
                     )
                 }
             }
+            val keepRetainedRequest = trailerVisible || releasingTrailer
+            if (request != null) {
+                retainedRequest[0] = request
+            } else if (!keepRetainedRequest) {
+                retainedRequest[0] = null
+            } else if (releasingTrailer) {
+                retainedRequest[0] = retainedRequest[0]?.let { if (it.isPaused) it else it.paused() }
+            }
             BackgroundTrailerRequestEffect(
                 controller = backgroundTrailerController,
                 owner = HOME_HERO_TRAILER_OWNER,
-                request = request
+                request = request ?: retainedRequest[0]?.takeIf { keepRetainedRequest }
             )
         } else if (shouldPlay) {
             val trailerUrlVal = heroTrailerUrl()
@@ -255,7 +306,7 @@ internal fun ModernHeroMediaLayer(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            alpha = transitionProgress
+                            alpha = transitionProgressState.value
                         }
                 )
             }
@@ -745,3 +796,5 @@ private fun HeroMetaDivider(
 }
 
 internal const val HOME_HERO_TRAILER_OWNER = "home_hero"
+private const val HERO_TRAILER_HOLD_MS = 700L
+private const val HERO_TRAILER_RELEASE_DELAY_MS = 1000L

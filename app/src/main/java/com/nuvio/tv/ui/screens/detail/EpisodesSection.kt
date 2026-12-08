@@ -221,6 +221,8 @@ fun SeasonTabs(
             lastFocusedSeason = season
             if (!isSelected) {
                 pendingSeason = season
+            } else if (pendingSeason != null) {
+                pendingSeason = null
             }
         }
     }
@@ -228,7 +230,7 @@ fun SeasonTabs(
         val target = pendingSeason ?: return@LaunchedEffect
         delay(150)
         if (pendingSeason != target) return@LaunchedEffect
-        onSeasonSelected(target)
+        currentOnSeasonSelected(target)
         if (pendingSeason == target) pendingSeason = null
     }
 
@@ -612,7 +614,6 @@ fun EpisodesRow(
     var focusedEpisodeId by remember { mutableStateOf<String?>(null) }
     var optionsEpisode by remember { mutableStateOf<Video?>(null) }
     val cardMetrics = rememberEpisodeCardMetrics(posterCardCornerRadiusDp)
-
     LaunchedEffect(restoreFocusToken, restoreEpisodeId, dedupedEpisodes) {
         if (restoreFocusToken <= 0 || restoreEpisodeId.isNullOrBlank()) return@LaunchedEffect
         if (dedupedEpisodes.none { it.id == restoreEpisodeId }) {
