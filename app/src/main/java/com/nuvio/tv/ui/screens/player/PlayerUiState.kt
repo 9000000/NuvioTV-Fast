@@ -130,6 +130,7 @@ data class PlayerUiState(
     val ttsAvailability: GoogleTtsAvailability = GoogleTtsAvailability.INITIALIZING,
     val ttsVoices: List<GoogleTtsVoiceInfo> = emptyList(),
     val isDirectPassthroughActive: Boolean = false,
+    val isTtsAc3MixActiveNow: Boolean = false,
     val showSubtitleOverlay: Boolean = false,
     val showSubtitleStylePanel: Boolean = false,
     val showSubtitleTimingDialog: Boolean = false,

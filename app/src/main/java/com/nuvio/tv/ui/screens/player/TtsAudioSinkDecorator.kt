@@ -73,6 +73,7 @@ internal class TtsAudioSinkDecorator(
 
     fun isDirectPlaybackActive(): Boolean {
         if (ttsForceStereoPcm) return false
+        if (lastConfiguredInputFormat?.sampleMimeType == MimeTypes.AUDIO_RAW) return false
         return surroundSink?.isDirectPlaybackActive() ?: isCurrentlyPassthrough
     }
 
@@ -186,8 +187,7 @@ internal class TtsAudioSinkDecorator(
             val fmt = lastConfiguredInputFormat
             if (fmt != null &&
                 !isDirectPlaybackActive() &&
-                fmt.sampleMimeType == MimeTypes.AUDIO_RAW &&
-                fmt.channelCount > TtsStereoDownmixAudioProcessor.STEREO_CHANNELS
+                fmt.sampleMimeType == MimeTypes.AUDIO_RAW
             ) {
                 runCatching {
                     super.flush()
@@ -211,6 +211,9 @@ internal class TtsAudioSinkDecorator(
             listener?.onAudioCapabilitiesChanged()
         }
     }
+
+    override fun supportsFormat(format: Format): Boolean =
+        getFormatSupport(format) != AudioSink.SINK_FORMAT_UNSUPPORTED
 
     override fun getFormatSupport(format: Format): Int {
         if (ttsForceStereoPcm && PlaybackSpeedAwareAudioSink.isEncodedPassthroughCandidate(format)) {

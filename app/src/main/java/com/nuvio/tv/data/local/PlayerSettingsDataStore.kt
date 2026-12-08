@@ -475,7 +475,8 @@ data class PlayerSettings(
     val ttsHideSubtitlesWhenEnabled: Boolean = false,
     val ttsAutoStereoDownmix: Boolean = true,
     val ttsSurroundAc3MixEnabled: Boolean = false,
-    val ttsSurroundDuckVolume: Float = SubtitleTtsTimingCalculator.DEFAULT_SURROUND_DUCK_VOLUME
+    val ttsSurroundDuckVolume: Float = SubtitleTtsTimingCalculator.DEFAULT_SURROUND_DUCK_VOLUME,
+    val ttsSurroundLeadMs: Int = SubtitleTtsTimingCalculator.DEFAULT_SURROUND_LEAD_MS
 ) {
     /** Prefer FFmpeg/extension audio decoder (EXTENSION_RENDERER_MODE_PREFER). */
     val isPreferAppDecoder: Boolean
@@ -1019,6 +1020,7 @@ class PlayerSettingsDataStore @Inject constructor(
     private val ttsAutoStereoDownmixKey = booleanPreferencesKey("tts_auto_stereo_downmix")
     private val ttsSurroundAc3MixEnabledKey = booleanPreferencesKey("tts_surround_ac3_mix_enabled")
     private val ttsSurroundDuckVolumeKey = floatPreferencesKey("tts_surround_duck_volume")
+    private val ttsSurroundLeadMsKey = androidx.datastore.preferences.core.intPreferencesKey("tts_surround_lead_ms")
 
     private val migrationLoadControlDefaultsAlignedDoneKey = booleanPreferencesKey("migration_load_control_defaults_aligned_done")
     private val migrationLoadControlDefaultsRetunedDoneKey = booleanPreferencesKey("migration_load_control_defaults_retuned_done")
@@ -1551,6 +1553,9 @@ class PlayerSettingsDataStore @Inject constructor(
                 ttsSurroundDuckVolume = SubtitleTtsTimingCalculator.clampVolume(
                     value = prefs[ttsSurroundDuckVolumeKey] ?: SubtitleTtsTimingCalculator.DEFAULT_SURROUND_DUCK_VOLUME,
                     fallback = SubtitleTtsTimingCalculator.DEFAULT_SURROUND_DUCK_VOLUME
+                ),
+                ttsSurroundLeadMs = SubtitleTtsTimingCalculator.clampSurroundLeadMs(
+                    prefs[ttsSurroundLeadMsKey] ?: SubtitleTtsTimingCalculator.DEFAULT_SURROUND_LEAD_MS
                 )
             ).withAssSubtitleStyle(prefs)
         } catch (e: ClassCastException) {
@@ -2019,6 +2024,12 @@ class PlayerSettingsDataStore @Inject constructor(
                 value = volume,
                 fallback = SubtitleTtsTimingCalculator.DEFAULT_SURROUND_DUCK_VOLUME
             )
+        }
+    }
+
+    suspend fun setTtsSurroundLeadMs(leadMs: Int) {
+        store().edit { prefs ->
+            prefs[ttsSurroundLeadMsKey] = SubtitleTtsTimingCalculator.clampSurroundLeadMs(leadMs)
         }
     }
 

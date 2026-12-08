@@ -833,6 +833,7 @@ suspend fun setSubtitleFontId(fontId: String) {
     suspend fun setTtsAutoStereoDownmix(enabled: Boolean) = playerSettingsDataStore.setTtsAutoStereoDownmix(enabled)
     suspend fun setTtsSurroundAc3MixEnabled(enabled: Boolean) = playerSettingsDataStore.setTtsSurroundAc3MixEnabled(enabled)
     suspend fun setTtsSurroundDuckVolume(volume: Float) = playerSettingsDataStore.setTtsSurroundDuckVolume(volume)
+    suspend fun setTtsSurroundLeadMs(leadMs: Int) = playerSettingsDataStore.setTtsSurroundLeadMs(leadMs)
 
     fun previewTtsVoice(sampleText: String? = null) {
         if (sampleText != null) {

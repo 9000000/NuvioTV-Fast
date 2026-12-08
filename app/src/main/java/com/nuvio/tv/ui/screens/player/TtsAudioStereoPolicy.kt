@@ -120,8 +120,10 @@ internal object TtsAudioStereoPolicy {
             activeChannelCount = activeChannelCount,
             nativeTtsAc3MixSupported = nativeTtsAc3MixSupported
         )
-        val forceStereoForTts = !ttsAc3SurroundMix &&
-            shouldForceStereoForTts(ttsEnabled, ttsAutoStereoDownmix)
+        val forceStereoForTts = !ttsAc3SurroundMix && (
+            shouldForceStereoForTts(ttsEnabled, ttsAutoStereoDownmix) ||
+                (ttsEnabled && ttsSurroundAc3MixEnabled)
+            )
         val forceStereoPcm = isBluetooth || forceStereoForTts
         val forceOptical = !forceStereoPcm &&
             !ttsAc3SurroundMix &&

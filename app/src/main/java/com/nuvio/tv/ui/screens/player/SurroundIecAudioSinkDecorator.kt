@@ -258,6 +258,9 @@ internal class SurroundIecAudioSinkDecorator(
         currentInputFormat?.let { currentTunnelAudioClass = tunnelAudioClass(it) }
     }
 
+    override fun supportsFormat(format: Format): Boolean =
+        getFormatSupport(format) != AudioSink.SINK_FORMAT_UNSUPPORTED
+
     override fun getFormatSupport(format: Format): Int {
         if (isEncodedPassthroughCandidate(format) && isPolicyDeniedPassthrough(format)) {
             return AudioSink.SINK_FORMAT_UNSUPPORTED

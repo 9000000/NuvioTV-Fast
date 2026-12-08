@@ -91,6 +91,19 @@ internal fun PlaybackTtsSection(
                 onUpdate { setTtsSurroundDuckVolume(pct / 100f) }
             }
         )
+        SliderSettingsItem(
+            title = stringResource(R.string.tts_surround_lead_title),
+            subtitle = stringResource(R.string.tts_surround_lead_subtitle),
+            value = settings.ttsSurroundLeadMs,
+            valueText = "${settings.ttsSurroundLeadMs} ms",
+            minValue = SubtitleTtsTimingCalculator.MIN_SURROUND_LEAD_MS,
+            maxValue = SubtitleTtsTimingCalculator.MAX_SURROUND_LEAD_MS,
+            step = 50,
+            enabled = enabled,
+            onValueChange = { ms ->
+                onUpdate { setTtsSurroundLeadMs(ms) }
+            }
+        )
     }
 
     SettingsActionRow(

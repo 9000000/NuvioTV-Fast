@@ -61,6 +61,7 @@ data class SubtitleTtsConfig(
     val autoStereoDownmix: Boolean = true,
     val surroundAc3MixEnabled: Boolean = false,
     val surroundDuckVolume: Float = SubtitleTtsTimingCalculator.DEFAULT_SURROUND_DUCK_VOLUME,
+    val surroundLeadMs: Int = SubtitleTtsTimingCalculator.DEFAULT_SURROUND_LEAD_MS,
     val transliterateEnglishNames: Boolean = true,
     val preferredLanguageCode: String = GoogleOfflineTtsVoiceSelector.DEFAULT_LANGUAGE,
 ) {
@@ -104,6 +105,7 @@ fun PlayerSettings.toSubtitleTtsConfig(): SubtitleTtsConfig = SubtitleTtsConfig(
         value = ttsSurroundDuckVolume,
         fallback = SubtitleTtsTimingCalculator.DEFAULT_SURROUND_DUCK_VOLUME,
     ),
+    surroundLeadMs = SubtitleTtsTimingCalculator.clampSurroundLeadMs(ttsSurroundLeadMs),
     transliterateEnglishNames = ttsTransliterateEnglishNames,
     preferredLanguageCode = GoogleOfflineTtsVoiceSelector.resolvePreferredLanguageCode(
         preferredSubtitleLanguage = subtitleStyle.preferredLanguage,

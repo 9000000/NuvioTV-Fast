@@ -38,7 +38,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -177,17 +177,43 @@ private fun SliderSettingsItemLayout(
                     if (nowFocused) onFocused()
                 }
             }
-            .onKeyEvent { event ->
-                if (!enabled) return@onKeyEvent false
-                if (event.nativeKeyEvent.action != KeyEvent.ACTION_DOWN) return@onKeyEvent false
+            .onPreviewKeyEvent { event ->
+                if (!enabled) return@onPreviewKeyEvent false
+                if (event.nativeKeyEvent.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
                 when (event.nativeKeyEvent.keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        if (isRtl) onIncrease() else onDecrease()
-                        true
+                        if (isRtl) {
+                            if (sliderValue < sliderRange.endInclusive) {
+                                onIncrease()
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            if (sliderValue > sliderRange.start) {
+                                onDecrease()
+                                true
+                            } else {
+                                false
+                            }
+                        }
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        if (isRtl) onDecrease() else onIncrease()
-                        true
+                        if (isRtl) {
+                            if (sliderValue > sliderRange.start) {
+                                onDecrease()
+                                true
+                            } else {
+                                false
+                            }
+                        } else {
+                            if (sliderValue < sliderRange.endInclusive) {
+                                onIncrease()
+                                true
+                            } else {
+                                false
+                            }
+                        }
                     }
                     else -> false
                 }

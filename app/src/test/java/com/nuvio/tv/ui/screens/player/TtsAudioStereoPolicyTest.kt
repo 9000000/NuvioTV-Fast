@@ -323,6 +323,23 @@ class TtsAudioStereoPolicyTest {
         )
         assertFalse(stereoTrackConfig.ttsAc3SurroundMix)
         assertTrue(stereoTrackConfig.forceStereoForTts)
+
+        // When DataStore auto-cleared ttsAutoStereoDownmix because ttsSurroundAc3MixEnabled was
+        // enabled, falling back from 5.1 AC-3 (e.g. non-AC3 output) must still force stereo PCM
+        // so software movie ducking works instead of falling into un-duckable passthrough.
+        val noAc3FallbackConfig = TtsAudioStereoPolicy.resolveEffectiveOutput(
+            isBluetooth = false,
+            ttsEnabled = true,
+            ttsAutoStereoDownmix = false,
+            settings = settings.copy(ttsAutoStereoDownmix = false),
+            ttsSurroundAc3MixEnabled = true,
+            playbackSpeed = 1f,
+            supportsAc3Output = false,
+            activeChannelCount = 6
+        )
+        assertFalse(noAc3FallbackConfig.ttsAc3SurroundMix)
+        assertTrue(noAc3FallbackConfig.forceStereoForTts)
+        assertTrue(noAc3FallbackConfig.forceStereoPcm)
     }
 
     @Test

@@ -1396,6 +1396,11 @@ bool mixTtsIntoPlanar51(DecoderContext* decoderContext, uint8_t** planarData,
   const float attackStep = 1.0f / fmaxf(1.0f, TTS_ENVELOPE_ATTACK_SECONDS * safeRate);
   const float releaseStep = 1.0f / fmaxf(1.0f, TTS_ENVELOPE_RELEASE_SECONDS * safeRate);
 
+  // Map linear UI slider [0..1] to a perceptual amplitude curve so mid-range settings
+  // (e.g. 50%-70% surround volume) produce an audible attenuation instead of a barely noticeable -3 dB.
+  const float effectiveCenterDuck = powf(fmaxf(0.0f, fminf(1.0f, centerDuckGain)), 1.8f);
+  const float effectiveSurroundDuck = powf(fmaxf(0.0f, fminf(1.0f, surroundDuckGain)), 1.8f);
+
   float env = tts->duck_envelope;
   for (int i = 0; i < sampleCount; ++i) {
     const bool hasVoice = enabled && (static_cast<size_t>(i) < popped);
@@ -1406,8 +1411,8 @@ bool mixTtsIntoPlanar51(DecoderContext* decoderContext, uint8_t** planarData,
       env = fmaxf(targetEnv, env - releaseStep);
     }
 
-    const float fcGain = 1.0f - env * (1.0f - centerDuckGain);
-    const float surGain = 1.0f - env * (1.0f - surroundDuckGain);
+    const float fcGain = 1.0f - env * (1.0f - effectiveCenterDuck);
+    const float surGain = 1.0f - env * (1.0f - effectiveSurroundDuck);
     const float ttsSample = hasVoice ? (ttsChunk[static_cast<size_t>(i)] * voiceGain) : 0.0f;
 
     for (int ch = 0; ch < channelCount; ++ch) {

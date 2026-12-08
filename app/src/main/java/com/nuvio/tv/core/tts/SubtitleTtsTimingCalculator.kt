@@ -27,6 +27,11 @@ object SubtitleTtsTimingCalculator {
     const val DEFAULT_MOVIE_VOLUME = 0.25f
     const val DEFAULT_VOICE_VOLUME = 1.0f
     const val DEFAULT_SURROUND_DUCK_VOLUME = 0.65f
+    const val MIN_SURROUND_LEAD_MS = 0
+    const val MAX_SURROUND_LEAD_MS = 2000
+    const val DEFAULT_SURROUND_LEAD_MS = 700
+
+    fun clampSurroundLeadMs(value: Int): Int = value.coerceIn(MIN_SURROUND_LEAD_MS, MAX_SURROUND_LEAD_MS)
 
     val MOVIE_VOLUME_STEPS: List<Float> = listOf(0.00f, 0.10f, 0.20f, 0.25f, 0.30f, 0.40f, 0.50f, 0.70f, 0.85f, 1.00f)
     val SURROUND_DUCK_VOLUME_STEPS: List<Float> = listOf(0.00f, 0.15f, 0.25f, 0.35f, 0.45f, 0.55f, 0.65f, 0.75f, 0.85f, 0.95f, 1.00f)

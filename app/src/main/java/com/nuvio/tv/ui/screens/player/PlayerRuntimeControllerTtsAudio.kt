@@ -20,18 +20,20 @@ internal const val TTS_AC3_MIX_LOOKAHEAD_US: Long = 550_000L
 internal fun resolveTtsAc3MixLookaheadUs(
     ttsEnabled: Boolean,
     ttsAc3MixActive: Boolean,
-    playbackSpeed: Float
+    playbackSpeed: Float,
+    leadMs: Int = (TTS_AC3_MIX_LOOKAHEAD_US / 1_000L).toInt()
 ): Long {
     if (!ttsEnabled || !ttsAc3MixActive) return 0L
     val safeSpeed = playbackSpeed.takeIf { it.isFinite() && it > 0f } ?: 1f
-    return (TTS_AC3_MIX_LOOKAHEAD_US * safeSpeed).toLong()
+    return (leadMs.coerceAtLeast(0) * 1_000L * safeSpeed).toLong()
 }
 
 internal fun PlayerRuntimeController.activeTtsAc3MixLookaheadUs(): Long =
     resolveTtsAc3MixLookaheadUs(
         ttsEnabled = _uiState.value.ttsConfig.enabled,
         ttsAc3MixActive = isTtsAc3MixActive(),
-        playbackSpeed = _uiState.value.playbackSpeed
+        playbackSpeed = _uiState.value.playbackSpeed,
+        leadMs = _uiState.value.ttsConfig.surroundLeadMs
     )
 
 internal fun PlayerRuntimeController.isTtsStereoForceActive(): Boolean =
@@ -88,9 +90,12 @@ internal fun PlayerRuntimeController.resolveEffectiveStereoAudioConfig(
         cachedDecoderPriority
     }
     val nativeTtsAc3Supported = FfmpegTtsAc3Bridge.isSupported(ffmpegAudioRenderer)
-    val supportsAc3Output = (ttsSink?.supportsAc3DirectOutput()
+    val sinkSupportsAc3 = ttsSink?.supportsAc3DirectOutput()
         ?: surroundSink?.supportsAc3DirectOutput()
-        ?: false) && TtsAudioStereoPolicy.isAc3AllowedBySettings(settings)
+        ?: false
+    val liveAc3Capable = sinkSupportsAc3 ||
+        PassthroughOutputReturn.capabilities(context).supportsEncoding(androidx.media3.common.C.ENCODING_AC3)
+    val supportsAc3Output = liveAc3Capable && TtsAudioStereoPolicy.isAc3AllowedBySettings(settings)
     val selectedTrackChannels = _uiState.value.audioTracks
         .getOrNull(_uiState.value.selectedAudioTrackIndex)
         ?.channelCount
@@ -141,7 +146,11 @@ internal fun PlayerRuntimeController.applyEffectiveAudioStereoModeInPlace(reason
     val btChanged = speedSink?.setBluetoothForcePcm(isBluetooth) == true
     val ttsSinkChanged = ttsSink?.setTtsForceStereoPcm(config.forceStereoForTts) == true
     val ttsAc3MixChanged = ttsSink?.setTtsAc3MixMode(config.ttsAc3SurroundMix) == true
-    val processorChanged = ttsStereoDownmixAudioProcessor.setEnabled(config.forceStereoForTts)
+    val downmixChanged = ttsStereoDownmixAudioProcessor.setEnabled(config.forceStereoForTts)
+    val duckingChanged = ttsStereoDownmixAudioProcessor.setDuckingEnabled(
+        ttsConfig.enabled && !config.ttsAc3SurroundMix
+    )
+    val processorChanged = downmixChanged || duckingChanged
 
     ffmpegAudioRenderer?.applyDownmixSettings(
         downmixEnabled = config.ffmpegDownmixEnabled,
@@ -161,6 +170,29 @@ internal fun PlayerRuntimeController.applyEffectiveAudioStereoModeInPlace(reason
     subtitleTtsCoordinator.setPcmSink(
         if (config.ttsAc3SurroundMix && nativeMixApplied) ffmpegTtsPcmSink else null
     )
+
+    // FfmpegAudioRenderer keeps its existing FfmpegAudioDecoder instance across a lightweight
+    // trackSelectionParameters refresh if the same renderer stays selected. When toggling between
+    // PCM and 5.1 AC-3 transcoding on an already-active FfmpegAudioRenderer, rebuild cleanly at
+    // the current position so createDecoder() re-opens with the matching transcodeToAc3 mode.
+    val ffmpegActive = ffmpegAudioRenderer?.isAudioPathActive == true
+    val ffmpegTranscodingAc3 = ffmpegAudioRenderer?.isTranscodingToAc3() == true
+    val sinkSupportsAc3Now = ttsSink?.supportsAc3DirectOutput()
+        ?: surroundSink?.supportsAc3DirectOutput()
+        ?: false
+    val needsDecoderModeRebuild =
+        (config.ttsAc3SurroundMix && nativeMixApplied && (!sinkSupportsAc3Now || (ffmpegActive && !ffmpegTranscodingAc3))) ||
+            (!config.ttsAc3SurroundMix && ttsAc3MixChanged && ffmpegTranscodingAc3 && !config.forceOpticalPassthrough)
+    if (needsDecoderModeRebuild) {
+        Log.i(
+            PlayerRuntimeController.TAG,
+            "TTS 5.1 AC-3 mix ($reason) requires FfmpegAudioDecoder recreate " +
+                "(targetAc3Mix=${config.ttsAc3SurroundMix}, wasTranscodingAc3=$ffmpegTranscodingAc3); " +
+                "rebuilding ExoPlayer at current position"
+        )
+        scheduleOwnedPlaybackRecovery(player.currentPosition, 0L)
+        return
+    }
 
     val desiredTunneling = baseTunnelingActiveForCurrentPlayback &&
         !isSafeAudioModeActiveForCurrentPlayback &&
@@ -205,6 +237,7 @@ internal fun PlayerRuntimeController.applyEffectiveAudioStereoModeInPlace(reason
                 configuredMovieVolume = ttsConfig.movieVolume
             )
         }
+        ttsStereoDownmixAudioProcessor.setDuckingGain(duckingScale)
         player.volume = duckingScale
         updateAudioControlAvailability()
         if (!wasPlaying || userPausedManually) {
@@ -250,6 +283,7 @@ internal fun PlayerRuntimeController.applyEffectiveAudioStereoModeInPlace(reason
             configuredMovieVolume = ttsConfig.movieVolume
         )
     }
+    ttsStereoDownmixAudioProcessor.setDuckingGain(duckingScale)
     player.volume = duckingScale
 
     if (!config.forceStereoPcm && !config.ttsAc3SurroundMix && reason == "tts_toggle") {

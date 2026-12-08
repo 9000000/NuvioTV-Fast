@@ -3929,6 +3929,8 @@
     <string name="tts_movie_volume_center_subtitle">Controls original dialogue channel (Center) level while TTS speaks in 5.1 AC-3 mode</string>
     <string name="tts_surround_duck_volume_title">Surround Channels Volume (5.1)</string>
     <string name="tts_surround_duck_volume_subtitle">Independent level for surround &amp; bass channels (FL/FR/BL/BR/LFE) while TTS speaks</string>
+    <string name="tts_surround_lead_title">5.1 narration lead time</string>
+    <string name="tts_surround_lead_subtitle">Starts narration earlier to cancel the AC-3 5.1 output delay. Raise it if the voice is late, lower it if early</string>
     <string name="tts_voice_volume_title">Voice Volume</string>
     <string name="tts_voice_volume_subtitle">Adjust volume of spoken subtitles</string>
     <string name="tts_base_speed_title">Base Speech Speed</string>

@@ -159,6 +159,57 @@ class TtsStereoDownmixAudioProcessorTest {
     }
 
     @Test
+    fun `ducking enabled scales stereo pcm16 samples to zero at 0 percent`() {
+        val processor = TtsStereoDownmixAudioProcessor()
+        assertTrue(processor.setDuckingEnabled(true))
+        processor.setDuckingGain(0f)
+
+        val format20 = AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT)
+        val outputFormat = processor.configure(format20)
+        processor.flush()
+
+        assertTrue(processor.isActive)
+        assertEquals(2, outputFormat.channelCount)
+
+        val input = ByteBuffer.allocateDirect(4 * 2).order(ByteOrder.nativeOrder())
+        input.putShort(12_000)
+        input.putShort(-12_000)
+        input.putShort(8_000)
+        input.putShort(-8_000)
+        input.flip()
+
+        processor.queueInput(input)
+        val output = processor.output.order(ByteOrder.nativeOrder())
+        assertEquals(0, output.short.toInt())
+        assertEquals(0, output.short.toInt())
+        assertEquals(0, output.short.toInt())
+        assertEquals(0, output.short.toInt())
+    }
+
+    @Test
+    fun `ducking enabled scales downmixed 5_1 pcm16 samples cleanly`() {
+        val processor = TtsStereoDownmixAudioProcessor()
+        processor.setEnabled(true)
+        processor.setDuckingEnabled(true)
+        processor.setDuckingGain(0.25f)
+
+        val format51 = AudioProcessor.AudioFormat(48_000, 6, C.ENCODING_PCM_16BIT)
+        processor.configure(format51)
+        processor.flush()
+
+        val norm = TtsStereoDownmixAudioProcessor.normalizationScaleFor(6)
+        val input = ByteBuffer.allocateDirect(6 * 2).order(ByteOrder.nativeOrder())
+        shortArrayOf(0, 0, 20_000, 0, 0, 0).forEach { input.putShort(it) }
+        input.flip()
+
+        processor.queueInput(input)
+        val output = processor.output.order(ByteOrder.nativeOrder())
+        val expected = (20_000f * TtsStereoDownmixAudioProcessor.CENTER_GAIN * norm * 0.25f).roundToInt()
+        assertEquals(expected, output.short.toInt())
+        assertEquals(expected, output.short.toInt())
+    }
+
+    @Test
     fun `supports 3ch 4ch 5ch 7ch layouts and rejects unsupported encodings`() {
         val processor = TtsStereoDownmixAudioProcessor()
         processor.setEnabled(true)

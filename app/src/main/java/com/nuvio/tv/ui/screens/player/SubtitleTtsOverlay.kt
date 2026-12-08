@@ -79,6 +79,7 @@ internal fun SubtitleTtsOverlay(
     onHideSubtitlesChange: (Boolean) -> Unit,
     onAutoStereoDownmixChange: (Boolean) -> Unit,
     supportsSurroundAc3Mix: Boolean = true,
+    isSurroundAc3MixActiveNow: Boolean = false,
     onSurroundAc3MixChange: (Boolean) -> Unit = {},
     onSurroundDuckVolumeChange: (Float) -> Unit = {},
     onPreviewVoice: () -> Unit,
@@ -275,8 +276,10 @@ internal fun SubtitleTtsOverlay(
                         if (supportsSurroundAc3Mix && config.surroundAc3MixEnabled) {
                             item(key = "tts_surround_duck_volume") {
                                 val surroundPct = kotlin.math.round(config.surroundDuckVolume * 100f).toInt().coerceIn(0, 100)
+                                val baseTitle = stringResource(R.string.tts_surround_duck_volume_title)
+                                val statusSuffix = if (isSurroundAc3MixActiveNow) " (AC-3 5.1)" else " (Stereo 2.0)"
                                 TtsSliderCard(
-                                    title = stringResource(R.string.tts_surround_duck_volume_title),
+                                    title = "$baseTitle$statusSuffix",
                                     valuePercent = surroundPct,
                                     stepPercent = 5,
                                     onValuePercentChange = { pct ->

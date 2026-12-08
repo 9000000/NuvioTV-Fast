@@ -1488,7 +1488,8 @@ internal fun PlayerRuntimeController.observeSubtitleTts() {
                 val sinkDesynced = desiredExoStereo != null && (
                     ttsAudioSink?.isTtsForceStereoPcm() != desiredExoStereo.forceStereoForTts ||
                         ttsAudioSink?.isTtsAc3MixMode() != desiredExoStereo.ttsAc3SurroundMix ||
-                        ttsStereoDownmixAudioProcessor.isEnabled() != desiredExoStereo.forceStereoForTts
+                        ttsStereoDownmixAudioProcessor.isEnabled() != desiredExoStereo.forceStereoForTts ||
+                        ttsStereoDownmixAudioProcessor.isDuckingEnabled() != (config.enabled && !desiredExoStereo.ttsAc3SurroundMix)
                     )
                 previousRouteSignature = routeSignature
                 if (isReleasingPlayer) return@collect
@@ -1499,14 +1500,27 @@ internal fun PlayerRuntimeController.observeSubtitleTts() {
                     } else if (_exoPlayer != null) {
                         applyEffectiveAudioStereoModeInPlace("tts_toggle")
                     }
-                } else if (!isUsingMpvEngine() && config.shouldUseSurroundAc3Mix) {
+                } else if (!isUsingMpvEngine() &&
+                    (config.shouldUseSurroundAc3Mix ||
+                        ttsAudioSink?.isTtsAc3MixMode() == true ||
+                        FfmpegTtsAc3Bridge.isTtsAc3MixActive(ffmpegAudioRenderer))
+                ) {
+                    val ac3MixEnabled = ttsAudioSink?.isTtsAc3MixMode() == true ||
+                        FfmpegTtsAc3Bridge.isTtsAc3MixActive(ffmpegAudioRenderer)
                     // Live slider update for voice/center/surround gains without interrupting playback.
-                    FfmpegTtsAc3Bridge.setTtsMixConfig(
+                    val applied = FfmpegTtsAc3Bridge.setTtsMixConfig(
                         renderer = ffmpegAudioRenderer,
-                        enabled = ttsAudioSink?.isTtsAc3MixMode() == true,
+                        enabled = ac3MixEnabled,
                         voiceGain = config.voiceVolume,
                         centerDuckGain = config.movieVolume,
                         surroundDuckGain = config.surroundDuckVolume
+                    )
+                    Log.d(
+                        PlayerRuntimeController.TAG,
+                        "TTS_MIX_GAINS: applied=$applied enabled=$ac3MixEnabled " +
+                            "voice=${config.voiceVolume} center=${config.movieVolume} " +
+                            "surround=${config.surroundDuckVolume} " +
+                            "ac3Active=${FfmpegTtsAc3Bridge.isTtsAc3MixActive(ffmpegAudioRenderer)}"
                     )
                 }
             }
@@ -1566,6 +1580,7 @@ internal fun PlayerRuntimeController.observeSubtitleTts() {
                     configuredMovieVolume = movieVolume
                 )
             }
+            ttsStereoDownmixAudioProcessor.setDuckingGain(duckingScale)
             _exoPlayer?.volume = duckingScale
             mpvView?.applyAudioOutputLevel(duckingVolumeScale = duckingScale)
         }

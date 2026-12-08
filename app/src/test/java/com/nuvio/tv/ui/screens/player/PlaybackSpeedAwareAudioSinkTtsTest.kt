@@ -175,7 +175,7 @@ class PlaybackSpeedAwareAudioSinkTtsTest {
     }
 
     @Test
-    fun `requestPcmReconfigureForAudioProcessorChange ignores stereo pcm`() {
+    fun `requestPcmReconfigureForAudioProcessorChange reconfigures stereo pcm for software ducking`() {
         val delegate = RecordingSink()
         val sink = createTtsSink(delegate)
         val pcm20 = Format.Builder()
@@ -190,8 +190,20 @@ class PlaybackSpeedAwareAudioSinkTtsTest {
         sink.requestPcmReconfigureForAudioProcessorChange()
         sink.handleBuffer(ByteBuffer.allocate(64), 1_000L, 1)
 
-        assertEquals(1, delegate.configureCount)
-        assertEquals(0, delegate.flushCount)
+        assertEquals(2, delegate.configureCount)
+        assertEquals(1, delegate.flushCount)
+    }
+
+    @Test
+    fun `supportsFormat respects ttsForceStereoPcm and surround passthrough policy`() {
+        val delegate = RecordingSink()
+        val sink = createTtsSink(delegate, forcePcmForTts = true)
+        val ac3 = surroundFormat(MimeTypes.AUDIO_AC3)
+        assertFalse(sink.supportsFormat(ac3))
+        assertEquals(AudioSink.SINK_FORMAT_UNSUPPORTED, sink.getFormatSupport(ac3))
+
+        sink.setTtsForceStereoPcm(false)
+        assertTrue(sink.supportsFormat(ac3))
     }
 
     @Test

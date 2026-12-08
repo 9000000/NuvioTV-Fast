@@ -307,7 +307,8 @@ internal fun PlayerRuntimeController.updateAudioControlAvailability(
             isAudioAmplificationAvailable = isAudioAmplificationAvailable,
             isCenterMixAvailable = isCenterMixAvailable,
             isNightModeAvailable = _exoPlayer != null && !isUsingMpvEngine() && !isBitstreamOutput,
-            isDirectPassthroughActive = if (isUsingMpvEngine()) state.isDirectPassthroughActive else isBitstreamOutput
+            isDirectPassthroughActive = if (isUsingMpvEngine()) state.isDirectPassthroughActive else isBitstreamOutput,
+            isTtsAc3MixActiveNow = !isUsingMpvEngine() && FfmpegTtsAc3Bridge.isTtsAc3MixActive(ffmpegAudioRenderer)
         )
     }
 }

@@ -326,12 +326,14 @@ internal fun PlayerRuntimeController.initializePlayer(
             }
             currentAudioPassthroughPolicy = initialSurround.resolution.policy
             @Suppress("DEPRECATION")
+            val liveAc3Supported = baseForceOpticalActive ||
+                initialChainSnapshot?.direct?.ac3 == true ||
+                PassthroughOutputReturn.capabilities(context).supportsEncoding(C.ENCODING_AC3) ||
+                AudioCapabilities.getCapabilities(context).supportsEncoding(C.ENCODING_AC3)
             val deviceSupportsAc3Output = !isBluetoothAudioOutput &&
                 TtsAudioStereoPolicy.isAc3AllowedBySettings(playerSettings) &&
-                (baseForceOpticalActive || !initialSurround.resolution.policy.deniesPassthrough(MimeTypes.AUDIO_AC3)) && (
-                    baseForceOpticalActive ||
-                        AudioCapabilities.getCapabilities(context).supportsEncoding(C.ENCODING_AC3)
-                    )
+                (baseForceOpticalActive || !initialSurround.resolution.policy.deniesPassthrough(MimeTypes.AUDIO_AC3)) &&
+                liveAc3Supported
             val effectiveStereoConfig = TtsAudioStereoPolicy.resolveEffectiveOutput(
                 isBluetooth = isBluetoothAudioOutput,
                 ttsEnabled = playerSettings.ttsEnabled,
@@ -1097,6 +1099,10 @@ internal fun PlayerRuntimeController.initializePlayer(
             val effectiveDownmixEnabled = effectiveStereoConfig.ffmpegDownmixEnabled
             val effectiveAudioOutputChannels = effectiveStereoConfig.ffmpegAudioOutputChannels
             ttsStereoDownmixAudioProcessor.setEnabled(effectiveStereoConfig.forceStereoForTts)
+            ttsStereoDownmixAudioProcessor.setDuckingEnabled(
+                playerSettings.ttsEnabled && !effectiveStereoConfig.ttsAc3SurroundMix
+            )
+            ttsStereoDownmixAudioProcessor.setDuckingGain(1f)
             nightModeAudioProcessor.setMode(playerSettings.nightMode)
             if (isBluetoothAudioOutput) {
                 Log.i(
@@ -2508,6 +2514,7 @@ internal fun PlayerRuntimeController.resetLoadingOverlayForNewStream() {
 // ── CUSTOM RENDERERS FOR AUDIO/SUBTITLES ──
 
 private const val SEEK_SOURCE_SETTLE_MS = 800L
+private const val TTS_AC3_PASSTHROUGH_BUFFER_US = 100_000
 
 private class SubtitleOffsetRenderersFactory(
     context: Context,
@@ -2615,7 +2622,7 @@ private class SubtitleOffsetRenderersFactory(
                 DefaultAudioSink.Builder()
                     .setAudioCapabilities(btCaps)
             }
-            forceOpticalPassthrough || pinOpticalCapabilitiesForRestore -> {
+            forceOpticalPassthrough || pinOpticalCapabilitiesForRestore || ttsAc3MixMode -> {
                 @Suppress("DEPRECATION")
                 val stableCaps = buildStableAudioCapabilities(context, true)
                 pinnedOutputEncodings = PassthroughOutputReturn.encodingsOf(stableCaps)
@@ -2626,6 +2633,18 @@ private class SubtitleOffsetRenderersFactory(
         }
             .setEnableFloatOutput(enableFloatOutput)
             .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+            .apply {
+                if (ttsAc3MixMode) {
+                    // Smaller passthrough AudioTrack keeps the AC-3 output delay short so mixed narration
+                    // lands close to the subtitle instead of ~0.5 s late.
+                    setAudioTrackBufferSizeProvider(
+                        androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider.Builder()
+                            .setPassthroughBufferDurationUs(TTS_AC3_PASSTHROUGH_BUFFER_US)
+                            .setAc3BufferMultiplicationFactor(1)
+                            .build()
+                    )
+                }
+            }
             .setAudioProcessors(
                 arrayOf(
                     ttsStereoDownmixAudioProcessor,
@@ -2678,7 +2697,8 @@ private class SubtitleOffsetRenderersFactory(
             onDiagnosticEvent = onDiagnosticEvent,
             forceAc3Support = forceOpticalPassthrough ||
                 pinOpticalCapabilitiesForRestore ||
-                deniedTranscodeMimes.isNotEmpty(),
+                deniedTranscodeMimes.isNotEmpty() ||
+                ttsAc3MixMode,
             platformSink = baseAudioSink,
             pinnedOutputEncodings = pinnedOutputEncodings
         )

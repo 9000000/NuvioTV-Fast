@@ -3866,6 +3866,8 @@
     <string name="tts_movie_volume_center_subtitle">Chỉnh mức âm lượng kênh thoại gốc (Center) khi bật trộn 5.1 AC-3</string>
     <string name="tts_surround_duck_volume_title">Âm lượng kênh vòm (5.1)</string>
     <string name="tts_surround_duck_volume_subtitle">Chỉnh riêng mức giữ lại của các kênh vòm và trầm (FL/FR/BL/BR/LFE) khi thuyết minh đang đọc</string>
+    <string name="tts_surround_lead_title">Thời gian đọc sớm khi 5.1</string>
+    <string name="tts_surround_lead_subtitle">Cho giọng thuyết minh bắt đầu sớm hơn để bù độ trễ đường ra AC-3 5.1. Tăng nếu giọng bị chậm, giảm nếu bị sớm</string>
     <string name="tts_voice_volume_title">Âm lượng giọng đọc</string>
     <string name="tts_voice_volume_subtitle">Điều chỉnh mức âm lượng của lời thuyết minh</string>
     <string name="tts_base_speed_title">Tốc độ đọc cơ bản</string>

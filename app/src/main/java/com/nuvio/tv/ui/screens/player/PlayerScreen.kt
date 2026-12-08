@@ -2117,6 +2117,7 @@ fun PlayerScreen(
             onHideSubtitlesChange = { viewModel.onEvent(PlayerEvent.OnSetTtsHideSubtitlesWhenEnabled(it)) },
             onAutoStereoDownmixChange = { viewModel.onEvent(PlayerEvent.OnSetTtsAutoStereoDownmix(it)) },
             supportsSurroundAc3Mix = uiState.internalPlayerEngine != InternalPlayerEngine.MVP_PLAYER,
+            isSurroundAc3MixActiveNow = uiState.isTtsAc3MixActiveNow,
             onSurroundAc3MixChange = { viewModel.onEvent(PlayerEvent.OnSetTtsSurroundAc3MixEnabled(it)) },
             onSurroundDuckVolumeChange = { viewModel.onEvent(PlayerEvent.OnSetTtsSurroundDuckVolume(it)) },
             onPreviewVoice = { viewModel.onEvent(PlayerEvent.OnPreviewTtsVoice()) },
