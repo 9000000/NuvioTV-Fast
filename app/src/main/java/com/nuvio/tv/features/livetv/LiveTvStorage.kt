@@ -42,6 +42,53 @@ object LiveTvStorage {
         if (isReady) prefs.edit().putString(KEY_PLAYLIST_URL, url).apply()
     }
 
+    // Local M3U content can be tens of MB. It lives in a file; the playlist's `source` only holds
+    // a marker so the prefs blob and in-memory state stay small (avoids OOM on low-RAM TVs).
+    private const val LOCAL_SOURCE_MARKER = "localfile:"
+    private const val LOCAL_FILE_PREFIX = "livetv_local_"
+    private const val LOCAL_SPILL_THRESHOLD = 64 * 1024
+
+    fun isLocalSourceMarker(source: String): Boolean = source.startsWith(LOCAL_SOURCE_MARKER)
+
+    fun localPlaylistFile(playlistId: String): java.io.File? =
+        appContext?.filesDir?.let { java.io.File(it, LOCAL_FILE_PREFIX + playlistId.filter(Char::isLetterOrDigit) + ".m3u") }
+
+    /** Writes [content] to disk and returns the marker to store as the playlist source, or null on failure. */
+    fun spillLocalPlaylist(playlistId: String, content: String): String? {
+        val file = localPlaylistFile(playlistId) ?: return null
+        return runCatching {
+            val tmp = java.io.File(file.parentFile, file.name + ".tmp")
+            tmp.bufferedWriter().use { it.write(content) }
+            if (file.exists()) file.delete()
+            if (!tmp.renameTo(file)) return null
+            LOCAL_SOURCE_MARKER + playlistId
+        }.getOrNull()
+    }
+
+    /** Copy of [playlists] with oversized inline local content moved to disk (used when persisting). */
+    fun spillOversizedLocalPlaylists(playlists: List<LiveTvPlaylist>): List<LiveTvPlaylist> =
+        playlists.map { p ->
+            if (p.type == LiveTvPlaylistType.LocalFile &&
+                !isLocalSourceMarker(p.source) &&
+                p.source.length > LOCAL_SPILL_THRESHOLD
+            ) {
+                spillLocalPlaylist(p.id, p.source)?.let { p.copy(source = it) } ?: p
+            } else {
+                p
+            }
+        }
+
+    /** Deletes spilled files that no longer belong to any saved playlist. */
+    fun deleteOrphanLocalFiles(playlists: List<LiveTvPlaylist>) {
+        val dir = appContext?.filesDir ?: return
+        val keep = playlists.mapNotNull { p -> localPlaylistFile(p.id)?.name }.toSet()
+        runCatching {
+            dir.listFiles { f -> f.name.startsWith(LOCAL_FILE_PREFIX) }
+                ?.filter { it.name !in keep && it.name.removeSuffix(".tmp") !in keep }
+                ?.forEach { it.delete() }
+        }
+    }
+
     fun loadPlaylistsBlob(): String? = if (isReady) prefs.getString(KEY_PLAYLISTS_BLOB, null) else null
     fun savePlaylistsBlob(blob: String) {
         if (isReady) prefs.edit().putString(KEY_PLAYLISTS_BLOB, blob).apply()

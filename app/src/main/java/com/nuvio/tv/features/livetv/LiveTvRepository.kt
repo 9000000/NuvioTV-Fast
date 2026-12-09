@@ -279,11 +279,12 @@ object LiveTvRepository {
                 ?.takeIf(String::isNotBlank)
             ?: "Local playlist"
         val normalizedEpg = epgUrl?.trim()?.takeIf(String::isNotBlank)
+        val playlistId = stablePlaylistId("local:${fallbackName}:${normalizedContent.hashCode()}:${Random.nextInt()}", _uiState.value.playlists.size)
         val playlist = LiveTvPlaylist(
-            id = stablePlaylistId("local:${fallbackName}:${normalizedContent.hashCode()}:${Random.nextInt()}", _uiState.value.playlists.size),
+            id = playlistId,
             name = fallbackName,
             type = LiveTvPlaylistType.LocalFile,
-            source = normalizedContent,
+            source = LiveTvStorage.spillLocalPlaylist(playlistId, normalizedContent) ?: normalizedContent,
             isEnabled = true,
             epgUrl = normalizedEpg,
         )
@@ -832,7 +833,9 @@ object LiveTvRepository {
     }
 
     internal fun persistPlaylists(playlists: List<LiveTvPlaylist>) {
-        LiveTvStorage.savePlaylistsBlob(encodePlaylists(playlists))
+        val toStore = LiveTvStorage.spillOversizedLocalPlaylists(playlists)
+        LiveTvStorage.savePlaylistsBlob(encodePlaylists(toStore))
+        LiveTvStorage.deleteOrphanLocalFiles(toStore)
         LiveTvStorage.savePlaylistUrl(playlists.firstUrlSource())
     }
 

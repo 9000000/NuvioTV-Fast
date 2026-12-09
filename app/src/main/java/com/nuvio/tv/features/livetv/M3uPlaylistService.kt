@@ -93,6 +93,12 @@ internal object M3uPlaylistService {
      * Parse M3U from local content (already a String in memory).
      */
     private fun loadFromLocalContent(playlist: LiveTvPlaylist): List<LiveTvChannel> {
+        if (LiveTvStorage.isLocalSourceMarker(playlist.source)) {
+            val file = LiveTvStorage.localPlaylistFile(playlist.id)
+                ?.takeIf { it.exists() }
+                ?: throw java.io.IOException("Local playlist file missing for ${playlist.name}")
+            return file.bufferedReader().use { M3uStreamParser.parse(it, playlist) }
+        }
         return M3uStreamParser.parseFromString(playlist.source, playlist)
     }
 }
