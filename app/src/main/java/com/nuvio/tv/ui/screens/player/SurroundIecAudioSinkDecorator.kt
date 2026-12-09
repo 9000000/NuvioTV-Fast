@@ -133,8 +133,18 @@ internal class SurroundIecAudioSinkDecorator(
             .setSampleRate(48000)
             .build()
         if (isPolicyDeniedPassthrough(probe)) return false
-        return super.getFormatSupport(probe) == AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+        // DefaultAudioSink asserts it is only queried on the playback thread. This method is
+        // also called from main (track-change callbacks), so fall back to the last known answer.
+        return try {
+            (super.getFormatSupport(probe) == AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY)
+                .also { lastAc3DirectSupport = it }
+        } catch (_: IllegalStateException) {
+            lastAc3DirectSupport
+        }
     }
+
+    @Volatile
+    private var lastAc3DirectSupport: Boolean = false
 
     fun shouldForcePcmForFormat(format: Format): Boolean {
         if (upstreamSink.shouldForcePcmForFormat(format)) return true

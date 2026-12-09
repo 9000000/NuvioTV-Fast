@@ -146,9 +146,11 @@ internal fun buildModernHomePresentation(
                     if (catalogRowLimit != null && renderedCatalogRows >= catalogRowLimit) {
                         return@forEachIndexed
                     }
-                    renderedCatalogRows++
                     val rowKey = catalogRowKey(row)
-                    activeCatalogKeys += rowKey
+                    // The same catalog can appear twice (e.g. identical TMDB discover sources);
+                    // a repeated key would crash the lazy list, so drop the duplicate row.
+                    if (!activeCatalogKeys.add(rowKey)) return@forEachIndexed
+                    renderedCatalogRows++
                     val cached = cache.catalogRows[rowKey]
                     val currentLocaleTag = LocaleCache.localeTag
                     val canReuseMappedRow =

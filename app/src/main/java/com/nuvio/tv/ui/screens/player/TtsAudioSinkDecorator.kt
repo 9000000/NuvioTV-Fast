@@ -89,8 +89,17 @@ internal class TtsAudioSinkDecorator(
             .setChannelCount(6)
             .setSampleRate(48000)
             .build()
-        return super.getFormatSupport(probe) == AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+        // DefaultAudioSink asserts playback-thread access; this is also called from main.
+        return try {
+            (super.getFormatSupport(probe) == AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY)
+                .also { lastAc3DirectSupport = it }
+        } catch (_: IllegalStateException) {
+            lastAc3DirectSupport
+        }
     }
+
+    @Volatile
+    private var lastAc3DirectSupport: Boolean = false
 
     /**
      * When TTS 5.1 AC-3 Mix is active, route multichannel compressed tracks (including native AC-3)
