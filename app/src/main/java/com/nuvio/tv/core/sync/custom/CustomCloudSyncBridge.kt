@@ -108,6 +108,8 @@ object CustomCloudSyncBridge {
     private val keyDnsCustomUrl = stringPreferencesKey("dns_custom_url")
 
     fun attachTorrServerConfig(config: TorrServerAddonConfig) {
+        if (torrServerConfigRef === config && torrServerObserverJob?.isActive == true) return
+        torrServerObserverJob?.cancel()
         torrServerConfigRef = config
         startTorrServerObserverIfReady()
     }

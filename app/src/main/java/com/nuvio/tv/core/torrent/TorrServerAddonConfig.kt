@@ -44,10 +44,6 @@ class TorrServerAddonConfig @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    init {
-        com.nuvio.tv.core.sync.custom.CustomCloudSyncBridge.attachTorrServerConfig(this)
-    }
-
     private object Keys {
         val ENABLED = booleanPreferencesKey("enabled")
         val USE_EMBEDDED_SERVER = booleanPreferencesKey("use_embedded_server")
@@ -75,6 +71,10 @@ class TorrServerAddonConfig @Inject constructor(
             )
         }
         .distinctUntilChanged()
+
+    init {
+        com.nuvio.tv.core.sync.custom.CustomCloudSyncBridge.attachTorrServerConfig(this)
+    }
 
     fun setEnabled(enabled: Boolean) {
         scope.launch {
