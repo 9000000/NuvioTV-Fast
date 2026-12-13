@@ -1355,6 +1355,9 @@ open class MainActivity : ComponentActivity() {
                     ) {
                     UpdateBannerHost(
                         state = updateBannerState,
+                        // [CUSTOM-HOOK: M15-Updater]
+                        actionFocusRequester = updateBannerActionFocusRequester,
+                        contentFocusRequester = contentFocusRequester,
                         onDismissBanner = updateViewModel::dismissBanner,
                         onDownload = updateViewModel::downloadUpdate,
                         onInstall = updateViewModel::installUpdateOrRequestPermission,

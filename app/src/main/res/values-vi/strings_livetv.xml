@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="livetv_action_edit">Sửa</string>
     <string name="livetv_add_playlist">Thêm Playlist M3U</string>
     <string name="livetv_add_playlist_desc">Thêm link URL danh sách phát M3U hoặc M3U8</string>
     <string name="livetv_catchup_badge">XEM LẠI</string>
@@ -82,5 +83,18 @@
     <string name="livetv_xtream_server_hint">http://server.address:8080</string>
     <string name="nav_livetv">Live TV</string>
     <string name="settings_livetv_subtitle">Quản lý danh sách phát M3U, tài khoản Xtream Codes và cổng Stalker Portal</string>
+    <string name="livetv_connected_channels">Đã kết nối (%1$d kênh)</string>
+    <string name="livetv_connecting">Đang kết nối…</string>
+    <string name="livetv_connecting_stalker">Đang kết nối tới Stalker Portal và tải danh sách kênh…</string>
+    <string name="livetv_connecting_xtream">Đang kết nối và kiểm tra danh sách kênh Xtream…</string>
+    <string name="livetv_connection_failed">Kết nối thất bại. Vui lòng kiểm tra lại thông tin.</string>
+    <string name="livetv_playlist_dialog_subtitle">Nhập tên danh sách phát, đường dẫn M3U và URL lịch phát sóng EPG (tùy chọn)</string>
+    <string name="livetv_playlist_enabled_badge">Đang bật</string>
+    <string name="livetv_playlist_disabled_badge">Đang tắt</string>
+    <string name="livetv_playlist_name_optional_hint">Tên danh sách phát (Tùy chọn)</string>
+    <string name="livetv_stalker_connected_toast">Kết nối Stalker Portal thành công! (%1$d kênh)</string>
+    <string name="livetv_stalker_dialog_subtitle">Kết nối tới cổng MAG Stalker Portal bằng URL Portal và địa chỉ MAC</string>
+    <string name="livetv_xtream_connected_toast">Kết nối Xtream thành công! (%1$d kênh)</string>
+    <string name="livetv_xtream_dialog_subtitle">Kết nối Xtream Codes IPTV bằng thông tin máy chủ của bạn</string>
     <string name="settings_livetv_title">Live TV</string>
 </resources>

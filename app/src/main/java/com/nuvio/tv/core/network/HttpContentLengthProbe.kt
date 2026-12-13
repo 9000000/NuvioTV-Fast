@@ -57,7 +57,7 @@ object HttpContentLengthProbe {
             extractTotalLength(
                 contentRange = response.header("Content-Range"),
                 contentLengthHeader = response.header("Content-Length"),
-                bodyContentLength = response.body.contentLength()
+                bodyContentLength = response.body?.contentLength()
             )
         }
     }

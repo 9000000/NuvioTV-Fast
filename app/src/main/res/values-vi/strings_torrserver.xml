@@ -28,5 +28,23 @@
     <string name="torrserver_server_url_hint">http://192.168.1.100:8090</string>
     <string name="torrserver_server_url_title">Địa chỉ máy chủ TorrServer</string>
     <string name="torrserver_test_connection">Kiểm tra kết nối</string>
+    <string name="torrserver_auth_dialog_subtitle">Tài khoản Basic Auth trên máy chủ TorrServer (nếu có)</string>
+    <string name="torrserver_auth_none">Không sử dụng mật khẩu</string>
+    <string name="torrserver_auth_user_value">Người dùng: %1$s</string>
+    <string name="torrserver_error_add_failed">Không thể thêm torrent vào TorrServer</string>
+    <string name="torrserver_error_connection_failed">Không thể kết nối tới máy chủ</string>
+    <string name="torrserver_error_gst_check_failed">Không thể kiểm tra GStreamer</string>
+    <string name="torrserver_error_load_files">Lỗi tải danh sách file</string>
+    <string name="torrserver_error_no_files_timeout">Không tìm thấy danh sách file sau 15 giây</string>
+    <string name="torrserver_error_no_magnet">Không tìm thấy magnet link hoặc info hash</string>
+    <string name="torrserver_gst_checking">Đang kiểm tra hỗ trợ GStreamer trên máy chủ…</string>
+    <string name="torrserver_gst_supported">Máy chủ hỗ trợ GStreamer</string>
+    <string name="torrserver_gst_unsupported">Máy chủ không hỗ trợ GStreamer (thiếu build -gst)</string>
+    <string name="torrserver_server_url_dialog_subtitle">Nhập địa chỉ máy chủ TorrServer (vd: 192.168.1.100:8090 hoặc http://127.0.0.1:8090)</string>
+    <string name="torrserver_test_checking">Đang kiểm tra kết nối…</string>
+    <string name="torrserver_test_desc">Kiểm tra kết nối GET /echo tới máy chủ TorrServer</string>
+    <string name="torrserver_test_error">Lỗi: %1$s</string>
+    <string name="torrserver_test_error_short">Lỗi</string>
+    <string name="torrserver_test_success">Kết nối thành công: %1$s</string>
     <string name="torrserver_username_hint">Tên đăng nhập</string>
 </resources>

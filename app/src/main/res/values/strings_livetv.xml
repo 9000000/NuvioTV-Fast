@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="livetv_action_edit">Edit</string>
     <string name="livetv_add_playlist">Add M3U Playlist</string>
     <string name="livetv_add_playlist_desc">Add a remote M3U/M3U8 playlist URL</string>
     <string name="livetv_catchup_badge">CATCH-UP</string>
@@ -82,5 +83,18 @@
     <string name="livetv_xtream_server_hint">http://server.address:8080</string>
     <string name="nav_livetv">Live TV</string>
     <string name="settings_livetv_subtitle">Manage M3U playlists, Xtream Codes, and Stalker portals</string>
+    <string name="livetv_connected_channels">Connected (%1$d channels)</string>
+    <string name="livetv_connecting">Connecting…</string>
+    <string name="livetv_connecting_stalker">Connecting to Stalker Portal and loading channels…</string>
+    <string name="livetv_connecting_xtream">Connecting and verifying Xtream channels…</string>
+    <string name="livetv_connection_failed">Connection failed. Please check your credentials.</string>
+    <string name="livetv_playlist_dialog_subtitle">Enter the playlist name, remote URL, and optional EPG guide URL</string>
+    <string name="livetv_playlist_enabled_badge">Enabled</string>
+    <string name="livetv_playlist_disabled_badge">Disabled</string>
+    <string name="livetv_playlist_name_optional_hint">Playlist Name (Optional)</string>
+    <string name="livetv_stalker_connected_toast">Connected to Stalker Portal! (%1$d channels)</string>
+    <string name="livetv_stalker_dialog_subtitle">Connect to MAG Stalker Portal using your Portal URL and MAC Address</string>
+    <string name="livetv_xtream_connected_toast">Connected to Xtream! (%1$d channels)</string>
+    <string name="livetv_xtream_dialog_subtitle">Connect to Xtream Codes IPTV with your server credentials</string>
     <string name="settings_livetv_title">Live TV</string>
 </resources>

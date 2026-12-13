@@ -28,5 +28,23 @@
     <string name="torrserver_server_url_hint">http://192.168.1.100:8090</string>
     <string name="torrserver_server_url_title">TorrServer URL</string>
     <string name="torrserver_test_connection">Test Connection</string>
+    <string name="torrserver_auth_dialog_subtitle">HTTP Basic Auth credentials on your TorrServer instance (optional)</string>
+    <string name="torrserver_auth_none">No authentication</string>
+    <string name="torrserver_auth_user_value">User: %1$s</string>
+    <string name="torrserver_error_add_failed">Failed to add torrent to TorrServer</string>
+    <string name="torrserver_error_connection_failed">Unable to connect to TorrServer</string>
+    <string name="torrserver_error_gst_check_failed">Unable to check GStreamer support</string>
+    <string name="torrserver_error_load_files">Failed to load file list</string>
+    <string name="torrserver_error_no_files_timeout">No file list returned after 15 seconds</string>
+    <string name="torrserver_error_no_magnet">Magnet link or info hash not found</string>
+    <string name="torrserver_gst_checking">Checking GStreamer support on server…</string>
+    <string name="torrserver_gst_supported">Server supports GStreamer</string>
+    <string name="torrserver_gst_unsupported">Server does not support GStreamer (missing -gst build)</string>
+    <string name="torrserver_server_url_dialog_subtitle">Enter your TorrServer URL (e.g. 192.168.1.100:8090 or http://127.0.0.1:8090)</string>
+    <string name="torrserver_test_checking">Checking connection…</string>
+    <string name="torrserver_test_desc">Verify GET /echo connectivity to your TorrServer instance</string>
+    <string name="torrserver_test_error">Error: %1$s</string>
+    <string name="torrserver_test_error_short">Error</string>
+    <string name="torrserver_test_success">Connected: %1$s</string>
     <string name="torrserver_username_hint">Username</string>
 </resources>

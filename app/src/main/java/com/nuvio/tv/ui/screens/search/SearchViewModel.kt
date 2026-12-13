@@ -8,18 +8,22 @@ import com.nuvio.tv.R
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.data.local.DiscoverSelectionDataStore
 import com.nuvio.tv.data.local.LayoutPreferenceDataStore
+import com.nuvio.tv.data.local.SearchFilterSettings
 import com.nuvio.tv.data.local.SearchHistoryDataStore
+import com.nuvio.tv.data.local.SearchSettingsDataStore
 import com.nuvio.tv.data.mediaserver.ServerCatalog
 import com.nuvio.tv.domain.model.Addon
 import com.nuvio.tv.domain.model.CatalogDescriptor
 import com.nuvio.tv.domain.model.CatalogRow
 import com.nuvio.tv.domain.model.DiscoverLocation
 import com.nuvio.tv.domain.model.catalogRowStableKey
+import com.nuvio.tv.domain.model.isSearchable
 import com.nuvio.tv.domain.model.mergeCatalogPage
 import com.nuvio.tv.domain.model.nextCatalogSkip
 import com.nuvio.tv.domain.model.skipStep
 import com.nuvio.tv.domain.model.stableKey
 import com.nuvio.tv.domain.model.supportsExtra
+import com.nuvio.tv.domain.model.supportsSearch
 import com.nuvio.tv.core.util.filterReleasedItems
 import com.nuvio.tv.core.util.isUnreleased
 import com.nuvio.tv.domain.repository.AddonRepository
@@ -55,6 +59,8 @@ class SearchViewModel @Inject constructor(
     private val discoverSelectionDataStore: DiscoverSelectionDataStore,
     private val layoutPreferenceDataStore: LayoutPreferenceDataStore,
     private val searchHistoryDataStore: SearchHistoryDataStore,
+    // [CUSTOM-HOOK: M19-SearchFilter]
+    private val searchSettingsDataStore: SearchSettingsDataStore,
     private val watchProgressRepository: com.nuvio.tv.domain.repository.WatchProgressRepository,
     private val watchedSeriesStateHolder: com.nuvio.tv.data.local.WatchedSeriesStateHolder,
     val posterOptions: com.nuvio.tv.ui.components.posteroptions.PosterOptionsController,
@@ -90,6 +96,9 @@ class SearchViewModel @Inject constructor(
     private var activeSearchQuery: String? = null
     private var searchGeneration = 0L
     private var discoverJob: Job? = null
+    // [CUSTOM-HOOK: M19-SearchFilter]
+    private var discoverAddonsObserverJob: Job? = null
+    private var lastDiscoverCatalogSignature: String? = null
     private var catalogRowsUpdateJob: Job? = null
     private var suggestionJob: Job? = null
     private var liveSearchJob: Job? = null
@@ -100,17 +109,20 @@ class SearchViewModel @Inject constructor(
     private var lastNonEmptyQuery: String = ""
     private var revealBatchAfterNextDiscoverFetch = false
     private var hideUnreleasedContent = false
+    private var hasObservedSearchFilterSettings = false
+    private var searchFilterSettings: SearchFilterSettings = SearchFilterSettings()
 
     private companion object {
         const val DISCOVER_INITIAL_LIMIT = 100
         const val DISCOVER_SHOW_MORE_BATCH = 50
+        const val DISCOVER_EMPTY_SETTLE_DELAY_MS = 350L
         const val SUGGESTION_DEBOUNCE_MS = 150L
 
         /**
          * Live search fires while typing, but each run fans out to every enabled addon catalog, so
          * it waits longer than the suggestion debounce to avoid a request storm per keystroke.
          */
-        const val LIVE_SEARCH_DEBOUNCE_MS = 350L
+        const val LIVE_SEARCH_DEBOUNCE_MS = 250L
 
         const val MAX_SUGGESTIONS = 8
         /** Splits titles and queries into words. */
@@ -128,6 +140,9 @@ class SearchViewModel @Inject constructor(
             layoutPreferenceDataStore.discoverLocation.distinctUntilChanged().collectLatest { location ->
                 _uiState.update { it.copy(discoverLocation = location) }
                 if (location == DiscoverLocation.OFF) {
+                    discoverAddonsObserverJob?.cancel()
+                    discoverAddonsObserverJob = null
+                    lastDiscoverCatalogSignature = null
                     discoverJob?.cancel()
                     discoverJob = null
                     revealBatchAfterNextDiscoverFetch = false
@@ -187,6 +202,30 @@ class SearchViewModel @Inject constructor(
                 _uiState.update { it.copy(recentSearches = recent.take(MAX_RECENT_SEARCHES)) }
             }
         }
+        // [CUSTOM-HOOK: M19-SearchFilter] Re-run active search/suggestions when filter toggles change
+        viewModelScope.launch {
+            searchSettingsDataStore.searchFilterSettings
+                .distinctUntilChanged()
+                .collectLatest { settings ->
+                    val changed = hasObservedSearchFilterSettings && settings != searchFilterSettings
+                    searchFilterSettings = settings
+                    hasObservedSearchFilterSettings = true
+                    if (!changed) return@collectLatest
+                    lastRequestKey = null
+                    lastCompletedRequestKey = null
+                    val currentQuery = activeSearchQuery
+                        ?: _uiState.value.submittedQuery.trim().takeIf { it.length >= MIN_SEARCH_QUERY_LENGTH }
+                    if (currentQuery != null) {
+                        cancelSearchRun()
+                        performSearch(currentQuery, rememberToHistory = false, keepSuggestions = false)
+                    } else {
+                        val liveQuery = _uiState.value.query.trim()
+                        if (liveQuery.length >= MIN_SEARCH_QUERY_LENGTH) {
+                            fetchSuggestions(liveQuery)
+                        }
+                    }
+                }
+        }
     }
 
     private data class LayoutPrefs(
@@ -200,8 +239,40 @@ class SearchViewModel @Inject constructor(
     fun ensureDiscoverLoaded() {
         val state = _uiState.value
         if (state.discoverLocation == DiscoverLocation.OFF) return
-        if (state.discoverInitialized || state.discoverLoading) return
-        viewModelScope.launch { loadDiscoverCatalogs() }
+        // [CUSTOM-HOOK: M19-SearchFilter] Observe installed addons reactively so Discover loads after cold start
+        if (discoverAddonsObserverJob?.isActive != true) {
+            startObservingDiscoverAddons()
+            return
+        }
+        if (!state.discoverInitialized && !state.discoverLoading) {
+            viewModelScope.launch { loadDiscoverCatalogs() }
+        } else if (
+            state.discoverInitialized &&
+            state.discoverCatalogs.isNotEmpty() &&
+            state.discoverResults.isEmpty() &&
+            !state.discoverLoading &&
+            state.query.trim().isEmpty()
+        ) {
+            fetchDiscoverContent(reset = true)
+        }
+    }
+
+    private fun startObservingDiscoverAddons() {
+        discoverAddonsObserverJob?.cancel()
+        if (_uiState.value.discoverResults.isEmpty()) {
+            _uiState.update { it.copy(discoverLoading = true) }
+        }
+        discoverAddonsObserverJob = viewModelScope.launch {
+            combine(
+                addonRepository.getInstalledAddons(),
+                serverCatalog.searchAddons
+            ) { installed, servers ->
+                installed.enabledAddons() + servers
+            }.collectLatest { addons ->
+                if (_uiState.value.discoverLocation == DiscoverLocation.OFF) return@collectLatest
+                applyDiscoverAddons(addons)
+            }
+        }
     }
 
     private val metaPrefetchedIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -216,7 +287,7 @@ class SearchViewModel @Inject constructor(
         if (id.isBlank() || id in metaPrefetchedIds) return
         metaPrefetchJob?.cancel()
         metaPrefetchJob = viewModelScope.launch {
-            delay(150)
+            delay(450)
             if (id in metaPrefetchedIds) return@launch
             metaPrefetchedIds.add(id)
             metaRepository.getMetaFromAllAddons(type = type, id = id)
@@ -390,13 +461,15 @@ class SearchViewModel @Inject constructor(
         suggestionJob = viewModelScope.launch {
             kotlinx.coroutines.delay(SUGGESTION_DEBOUNCE_MS)
 
-            val addons = try {
-                searchAddons()
+            val (addons, filterSettings) = try {
+                searchAddons() to searchSettingsDataStore.searchFilterSettings.first()
             } catch (_: Exception) {
                 return@launch
             }
+            searchFilterSettings = filterSettings
+            hasObservedSearchFilterSettings = true
 
-            val allTargets = buildSearchTargets(addons)
+            val allTargets = buildSearchTargets(addons, filterSettings)
             val firstAddonId = allTargets.firstOrNull()?.first?.id
             val searchTargets = if (firstAddonId != null) allTargets.filter { it.first.id == firstAddonId } else emptyList()
             if (searchTargets.isEmpty()) {
@@ -466,6 +539,17 @@ class SearchViewModel @Inject constructor(
     }
 
     private fun submitSearch() {
+        // [CUSTOM-HOOK: M01-FastUI] Keep live-search results intact on explicit submit
+        val currentQuery = _uiState.value.query.trim()
+        if (currentQuery.length < MIN_SEARCH_QUERY_LENGTH) return
+        val hasRealResults = _uiState.value.catalogRows.any { row -> row.items.isNotEmpty() }
+        if (activeSearchQuery == currentQuery && hasRealResults) {
+            viewModelScope.launch {
+                searchHistoryDataStore.saveRecentSearch(currentQuery, MAX_RECENT_SEARCHES)
+            }
+            return
+        }
+
         // An explicit submit just skips the remaining debounce; the live run would land anyway.
         liveSearchJob?.cancel()
         performSearch(_uiState.value.query, rememberToHistory = true)
@@ -590,8 +674,8 @@ class SearchViewModel @Inject constructor(
         activeSearchQuery = query
 
         val job = viewModelScope.launch {
-            val addons = try {
-                searchAddons()
+            val (addons, filterSettings) = try {
+                searchAddons() to searchSettingsDataStore.searchFilterSettings.first()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -603,7 +687,9 @@ class SearchViewModel @Inject constructor(
 
             if (generation != searchGeneration || activeSearchQuery != query) return@launch
 
-            val searchTargets = buildSearchTargets(addons)
+            searchFilterSettings = filterSettings
+            hasObservedSearchFilterSettings = true
+            val searchTargets = buildSearchTargets(addons, filterSettings)
 
             // Same query against the same catalogs, and that run either finished or is still
             // arriving, so there is nothing new to fetch. Without this, pressing Done after live
@@ -637,10 +723,17 @@ class SearchViewModel @Inject constructor(
             _uiState.update { it.copy(isSearching = true, error = null, installedAddons = addons) }
 
             if (searchTargets.isEmpty()) {
+                val allSearchAddonsDisabled = addons.any { it.supportsSearch() }
                 _uiState.update {
                     it.copy(
                         isSearching = false,
-                        error = context.getString(R.string.search_error_no_catalogs),
+                        error = context.getString(
+                            if (allSearchAddonsDisabled) {
+                                R.string.search_error_all_addons_disabled
+                            } else {
+                                R.string.search_error_no_catalogs
+                            }
+                        ),
                         catalogRows = emptyList()
                     )
                 }
@@ -929,12 +1022,114 @@ class SearchViewModel @Inject constructor(
         _uiState.update { it.copy(discoverLoading = true) }
         val addons = try {
             searchAddons()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             _uiState.update { it.copy(discoverInitialized = true, discoverLoading = false) }
             return
         }
+        applyDiscoverAddons(addons)
+    }
 
-        val discoverCatalogs = addons.flatMap { addon ->
+    private suspend fun applyDiscoverAddons(addons: List<Addon>) {
+        if (_uiState.value.discoverLocation == DiscoverLocation.OFF) return
+
+        val discoverCatalogs = buildDiscoverCatalogs(addons)
+        if (discoverCatalogs.isEmpty()) {
+            if (!_uiState.value.discoverInitialized) {
+                _uiState.update { it.copy(installedAddons = addons, discoverLoading = true) }
+                delay(DISCOVER_EMPTY_SETTLE_DELAY_MS)
+            }
+            if (_uiState.value.discoverLocation == DiscoverLocation.OFF) return
+            lastDiscoverCatalogSignature = ""
+            _uiState.update {
+                it.copy(
+                    installedAddons = addons,
+                    discoverCatalogs = emptyList(),
+                    selectedDiscoverType = "movie",
+                    selectedDiscoverCatalogKey = null,
+                    selectedDiscoverGenre = null,
+                    discoverInitialized = true,
+                    discoverLoading = false,
+                    discoverResults = emptyList(),
+                    pendingDiscoverResults = emptyList(),
+                    discoverHasMore = false,
+                    discoverNextSkip = 0
+                )
+            }
+            return
+        }
+
+        val signature = discoverCatalogs.joinToString("|") {
+            "${it.key}:${it.catalogName}:${it.genres.joinToString(",")}"
+        }
+        val currentState = _uiState.value
+        if (
+            signature == lastDiscoverCatalogSignature &&
+            currentState.discoverInitialized &&
+            (currentState.discoverResults.isNotEmpty() || currentState.discoverLoading)
+        ) {
+            if (currentState.installedAddons != addons) {
+                _uiState.update { it.copy(installedAddons = addons) }
+            }
+            return
+        }
+        lastDiscoverCatalogSignature = signature
+
+        val preferredKey = discoverSelectionDataStore.getSelectedCatalogKey()
+        val selectedCatalog = resolveDiscoverCatalog(
+            catalogs = discoverCatalogs,
+            preferredKey = preferredKey,
+            currentKey = currentState.selectedDiscoverCatalogKey
+        )
+        val keepExistingResults =
+            currentState.discoverInitialized &&
+                currentState.discoverResults.isNotEmpty() &&
+                selectedCatalog != null &&
+                selectedCatalog.key == currentState.selectedDiscoverCatalogKey
+
+        if (keepExistingResults) {
+            _uiState.update {
+                it.copy(
+                    installedAddons = addons,
+                    discoverCatalogs = discoverCatalogs
+                )
+            }
+            return
+        }
+
+        val selectedType = selectedCatalog?.type ?: "movie"
+        val selectedGenre: String? = if (selectedCatalog?.key == currentState.selectedDiscoverCatalogKey) {
+            currentState.selectedDiscoverGenre?.takeIf { it in selectedCatalog?.genres.orEmpty() }
+        } else {
+            null
+        }
+
+        _uiState.update {
+            it.copy(
+                installedAddons = addons,
+                discoverCatalogs = discoverCatalogs,
+                selectedDiscoverType = selectedType,
+                selectedDiscoverCatalogKey = selectedCatalog?.key,
+                selectedDiscoverGenre = selectedGenre,
+                discoverInitialized = true,
+                discoverLoading = selectedCatalog != null && currentState.query.trim().isEmpty(),
+                discoverResults = emptyList(),
+                pendingDiscoverResults = emptyList(),
+                discoverHasMore = true,
+                discoverNextSkip = 0
+            )
+        }
+        selectedCatalog?.let { catalog ->
+            viewModelScope.launch {
+                discoverSelectionDataStore.setSelectedCatalogKey(catalog.key)
+            }
+        }
+        fetchDiscoverContent(reset = true)
+    }
+
+    private fun buildDiscoverCatalogs(addons: List<Addon>): List<DiscoverCatalog> =
+        addons.flatMap { addon ->
             addon.catalogs
                 .filter { catalog ->
                     !(catalog.supportsExtra("search") &&
@@ -959,37 +1154,6 @@ class SearchViewModel @Inject constructor(
                     )
                 }
         }
-
-        val selectedCatalog = resolveDiscoverCatalog(
-            catalogs = discoverCatalogs,
-            preferredKey = discoverSelectionDataStore.getSelectedCatalogKey(),
-            currentKey = _uiState.value.selectedDiscoverCatalogKey
-        )
-        val selectedType = selectedCatalog?.type ?: "movie"
-        val selectedGenre: String? = null
-
-        _uiState.update {
-            it.copy(
-                installedAddons = addons,
-                discoverCatalogs = discoverCatalogs,
-                selectedDiscoverType = selectedType,
-                selectedDiscoverCatalogKey = selectedCatalog?.key,
-                selectedDiscoverGenre = selectedGenre,
-                discoverInitialized = true,
-                discoverLoading = false,
-                discoverResults = emptyList(),
-                pendingDiscoverResults = emptyList(),
-                discoverHasMore = true,
-                discoverNextSkip = 0
-            )
-        }
-        selectedCatalog?.let { catalog ->
-            viewModelScope.launch {
-                discoverSelectionDataStore.setSelectedCatalogKey(catalog.key)
-            }
-        }
-        fetchDiscoverContent(reset = true)
-    }
 
     private fun selectDiscoverType(type: String) {
         val catalogs = _uiState.value.discoverCatalogs
@@ -1083,9 +1247,15 @@ class SearchViewModel @Inject constructor(
         discoverJob?.cancel()
         discoverJob = viewModelScope.launch {
             val state = _uiState.value
-            if (state.query.trim().isNotEmpty()) return@launch
+            if (state.query.trim().isNotEmpty()) {
+                _uiState.update { it.copy(discoverLoading = false, discoverLoadingMore = false) }
+                return@launch
+            }
             val selectedCatalog = state.discoverCatalogs.firstOrNull { it.key == state.selectedDiscoverCatalogKey }
-                ?: return@launch
+            if (selectedCatalog == null) {
+                _uiState.update { it.copy(discoverLoading = false, discoverLoadingMore = false) }
+                return@launch
+            }
 
             if (reset) {
                 revealBatchAfterNextDiscoverFetch = false
@@ -1193,26 +1363,30 @@ class SearchViewModel @Inject constructor(
         return filtered.firstOrNull { it.key == preferredKey } ?: filtered.firstOrNull()
     }
 
-    private fun buildSearchTargets(addons: List<Addon>): List<Pair<Addon, CatalogDescriptor>> {
-        val allSearchTargets = addons.flatMap { addon ->
-            addon.catalogs
-                .filter { catalog -> catalog.isSearchable() }
-                .map { catalog -> addon to catalog }
-        }
-
-        return allSearchTargets
-    }
-
-    /**
-     * A catalog is only searchable if a search is all it needs. One that also requires something we
-     * cannot supply, a mandatory genre for instance, answers with an error or nothing at all, so
-     * querying it just costs a request per keystroke and leaves a row that never fills in.
-     */
-    private fun CatalogDescriptor.isSearchable(): Boolean =
-        supportsExtra("search") &&
-            extra.none { property ->
-                property.isRequired && !property.name.equals("search", ignoreCase = true)
+    // [CUSTOM-HOOK: M19-SearchFilter] Respect per-addon / per-catalog search filter settings
+    private fun buildSearchTargets(
+        addons: List<Addon>,
+        settings: SearchFilterSettings = searchFilterSettings
+    ): List<Pair<Addon, CatalogDescriptor>> {
+        return addons
+            .filter { addon ->
+                searchSettingsDataStore.isAddonSearchEnabled(addon.baseUrl, settings.disabledAddonUrls)
             }
+            .flatMap { addon ->
+                addon.catalogs
+                    .filter { catalog ->
+                        catalog.isSearchable() &&
+                            searchSettingsDataStore.isCatalogSearchEnabled(
+                                addonBaseUrl = addon.baseUrl,
+                                catalogType = catalog.apiType,
+                                catalogId = catalog.id,
+                                settings = settings,
+                                addonId = addon.id
+                            )
+                    }
+                    .map { catalog -> addon to catalog }
+            }
+    }
 
     private fun catalogKey(addonId: String, addonBaseUrl: String, type: String, catalogId: String): String {
         return catalogRowStableKey(addonId, addonBaseUrl, type, catalogId)

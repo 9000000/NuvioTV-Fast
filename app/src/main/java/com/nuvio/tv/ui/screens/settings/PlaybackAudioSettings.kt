@@ -78,10 +78,15 @@ internal fun PlaybackAudioSection(
     )
     SettingsToggleRow(
         title = stringResource(R.string.audio_enable_downmix_title),
-        subtitle = stringResource(R.string.audio_enable_downmix_subtitle),
+        // [CUSTOM-HOOK: M02-Surround] Explain downmix disabled under Force Optical AC-3
+        subtitle = if (settings.isForceOpticalActive) {
+            stringResource(R.string.audio_enable_downmix_sub_force_optical)
+        } else {
+            stringResource(R.string.audio_enable_downmix_subtitle)
+        },
         checked = settings.effectiveDownmixEnabled,
         onToggle = { onUpdate { setDownmixEnabled(!settings.effectiveDownmixEnabled) } },
-        enabled = enabled && settings.isPreferAppDecoder
+        enabled = enabled && settings.isPreferAppDecoder && !settings.isForceOpticalActive
     )
     if (settings.effectiveDownmixEnabled) {
         SettingsActionRow(
@@ -108,7 +113,12 @@ internal fun PlaybackAudioSection(
     }
     SettingsToggleRow(
         title = stringResource(R.string.audio_tunneled),
-        subtitle = stringResource(R.string.audio_tunneled_sub),
+        // [CUSTOM-HOOK: M02-Surround] Explain tunneling disabled under Force Optical / Prefer App
+        subtitle = when {
+            settings.isForceOpticalActive -> stringResource(R.string.audio_tunneled_sub_force_optical)
+            settings.isPreferAppDecoder -> stringResource(R.string.audio_tunneled_sub_prefer_app)
+            else -> stringResource(R.string.audio_tunneled_sub)
+        },
         checked = settings.effectiveTunnelingEnabled,
         onToggle = { onUpdate { setTunnelingEnabled(!settings.effectiveTunnelingEnabled) } },
         enabled = enabled && settings.isTunnelingCompatible

@@ -215,7 +215,9 @@ internal data class SettingsPickerOption<T>(
     val title: String,
     val description: String? = null,
     val trailing: String? = null,
-    val titleFontFamily: FontFamily? = null
+    val titleFontFamily: FontFamily? = null,
+    // [CUSTOM-HOOK: M14-CustomDns]
+    val warning: String? = null
 )
 
 @Composable
@@ -521,15 +523,12 @@ internal fun SettingsTopBarTab(
         modifier
     }
     val showSelected = isSelected && !suppressSelectedVisual
-    val contentColor by animateColorAsState(
-        targetValue = when {
-            isFocused -> NuvioTheme.colors.OnSecondary
-            showSelected -> NuvioTheme.colors.TextPrimary
-            else -> NuvioTheme.colors.TextSecondary
-        },
-        animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
-        label = "topBarTabContentColor"
-    )
+    // [CUSTOM-HOOK: M01-FastUI] Instant tab tint avoids focus lag on low-end TVs
+    val contentColor = when {
+        isFocused -> NuvioTheme.colors.OnSecondary
+        showSelected -> NuvioTheme.colors.TextPrimary
+        else -> NuvioTheme.colors.TextSecondary
+    }
 
     Card(
         onClick = onClick,
@@ -833,7 +832,8 @@ internal fun SettingsActionRow(
     modifier: Modifier = Modifier,
     onFocused: () -> Unit = {},
     enabled: Boolean = true,
-    trailingIcon: ImageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+    // [CUSTOM-HOOK: M14-CustomDns] Allow omitting trailing arrow on action/probe rows
+    trailingIcon: ImageVector? = Icons.AutoMirrored.Filled.KeyboardArrowRight,
     titleTrailingIcon: ImageVector? = null,
     titleTrailingIconTint: Color = NuvioTheme.colors.TextPrimary,
     leadingIcon: ImageVector? = null,
@@ -931,13 +931,15 @@ internal fun SettingsActionRow(
                 )
             }
 
-            Spacer(modifier = Modifier.width(10.dp))
-            Icon(
-                imageVector = trailingIcon,
-                contentDescription = null,
-                tint = NuvioTheme.colors.TextTertiary.copy(alpha = contentAlpha),
-                modifier = Modifier.size(18.dp)
-            )
+            if (trailingIcon != null) {
+                Spacer(modifier = Modifier.width(10.dp))
+                Icon(
+                    imageVector = trailingIcon,
+                    contentDescription = null,
+                    tint = NuvioTheme.colors.TextTertiary.copy(alpha = contentAlpha),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }
@@ -1018,6 +1020,15 @@ internal fun <T> SettingsSingleChoiceDialog(
                                     Text(
                                         text = option.description,
                                         color = NuvioTheme.colors.TextSecondary,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                                // [CUSTOM-HOOK: M14-CustomDns]
+                                if (!option.warning.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(NuvioTheme.spacing.xs))
+                                    Text(
+                                        text = option.warning,
+                                        color = NuvioTheme.colors.Warning,
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }

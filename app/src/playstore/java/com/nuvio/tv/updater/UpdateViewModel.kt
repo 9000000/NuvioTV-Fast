@@ -33,6 +33,8 @@ class UpdateViewModel @Inject constructor() : ViewModel() {
     val uiState: StateFlow<UpdateUiState> = _uiState.asStateFlow()
 
     fun checkForUpdates(force: Boolean, showNoUpdateFeedback: Boolean) = Unit
+    // [CUSTOM-HOOK: M15-Updater]
+    fun forceDownloadLatestRelease() = Unit
 
     fun dismissBanner() = Unit
 

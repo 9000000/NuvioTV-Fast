@@ -28,11 +28,13 @@ import com.nuvio.tv.data.local.TrailerSettingsDataStore
 import com.nuvio.tv.core.torrent.TorrentCacheClearResult
 import com.nuvio.tv.core.torrent.TorrentCacheSize
 import com.nuvio.tv.core.torrent.TorrentCacheState
+import com.nuvio.tv.core.torrent.TorrentModeCoordinator
 import com.nuvio.tv.core.torrent.TorrentProfile
 import com.nuvio.tv.core.torrent.TorrentService
 import com.nuvio.tv.core.torrent.TorrentSettings
 import com.nuvio.tv.core.torrent.TorrentSettingsData
 import com.nuvio.tv.core.torrent.TorrentState
+import com.nuvio.tv.ui.screens.player.PlayerTunnelAvSyncPolicy
 import com.nuvio.tv.data.local.VodCacheSizeMode
 import com.nuvio.tv.domain.model.enabledAddons
 import com.nuvio.tv.domain.repository.AddonRepository
@@ -53,6 +55,8 @@ class PlaybackSettingsViewModel @Inject constructor(
     private val pluginManager: PluginManager,
     private val torrentSettings: TorrentSettings,
     private val torrentService: TorrentService,
+    // [CUSTOM-HOOK: M04-TorrServer] Mutual exclusion between native P2P and TorrServer
+    private val torrentModeCoordinator: TorrentModeCoordinator,
     private val usenetSourceSettings: com.nuvio.tv.core.usenet.UsenetSourceSettings
 ) : ViewModel() {
 
@@ -65,7 +69,14 @@ class PlaybackSettingsViewModel @Inject constructor(
     val torrentCacheState: StateFlow<TorrentCacheState> = torrentService.cacheState
     val torrentState: StateFlow<TorrentState> = torrentService.state
 
-    fun setP2pEnabled(enabled: Boolean) = torrentSettings.setP2pEnabled(enabled)
+    // [CUSTOM-HOOK: M04-TorrServer]
+    fun setP2pEnabled(enabled: Boolean) {
+        if (enabled) {
+            torrentModeCoordinator.enableNativeTorrent()
+        } else {
+            torrentModeCoordinator.disableNativeTorrent()
+        }
+    }
     fun setHideTorrentStats(enabled: Boolean) = torrentSettings.setHideTorrentStats(enabled)
     fun setTorrentProfile(profile: TorrentProfile) = torrentSettings.setTorrentProfile(profile)
     fun setTorrentCacheSize(size: TorrentCacheSize) = torrentSettings.setCacheSize(size)
@@ -150,6 +161,8 @@ class PlaybackSettingsViewModel @Inject constructor(
 
     suspend fun setTunnelingEnabled(enabled: Boolean) {
         playerSettingsDataStore.setTunnelingEnabled(enabled)
+        // [CUSTOM-HOOK: M02-Surround] Clear per-session tunnel stall memo on explicit toggle
+        PlayerTunnelAvSyncPolicy.resetMemo()
     }
 
     suspend fun setForceOpticalPassthrough(enabled: Boolean) {

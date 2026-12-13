@@ -104,6 +104,11 @@ class StreamScreenViewModel @Inject constructor(
     private val subtitleRepository: com.nuvio.tv.domain.repository.SubtitleRepository,
     private val subtitleFileCache: com.nuvio.tv.core.player.SubtitleFileCache,
     private val torrentService: TorrentService,
+    // [CUSTOM-HOOK: M04-TorrServer] + [M01-FastUI]
+    private val torrServerRemoteApi: com.nuvio.tv.core.torrent.TorrServerRemoteApi,
+    private val torrServerAddonConfig: com.nuvio.tv.core.torrent.TorrServerAddonConfig,
+    private val torrentModeCoordinator: com.nuvio.tv.core.torrent.TorrentModeCoordinator,
+    customUiPreferencesDataStore: com.nuvio.tv.data.local.custom.CustomUiPreferencesDataStore,
     private val usenetSourceSettings: com.nuvio.tv.core.usenet.UsenetSourceSettings,
     private val serverStreams: ServerStreams,
     private val serverPlayback: ServerPlayback,
@@ -213,6 +218,8 @@ class StreamScreenViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val streamBadgeSettings = streamBadgeSettingsDataStore.settings
+    // [CUSTOM-HOOK: M01-FastUI] Isolated Stream Search Bar setting
+    val showStreamSearch = customUiPreferencesDataStore.showStreamSearch
 
     val playerPreference = playerSettingsDataStore.playerSettings
         .map { it.playerPreference }
@@ -222,7 +229,26 @@ class StreamScreenViewModel @Inject constructor(
         .map { it.p2pEnabled }
         .distinctUntilChanged()
 
-    fun enableP2p() = torrentSettings.setP2pEnabled(true)
+    // [CUSTOM-HOOK: M04-TorrServer]
+    fun enableP2p() = torrentModeCoordinator.enableNativeTorrent()
+
+    private val torrServerDelegate by lazy {
+        StreamTorrServerDelegate(
+            context = context,
+            scope = viewModelScope,
+            torrServerRemoteApi = torrServerRemoteApi,
+            torrServerAddonConfig = torrServerAddonConfig,
+            title = title,
+            contentName = contentName,
+            poster = poster,
+            season = season,
+            episode = episode,
+            uiStateProvider = { _uiState.value },
+            updateUiState = { transform -> updateUiStateIfChanged(transform) },
+            buildBasePlaybackInfo = { s -> getStreamForPlayback(s) },
+            preparePlaybackForStream = { pct -> preparePlaybackForStream(pct) }
+        )
+    }
 
     private inline fun updateUiStateIfChanged(
         transform: (StreamScreenUiState) -> StreamScreenUiState
@@ -335,6 +361,12 @@ class StreamScreenViewModel @Inject constructor(
                 )
             }
         }
+        // [CUSTOM-HOOK: M04-TorrServer]
+        viewModelScope.launch {
+            torrServerAddonConfig.config.collectLatest { config ->
+                torrServerDelegate.configData = config
+            }
+        }
         loadMissingMetaDetailsIfNeeded()
         loadStreams()
     }
@@ -350,6 +382,7 @@ class StreamScreenViewModel @Inject constructor(
                 usenetSelectionStarted = true
                 cancelStreamsLoad()
             }
+            StreamScreenEvent.OnDismissTorrentFilePicker -> dismissTorrentFilePicker()
             StreamScreenEvent.OnAutoPlayConsumed -> {
                 if (autoPlayHandledForSession &&
                     _uiState.value.autoPlayStream == null &&
@@ -1522,6 +1555,12 @@ class StreamScreenViewModel @Inject constructor(
         if (stream.youTubeIdToResolve() != null) {
             return resolveYouTubeStreamForPlayback(stream)
         }
+        // [CUSTOM-HOOK: M04-TorrServer] Route torrent streams through TorrServer when enabled
+        if (isTorrServerStream(stream)) {
+            Log.d(TAG, "resolveStreamForPlayback: routing torrent via TorrServer")
+            val torrPlayback = torrServerDelegate.resolveTorrServerPlaybackDirect(stream)
+            if (torrPlayback != null) return torrPlayback
+        }
         if (!directDebridResolver.shouldResolveToPlayableStream(stream)) {
             Log.d(TAG, "resolveStreamForPlayback: no debrid resolve needed, using direct URL")
             return getStreamForPlayback(stream, saveLastLink)
@@ -1993,6 +2032,13 @@ class StreamScreenViewModel @Inject constructor(
         pendingCacheSaveJob?.join()
     }
 
+    // [CUSTOM-HOOK: M04-TorrServer] Delegate helpers
+    fun isTorrServerStream(stream: Stream): Boolean = torrServerDelegate.isTorrServerStream(stream)
+    fun prepareTorrServerFilePicker(stream: Stream) = torrServerDelegate.prepareTorrServerFilePicker(stream)
+    suspend fun resolveTorrServerPlayback(fileId: Int, progressPercent: Double = 0.0): StreamPlaybackInfo? =
+        torrServerDelegate.resolveTorrServerPlayback(fileId, progressPercent)
+    fun dismissTorrentFilePicker() = torrServerDelegate.dismissTorrentFilePicker()
+
     private suspend fun persistBingeGroupForPlayback(playbackInfo: StreamPlaybackInfo) {
         val cid = playbackInfo.contentId?.takeIf { it.isNotBlank() } ?: return
         bingeGroupCacheDataStore.replace(cid, playbackInfo.bingeGroup, playbackInfo.filename, playbackInfo.infoHash)
@@ -2105,7 +2151,10 @@ class StreamScreenViewModel @Inject constructor(
         persistBingeGroupForPlayback(playbackInfo)
 
         var playUrl = url
-        if (playbackInfo.isTorrent || url.startsWith("torrent:")) {
+        // [CUSTOM-HOOK: M04-TorrServer] Skip native P2P engine startup for TorrServer HTTP URLs
+        val isTorrServer = playbackInfo.addonName == com.nuvio.tv.core.torrent.TorrServerStreamProvider.PROVIDER_NAME ||
+            url.contains("/stream?link=") || url.contains("/play/") || url.contains("/gst/")
+        if (!isTorrServer && (playbackInfo.isTorrent || url.startsWith("torrent:"))) {
             val torrentSettingsData = torrentSettings.settings.first()
             val statsHidden = torrentSettingsData.hideTorrentStats
 
@@ -2568,10 +2617,18 @@ private fun Stream.isReadyForDebridPreparation(): Boolean =
         (isDirectDebrid() || (needsLocalDebridResolve() && debridCacheStatus?.state == StreamDebridCacheState.CACHED))
 
 private fun formatSpeed(context: android.content.Context, bytesPerSec: Long): String {
+    // [CUSTOM-HOOK: M04-TorrServer] Display transfer speed in Mbps/kbps
+    val bitsPerSec = bytesPerSec * 8.0
     return when {
-        bytesPerSec >= 1_048_576 -> context.getString(R.string.unit_speed_mb_s, String.format("%.1f", bytesPerSec / 1_048_576.0))
-        bytesPerSec >= 1_024 -> context.getString(R.string.unit_speed_kb_s, String.format("%.0f", bytesPerSec / 1_024.0))
-        else -> context.getString(R.string.unit_speed_b_s, bytesPerSec)
+        bitsPerSec >= 1_000_000.0 -> context.getString(
+            R.string.unit_speed_mb_s,
+            String.format(java.util.Locale.US, "%.1f", bitsPerSec / 1_000_000.0)
+        )
+        bitsPerSec >= 1_000.0 -> context.getString(
+            R.string.unit_speed_kb_s,
+            String.format(java.util.Locale.US, "%.0f", bitsPerSec / 1_000.0)
+        )
+        else -> context.getString(R.string.unit_speed_b_s, bitsPerSec.toLong())
     }
 }
 

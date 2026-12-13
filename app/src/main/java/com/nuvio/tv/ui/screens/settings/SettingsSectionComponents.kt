@@ -50,6 +50,8 @@ internal fun SettingsCollapsibleSection(
     expanded: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
+    // [CUSTOM-HOOK: M19-SearchFilter] Optional custom value badge (e.g. enabled/total ratio)
+    value: String? = null,
     icon: ImageVector? = null,
     focusRequester: FocusRequester? = null,
     onFocused: () -> Unit = {},
@@ -62,7 +64,7 @@ internal fun SettingsCollapsibleSection(
         SettingsActionRow(
             title = title,
             subtitle = description,
-            value = stringResource(if (expanded) R.string.layout_open else R.string.layout_closed),
+            value = value ?: stringResource(if (expanded) R.string.layout_open else R.string.layout_closed),
             onClick = onToggle,
             leadingIcon = icon,
             trailingIcon = if (expanded) Icons.Default.ExpandMore else Icons.AutoMirrored.Filled.KeyboardArrowRight,

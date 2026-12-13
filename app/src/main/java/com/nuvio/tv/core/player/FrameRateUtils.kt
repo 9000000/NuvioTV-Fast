@@ -1360,7 +1360,7 @@ object FrameRateUtils {
                 com.nuvio.tv.core.network.HttpContentLengthProbe.extractTotalLength(
                     contentRange = response.header("Content-Range"),
                     contentLengthHeader = response.header("Content-Length"),
-                    bodyContentLength = response.body.contentLength()
+                    bodyContentLength = response.body?.contentLength()
                 ) ?: -1L
             }
         } catch (_: Exception) {

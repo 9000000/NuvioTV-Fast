@@ -6,6 +6,9 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import com.nuvio.tv.features.livetv.LiveTvGuideScreen
 import com.nuvio.tv.features.livetv.LiveTvRepository
+import com.nuvio.tv.ui.screens.settings.LiveTvSettingsScreen
+import com.nuvio.tv.ui.screens.settings.SearchSettingsScreen
+import com.nuvio.tv.ui.screens.settings.TorrServerSettingsScreen
 import kotlinx.coroutines.launch
 
 /**
@@ -51,6 +54,22 @@ object CustomNavGraph {
                 onNavigateToSettings = {
                     navController.navigate(Screen.LiveTvSettings.route)
                 }
+            )
+        }
+        builder.composable(Screen.LiveTvSettings.route) {
+            LiveTvSettingsScreen(
+                onBackPress = { navController.popBackStack() }
+            )
+        }
+        builder.composable(Screen.TorrServerSettings.route) {
+            TorrServerSettingsScreen(
+                onBackPress = { navController.popBackStack() }
+            )
+        }
+        builder.composable(Screen.SearchSettings.route) {
+            SearchSettingsScreen(
+                onBackPress = { navController.popBackStack() },
+                onNavigateToAddons = { navController.navigate(Screen.AddonManager.route) }
             )
         }
         registerSettingsSubRoutes?.invoke(builder, navController)
