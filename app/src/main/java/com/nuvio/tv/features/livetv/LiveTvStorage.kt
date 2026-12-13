@@ -32,6 +32,13 @@ object LiveTvStorage {
     private val gson = Gson()
     private val isReady: Boolean get() = ::prefs.isInitialized
 
+    @Volatile
+    var onSettingsChanged: (() -> Unit)? = null
+
+    private fun notifyChanged() {
+        onSettingsChanged?.invoke()
+    }
+
     fun init(context: Context) {
         appContext = context.applicationContext
         prefs = context.getSharedPreferences("nuvio_livetv_prefs", Context.MODE_PRIVATE)
@@ -39,7 +46,10 @@ object LiveTvStorage {
 
     fun loadPlaylistUrl(): String? = if (isReady) prefs.getString(KEY_PLAYLIST_URL, null) else null
     fun savePlaylistUrl(url: String) {
-        if (isReady) prefs.edit().putString(KEY_PLAYLIST_URL, url).apply()
+        if (isReady) {
+            prefs.edit().putString(KEY_PLAYLIST_URL, url).apply()
+            notifyChanged()
+        }
     }
 
     // Local M3U content can be tens of MB. It lives in a file; the playlist's `source` only holds
@@ -91,12 +101,18 @@ object LiveTvStorage {
 
     fun loadPlaylistsBlob(): String? = if (isReady) prefs.getString(KEY_PLAYLISTS_BLOB, null) else null
     fun savePlaylistsBlob(blob: String) {
-        if (isReady) prefs.edit().putString(KEY_PLAYLISTS_BLOB, blob).apply()
+        if (isReady) {
+            prefs.edit().putString(KEY_PLAYLISTS_BLOB, blob).apply()
+            notifyChanged()
+        }
     }
 
     fun loadFavoriteChannelIdsBlob(): String? = if (isReady) prefs.getString(KEY_FAVORITES_BLOB, null) else null
     fun saveFavoriteChannelIdsBlob(blob: String) {
-        if (isReady) prefs.edit().putString(KEY_FAVORITES_BLOB, blob).apply()
+        if (isReady) {
+            prefs.edit().putString(KEY_FAVORITES_BLOB, blob).apply()
+            notifyChanged()
+        }
     }
 
     fun loadLastWatchedChannelId(): String? = if (isReady) prefs.getString(KEY_LAST_WATCHED_ID, null) else null
@@ -169,7 +185,10 @@ object LiveTvStorage {
     fun loadNavigationEnabled(): Boolean? = 
         if (isReady && prefs.contains(KEY_NAV_ENABLED)) prefs.getBoolean(KEY_NAV_ENABLED, true) else null
     fun saveNavigationEnabled(enabled: Boolean) {
-        if (isReady) prefs.edit().putBoolean(KEY_NAV_ENABLED, enabled).apply()
+        if (isReady) {
+            prefs.edit().putBoolean(KEY_NAV_ENABLED, enabled).apply()
+            notifyChanged()
+        }
     }
 
     fun loadStalkerSettings(): LiveTvStalkerSettings {
@@ -180,7 +199,10 @@ object LiveTvStorage {
         return sanitizeStalkerSettings(parsed)
     }
     fun saveStalkerSettings(settings: LiveTvStalkerSettings) {
-        if (isReady) prefs.edit().putString(KEY_STALKER_SETTINGS, gson.toJson(settings)).apply()
+        if (isReady) {
+            prefs.edit().putString(KEY_STALKER_SETTINGS, gson.toJson(settings)).apply()
+            notifyChanged()
+        }
     }
 
     fun loadXtreamSettings(): LiveTvXtreamSettings {
@@ -191,7 +213,10 @@ object LiveTvStorage {
         return sanitizeXtreamSettings(parsed)
     }
     fun saveXtreamSettings(settings: LiveTvXtreamSettings) {
-        if (isReady) prefs.edit().putString(KEY_XTREAM_SETTINGS, gson.toJson(settings)).apply()
+        if (isReady) {
+            prefs.edit().putString(KEY_XTREAM_SETTINGS, gson.toJson(settings)).apply()
+            notifyChanged()
+        }
     }
 
     fun loadLiveTvSettings(): LiveTvSettings {
@@ -255,7 +280,10 @@ object LiveTvStorage {
     }
 
     fun saveLiveTvSettings(settings: LiveTvSettings) {
-        if (isReady) prefs.edit().putString(KEY_LIVETV_SETTINGS, gson.toJson(settings)).apply()
+        if (isReady) {
+            prefs.edit().putString(KEY_LIVETV_SETTINGS, gson.toJson(settings)).apply()
+            notifyChanged()
+        }
     }
 
     fun loadLastRefreshTime(): Long =

@@ -83,7 +83,9 @@ class ProfileDataStoreFactory @Inject constructor(
         PlayerSettingsDataStore.DIAGNOSTICS_FEATURE,
         // [CUSTOM-HOOK: M01/M12/M17-DATASTORE]
         "custom_tts_settings",
+        "custom_surround_fork",
         "custom_ui_prefs",
+        "custom_extra_settings",
         "search_settings"
     )
 

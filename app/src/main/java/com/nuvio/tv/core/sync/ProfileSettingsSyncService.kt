@@ -171,6 +171,8 @@ internal fun shouldExcludePreferenceFromProfileSettingsSync(feature: String, key
         feature == PLAYER_SETTINGS_FEATURE && keyName in localOnlyPlayerProfileSettingsKeys -> true
         feature == "trailer_settings" && keyName in localOnlyTrailerProfileSettingsKeys -> true
         feature == PluginDataStore.FEATURE && keyName != PluginDataStore.GROUP_STREAMS_BY_REPOSITORY -> true
+        // [CUSTOM-HOOK: M20-CloudSync] Keep internal one-time migration flags local
+        keyName.startsWith("migrated_from_") -> true
         keyName in credentialProfileSettingsKeys[feature].orEmpty() -> true
         else -> false
     }
@@ -214,10 +216,17 @@ class ProfileSettingsSyncService @Inject constructor(
         "debrid_settings",
         "animeskip_settings",
         "track_preference",
-        AmbientModeDataStore.FEATURE
+        AmbientModeDataStore.FEATURE,
+        // [CUSTOM-HOOK: M20-CloudSync] Sync all fork custom settings per profile
+        com.nuvio.tv.data.local.custom.TtsSettingsDataStore.FEATURE,
+        com.nuvio.tv.data.local.custom.SurroundForkDataStore.STORE_NAME,
+        com.nuvio.tv.data.local.custom.CustomUiPreferencesDataStore.FEATURE,
+        com.nuvio.tv.data.local.SearchSettingsDataStore.FEATURE,
+        com.nuvio.tv.core.sync.custom.CustomCloudSyncBridge.FEATURE
     )
 
     init {
+        com.nuvio.tv.core.sync.custom.CustomCloudSyncBridge.attachAutoSync(profileDataStoreFactory, profileManager)
         observeLocalSettingsChangesAndSync()
     }
 
@@ -470,6 +479,8 @@ class ProfileSettingsSyncService @Inject constructor(
     }
 
     private suspend fun exportSettingsBlob(profileId: Int): JsonObject {
+        // [CUSTOM-HOOK: M20-CloudSync] Snapshot TorrServer / Live TV / Custom DNS before cloud push
+        com.nuvio.tv.core.sync.custom.CustomCloudSyncBridge.syncLocalToSnapshot(profileDataStoreFactory, profileId)
         val features = buildJsonObject {
             syncedFeatures.forEach { feature ->
                 val prefs = profileDataStoreFactory.get(profileId, feature).data.first()
@@ -562,6 +573,8 @@ class ProfileSettingsSyncService @Inject constructor(
                 }
             }
         } finally {
+            // [CUSTOM-HOOK: M20-CloudSync] Restore TorrServer / Live TV / Custom DNS after cloud pull
+            com.nuvio.tv.core.sync.custom.CustomCloudSyncBridge.applySnapshotToLocal(profileDataStoreFactory, profileId)
             applyingRemoteBlob = false
         }
     }

@@ -11,18 +11,19 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.data.local.ProfileDataStoreFactory
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -111,11 +112,8 @@ data class SurroundForkSettings(
     val tunnelFrameReportDecoders: Set<String> = emptySet()
 )
 
-private val Context.surroundForkDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = SurroundForkDataStore.STORE_NAME
-)
-
 @Singleton
+@OptIn(ExperimentalCoroutinesApi::class)
 class SurroundForkDataStore @Inject constructor(
     @ApplicationContext private val context: Context,
     private val factory: ProfileDataStoreFactory,
@@ -160,18 +158,19 @@ class SurroundForkDataStore @Inject constructor(
     internal var tunnelStallClock: () -> Long = System::currentTimeMillis
     internal var tunnelStallAppVersion: () -> Int = { BuildConfig.VERSION_CODE }
 
-    private val migrationAttempted = AtomicBoolean(false)
+    private val migratedProfiles = ConcurrentHashMap.newKeySet<Int>()
 
-    private fun store(): DataStore<Preferences> = context.surroundForkDataStore
+    private fun store(profileId: Int = profileManager.activeProfileId.value): DataStore<Preferences> =
+        factory.get(profileId, STORE_NAME)
 
-    private suspend fun migrateLegacyIfNeeded() {
-        if (!migrationAttempted.compareAndSet(false, true)) return
+    private suspend fun migrateLegacyIfNeeded(profileId: Int) {
+        if (!migratedProfiles.add(profileId)) return
         runCatching {
-            val dstStore = store()
+            val dstStore = store(profileId)
             val dstPrefs = dstStore.data.first()
             if (dstPrefs[migratedFlagKey] == true) return
 
-            val legacyStore = factory.get(profileManager.activeProfileId.value, "player_settings")
+            val legacyStore = factory.get(profileId, "player_settings")
             val legacyPrefs = legacyStore.data.first()
             val hasAnyLegacy = allLegacyPlayerKeys.any { it in legacyPrefs }
 
@@ -209,12 +208,13 @@ class SurroundForkDataStore @Inject constructor(
         }
     }
 
-    val settings: Flow<SurroundForkSettings> = store().data
-        .onStart { migrateLegacyIfNeeded() }
-        .catch { e ->
-            if (e is IOException) emit(emptyPreferences()) else throw e
-        }
-        .map { prefs ->
+    val settings: Flow<SurroundForkSettings> = profileManager.activeProfileId.flatMapLatest { pid ->
+        store(pid).data
+            .onStart { migrateLegacyIfNeeded(pid) }
+            .catch { e ->
+                if (e is IOException) emit(emptyPreferences()) else throw e
+            }
+            .map { prefs ->
             val tunnelStallsRunOut = tunnelDeadAudioClassesExpired(prefs)
             SurroundForkSettings(
                 useSystemPassthrough = prefs[useSystemPassthroughKey] ?: false,
@@ -246,6 +246,7 @@ class SurroundForkDataStore @Inject constructor(
                 tunnelFrameReportDecoders = prefs[tunnelFrameReportDecodersKey] ?: emptySet()
             )
         }
+    }
 
     val tunnelFrameReportDecoders: Flow<Set<String>> = settings.map { it.tunnelFrameReportDecoders }
 
