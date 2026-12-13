@@ -82,6 +82,7 @@ import coil3.request.transformations
 import com.nuvio.tv.R
 import com.nuvio.tv.core.tracking.TrackingMediaReference
 import com.nuvio.tv.core.tracking.TrackingRatingState
+import com.nuvio.tv.core.util.isEpisodeReleaseAired
 import com.nuvio.tv.domain.model.EpisodeOptionsOverlayStyle
 import com.nuvio.tv.domain.model.Video
 import com.nuvio.tv.ui.components.ImdbRatingSourceLabel
@@ -215,6 +216,26 @@ internal fun EpisodeOptionsOverlay(
         }
         else -> stringResource(R.string.episodes_dialog_subtitle)
     }
+    val releaseDateLabel = remember(episode.released) {
+        episode.released?.let(::formatReleaseDate)?.takeIf { it.isNotBlank() }
+    }
+    val runtimeLabel = remember(episode.runtime) {
+        formatEpisodeRuntime(episode.runtime)
+    }
+    val isUnavailable = episode.available == false
+    val isUpcoming = remember(episode.released) {
+        isEpisodeReleaseAired(episode.released) == false
+    }
+    val unavailableLabel = stringResource(R.string.episodes_unavailable)
+    val upcomingLabel = stringResource(R.string.cw_upcoming)
+    val episodeMetaLabel = buildList {
+        releaseDateLabel?.let(::add)
+        runtimeLabel?.let(::add)
+        when {
+            isUnavailable -> add(unavailableLabel)
+            isUpcoming -> add(upcomingLabel)
+        }
+    }.joinToString(" • ").takeIf { it.isNotBlank() }
     val actions = buildList {
         if (showWatchedActions) {
             if (isWatched && hasActiveRewatch) {
@@ -320,6 +341,7 @@ internal fun EpisodeOptionsOverlay(
     }
     val initialActionIndex = actions.indexOfFirst { it.enabled }.coerceAtLeast(0)
     var acceptsSelectKey by remember { mutableStateOf(false) }
+    val forceOffscreen = com.nuvio.tv.ui.components.LocalGpuOffscreenCompositing.current
 
     val hasEnabledAction = actions.any { it.enabled }
     var descriptionFocused by remember { mutableStateOf(false) }
@@ -378,7 +400,9 @@ internal fun EpisodeOptionsOverlay(
                     contentDescription = null,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+                        .graphicsLayer {
+                            if (forceOffscreen) compositingStrategy = CompositingStrategy.Offscreen
+                        },
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.Center,
                     filterQuality = FilterQuality.High
@@ -388,7 +412,9 @@ internal fun EpisodeOptionsOverlay(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .graphicsLayer {
+                            if (forceOffscreen) compositingStrategy = CompositingStrategy.Offscreen
+                        }
                         .drawWithCache {
                             val brush = Brush.horizontalGradient(
                                 colorStops = arrayOf(
@@ -507,6 +533,18 @@ internal fun EpisodeOptionsOverlay(
                                 )
                             }
                         }
+                    }
+
+                    if (episodeMetaLabel != null) {
+                        Text(
+                            text = episodeMetaLabel,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (isUnavailable || isUpcoming) {
+                                Color(0xFFE0B252)
+                            } else {
+                                Color.White.copy(alpha = 0.72f)
+                            }
+                        )
                     }
 
                     Text(

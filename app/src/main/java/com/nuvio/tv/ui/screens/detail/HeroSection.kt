@@ -36,16 +36,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -131,6 +127,8 @@ fun HeroContentSection(
     showFullReleaseDate: Boolean = true,
     isTrailerPlaying: Boolean = false,
     playButtonFocusRequester: FocusRequester? = null,
+    playButtonDownFocusRequester: FocusRequester? = null,
+    onNavigateDown: (() -> Boolean)? = null,
     restorePlayFocusToken: Int = 0,
     onHeroActionFocused: () -> Unit = {},
     onPlayFocusRestored: () -> Unit = {},
@@ -144,7 +142,7 @@ fun HeroContentSection(
     val canToggleWatched = remember(meta) {
         meta.isWatchedAsOneItem() || meta.isSeriesWithWatchableEpisodes()
     }
-    val logoModel =remember(context, meta.logo) {
+    val logoModel = remember(context, meta.logo) {
         meta.logo?.let { logo ->
             ImageRequest.Builder(context)
                 .data(logo)
@@ -264,6 +262,15 @@ fun HeroContentSection(
             ) {
                 Column {
                     Row(
+                        modifier = Modifier.onPreviewKeyEvent { event ->
+                            val native = event.nativeKeyEvent
+                            if (native.action == AndroidKeyEvent.ACTION_DOWN && native.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN) {
+                                if (onNavigateDown != null && onNavigateDown()) {
+                                    return@onPreviewKeyEvent true
+                                }
+                            }
+                            false
+                        },
                         horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -273,6 +280,8 @@ fun HeroContentSection(
                             onClick = onPlayClick,
                             onLongPress = onPlayLongPress,
                             focusRequester = playButtonFocusRequester,
+                            downFocusRequester = playButtonDownFocusRequester,
+                            onNavigateDown = onNavigateDown,
                             restoreFocusToken = restorePlayFocusToken,
                             onFocusRestored = {
                                 onHeroActionFocused()
@@ -290,7 +299,8 @@ fun HeroContentSection(
                             contentDescription = if (isInLibrary) stringResource(R.string.hero_remove_from_library) else stringResource(R.string.hero_add_to_library),
                             onClick = onToggleLibrary,
                             onLongPress = onLibraryLongPress,
-                            onFocused = onHeroActionFocused
+                            onFocused = onHeroActionFocused,
+                            onNavigateDown = onNavigateDown
                         )
 
                         if (canToggleWatched) {
@@ -372,11 +382,21 @@ fun HeroContentSection(
                             description = description,
                             onShowFullDescription = onShowFullDescription,
                             upFocusRequester = playButtonFocusRequester,
+                            downFocusRequester = playButtonDownFocusRequester,
                             onFocused = onHeroActionFocused,
                             onTruncationChanged = onTruncationChanged,
                             modifier = Modifier
                                 .fillMaxWidth(0.6f)
                                 .padding(bottom = NuvioTheme.spacing.md)
+                                .onPreviewKeyEvent { event ->
+                                    val native = event.nativeKeyEvent
+                                    if (native.action == AndroidKeyEvent.ACTION_DOWN && native.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN) {
+                                        if (onNavigateDown != null && onNavigateDown()) {
+                                            return@onPreviewKeyEvent true
+                                        }
+                                    }
+                                    false
+                                }
                         )
                     }
 
@@ -401,6 +421,8 @@ internal fun PlayButton(
     modifier: Modifier = Modifier,
     onLongPress: (() -> Unit)? = null,
     focusRequester: FocusRequester? = null,
+    downFocusRequester: FocusRequester? = null,
+    onNavigateDown: (() -> Boolean)? = null,
     restoreFocusToken: Int = 0,
     onFocusRestored: () -> Unit = {}
 ) {
@@ -433,6 +455,11 @@ internal fun PlayButton(
             }
             .onPreviewKeyEvent { event ->
                 val native = event.nativeKeyEvent
+                if (native.action == AndroidKeyEvent.ACTION_DOWN && native.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN) {
+                    if (onNavigateDown != null && onNavigateDown()) {
+                        return@onPreviewKeyEvent true
+                    }
+                }
                 if (native.action == AndroidKeyEvent.ACTION_DOWN && native.repeatCount == 0 && isSelectKey(native.keyCode)) {
                     longPressTriggered = false
                 }
@@ -463,7 +490,12 @@ internal fun PlayButton(
                 }
                 false
             }
-            .focusProperties { up = FocusRequester.Cancel }
+            .focusProperties {
+                up = FocusRequester.Cancel
+                if (onNavigateDown == null && downFocusRequester != null) {
+                    down = downFocusRequester
+                }
+            }
             .then(
                 if (text == null) {
                     Modifier.semantics { this.contentDescription = playFallbackLabel }
@@ -575,7 +607,8 @@ private fun ActionIconButton(
     selectedContainerColor: Color = Color(0xFF7CFF9B),
     selectedContentColor: Color = Color.Black,
     onFocused: () -> Unit = {},
-    focusRequester: FocusRequester? = null
+    focusRequester: FocusRequester? = null,
+    onNavigateDown: (() -> Boolean)? = null
 ) {
     var longPressTriggered by remember { mutableStateOf(false) }
     val longPressKeyTracker = rememberLongPressKeyTracker()
@@ -597,6 +630,11 @@ private fun ActionIconButton(
             }
             .onPreviewKeyEvent { event ->
                 val native = event.nativeKeyEvent
+                if (native.action == AndroidKeyEvent.ACTION_DOWN && native.keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN) {
+                    if (onNavigateDown != null && onNavigateDown()) {
+                        return@onPreviewKeyEvent true
+                    }
+                }
                 if (native.action == AndroidKeyEvent.ACTION_DOWN && native.repeatCount == 0 && isSelectKey(native.keyCode)) {
                     longPressTriggered = false
                 }

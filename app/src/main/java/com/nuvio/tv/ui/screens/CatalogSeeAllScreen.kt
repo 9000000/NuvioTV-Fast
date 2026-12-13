@@ -84,6 +84,21 @@ fun CatalogSeeAllScreen(
     onNavigateToDetail: (String, String, String) -> Unit,
     onBackPress: () -> Unit
 ) {
+    // [CUSTOM-HOOK: M12-Leanback]
+    if (com.nuvio.tv.ui.fast.FastUiConfig.useNativeLeanbackGrids) {
+        LeanbackCatalogSeeAllScreen(
+            catalogId = catalogId,
+            addonId = addonId,
+            type = type,
+            searchViewModel = searchViewModel,
+            serverCatalog = serverCatalog,
+            viewModel = viewModel,
+            posterOptionsViewModel = posterOptionsViewModel,
+            onNavigateToDetail = onNavigateToDetail,
+            onBackPress = onBackPress
+        )
+        return
+    }
     val posterOptionsController = searchViewModel?.posterOptions ?: posterOptionsViewModel.controller
     val uiState by viewModel.uiState.collectAsState()
     val fullCatalogRows by viewModel.fullCatalogRows.collectAsState()

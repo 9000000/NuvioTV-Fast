@@ -41,7 +41,7 @@ import com.nuvio.tv.ui.components.PosterCardStyle
 @Composable
 fun CollectionSection(
     items: List<MetaPreview>,
-    listState: LazyListState,
+    listState: LazyListState? = null,
     title: String? = null,
     posterCardCornerRadius: Dp = NuvioTheme.spacing.md,
     upFocusRequester: FocusRequester? = null,
@@ -61,8 +61,34 @@ fun CollectionSection(
 ) {
     if (items.isEmpty()) return
 
+    // [CUSTOM-HOOK: M12-Leanback]
+    if (com.nuvio.tv.ui.fast.FastUiConfig.useNativeLeanbackDetailRows) {
+        LeanbackCollectionSection(
+            items = items,
+            listState = listState,
+            title = title,
+            posterCardCornerRadius = posterCardCornerRadius,
+            upFocusRequester = upFocusRequester,
+            downFocusRequester = downFocusRequester,
+            sectionFocusRequester = sectionFocusRequester,
+            restoreItemId = restoreItemId,
+            restoreFocusToken = restoreFocusToken,
+            blockDefaultRestore = blockDefaultRestore,
+            lastFocusedItemId = lastFocusedItemId,
+            onLastFocusedItemIdChange = onLastFocusedItemIdChange,
+            onRestoreFocusHandled = onRestoreFocusHandled,
+            onItemFocused = onItemFocused,
+            onItemClick = onItemClick,
+            onItemLongPress = onItemLongPress,
+            isItemWatched = isItemWatched,
+            windowResetKey = windowResetKey
+        )
+        return
+    }
+
+    val resolvedListState = listState ?: androidx.compose.foundation.lazy.rememberLazyListState()
     val itemIds = remember(items) { items.map { it.id } }
-    listState.keepDetailRowWindow(
+    resolvedListState.keepDetailRowWindow(
         itemIds = itemIds,
         lazyKeyAt = { index ->
             items.getOrNull(index)?.let { previewRowLazyKey(index, it.id, it.name) }
@@ -131,7 +157,7 @@ fun CollectionSection(
             )
         }
         LazyRow(
-            state = listState,
+            state = resolvedListState,
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (sectionFocusRequester != null) Modifier.focusRequester(sectionFocusRequester) else Modifier)

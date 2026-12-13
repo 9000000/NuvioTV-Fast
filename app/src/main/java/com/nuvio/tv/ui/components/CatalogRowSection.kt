@@ -121,8 +121,58 @@ fun CatalogRowSection(
      *  Wide elements above (CW, collections) can point their D-pad down here. */
     entryFocusRequester: FocusRequester? = null,
     upFocusRequester: FocusRequester? = null,
+    // [CUSTOM-HOOK: M05-LEANBACK] Start
+    onNavigateLeftOnFirstItem: (() -> Boolean)? = null,
+    onNavigateDown: (() -> Boolean)? = null,
+    onNavigateUp: (() -> Boolean)? = null,
+    allowOpenSidebar: Boolean = false,
+    resetToStartNonce: Int = 0,
+    // [CUSTOM-HOOK: M05-LEANBACK] End
     listState: LazyListState = rememberLazyListState(initialFirstVisibleItemIndex = initialScrollIndex)
 ) {
+    // [CUSTOM-HOOK: M05-LEANBACK] Early-return delegation keeping upstream Compose row intact
+    if (com.nuvio.tv.ui.fast.FastUiConfig.useNativeLeanbackCatalogRows) {
+        FastLeanbackCatalogRowSection(
+            catalogRow = catalogRow,
+            onItemClick = onItemClick,
+            onSeeAll = onSeeAll,
+            showSeeAll = showSeeAll,
+            seeAllLabel = seeAllLabel,
+            posterCardStyle = posterCardStyle,
+            showPosterLabels = showPosterLabels,
+            showImdbRatings = showImdbRatings,
+            showAddonName = showAddonName,
+            showCatalogTypeSuffix = showCatalogTypeSuffix,
+            focusedPosterBackdropExpandEnabled = focusedPosterBackdropExpandEnabled,
+            focusedPosterBackdropExpandDelaySeconds = focusedPosterBackdropExpandDelaySeconds,
+            focusedPosterBackdropTrailerEnabled = focusedPosterBackdropTrailerEnabled,
+            focusedPosterBackdropTrailerMuted = focusedPosterBackdropTrailerMuted,
+            descriptionAutoScrollEnabled = descriptionAutoScrollEnabled,
+            trailerPreviewUrls = trailerPreviewUrls,
+            trailerPreviewAudioUrls = trailerPreviewAudioUrls,
+            onRequestTrailerPreview = onRequestTrailerPreview,
+            onItemFocus = onItemFocus,
+            isItemWatched = isItemWatched,
+            onItemLongPress = onItemLongPress,
+            modifier = modifier,
+            enableRowFocusRestorer = enableRowFocusRestorer,
+            initialScrollIndex = initialScrollIndex,
+            focusedItemIndex = focusedItemIndex,
+            restorerFocusedIndex = restorerFocusedIndex,
+            focusResetToken = focusResetToken,
+            onItemFocused = onItemFocused,
+            rowFocusRequester = rowFocusRequester,
+            entryFocusRequester = entryFocusRequester,
+            upFocusRequester = upFocusRequester,
+            onNavigateLeftOnFirstItem = onNavigateLeftOnFirstItem,
+            onNavigateDown = onNavigateDown,
+            onNavigateUp = onNavigateUp,
+            allowOpenSidebar = allowOpenSidebar,
+            resetToStartNonce = resetToStartNonce,
+            listState = listState
+        )
+        return
+    }
     val catalogRowKey = remember(catalogRow) { catalogRow.stableKey() }
     val rowItemIdentities = remember(catalogRow.items) { catalogRow.stableItemKeys() }
 

@@ -6,12 +6,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.State
 import androidx.compose.foundation.lazy.grid.items
 import com.nuvio.tv.LocalContentFocusRequester
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
+import com.nuvio.tv.LocalOpenSidebar
+import com.nuvio.tv.LocalRequestUpdateBannerFocus
+
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +48,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import com.nuvio.tv.ui.util.asStable
 import com.nuvio.tv.ui.util.contentTextDirection
 import com.nuvio.tv.ui.util.dpadRepeatThrottle
@@ -87,7 +89,7 @@ import com.nuvio.tv.ui.components.LocalCardDepthStyle
 import com.nuvio.tv.ui.components.LocalLandscapePosterMode
 import com.nuvio.tv.ui.components.GridContinueWatchingSection
 import com.nuvio.tv.core.poster.withCustomPosterUrls
-import com.nuvio.tv.domain.model.ContinueWatchingCardStyle
+import com.nuvio.tv.core.poster.withHomeLandscapePosters
 import com.nuvio.tv.ui.components.HeroCarousel
 import com.nuvio.tv.ui.components.LoadingIndicator
 import com.nuvio.tv.ui.components.LocalStartupSplashEnabled
@@ -145,18 +147,20 @@ fun GridHomeContent(
     val activeCwRowKey = remember { mutableStateOf<String?>(null) }
     val cwPendingScrollToStart = remember { mutableIntStateOf(0) }
     val upcomingPendingScrollToStart = remember { mutableIntStateOf(0) }
-    BackHandler(enabled = contentHasFocus.value && run {
-        val key = activeCwRowKey.value ?: return@run false
-        val idx = if (key == "continue_watching") lastFocusedCwIndex.intValue else lastFocusedUpcomingIndex.intValue
-        idx > 0
-    }) {
-        val key = activeCwRowKey.value ?: return@BackHandler
-        if (key == "continue_watching") {
-            lastFocusedCwIndex.intValue = 0
-            cwPendingScrollToStart.intValue++
-        } else {
-            lastFocusedUpcomingIndex.intValue = 0
-            upcomingPendingScrollToStart.intValue++
+    HomeIsolatedReadScope {
+        BackHandler(enabled = contentHasFocus.value && run {
+            val key = activeCwRowKey.value ?: return@run false
+            val idx = if (key == "continue_watching") lastFocusedCwIndex.intValue else lastFocusedUpcomingIndex.intValue
+            idx > 0
+        }) {
+            val key = activeCwRowKey.value ?: return@BackHandler
+            if (key == "continue_watching") {
+                lastFocusedCwIndex.intValue = 0
+                cwPendingScrollToStart.intValue++
+            } else {
+                lastFocusedUpcomingIndex.intValue = 0
+                upcomingPendingScrollToStart.intValue++
+            }
         }
     }
 
@@ -196,12 +200,15 @@ fun GridHomeContent(
     val continueWatchingItems = remember(
         uiState.continueWatchingEnabled,
         uiState.continueWatchingItems,
+        uiState.catalogRows,
         uiState.customPosterUrlPattern,
         uiState.customPosterEnabledScreens,
     ) {
         if (uiState.continueWatchingEnabled) {
-            uiState.continueWatchingItems.withCustomPosterUrls(
-                com.nuvio.tv.core.poster.patternForScreen(uiState.customPosterUrlPattern, com.nuvio.tv.core.poster.CustomPosterScreen.CONTINUE_WATCHING, uiState.customPosterEnabledScreens)
+            uiState.continueWatchingItems.withHomeLandscapePosters(
+                catalogRows = uiState.catalogRows,
+                customPosterPattern = uiState.customPosterUrlPattern,
+                enabledScreens = uiState.customPosterEnabledScreens
             )
         } else {
             emptyList()
@@ -435,6 +442,31 @@ fun GridHomeContent(
             result
         }
 
+        val requestUpdateBannerFocus = LocalRequestUpdateBannerFocus.current
+        val openSidebar = LocalOpenSidebar.current
+        val isRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+        val firstColumnKeys = remember(trimmedPostItems, actualColumnsPerRow) {
+            computeGridFirstColumnKeys(trimmedPostItems, actualColumnsPerRow)
+        }
+        val sidebarTriggerModifier = remember(openSidebar, isRtl) {
+            if (openSidebar != null) {
+                val towardStartKey = if (isRtl) Key.DirectionRight else Key.DirectionLeft
+                Modifier.onPreviewKeyEvent { keyEvent ->
+                    if (keyEvent.type == KeyEventType.KeyDown &&
+                        keyEvent.key == towardStartKey &&
+                        keyEvent.nativeKeyEvent.repeatCount == 0
+                    ) {
+                        openSidebar()
+                        true
+                    } else {
+                        false
+                    }
+                }
+            } else {
+                Modifier
+            }
+        }
+
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Adaptive(minSize = gridColumnMinSize),
@@ -455,6 +487,15 @@ fun GridHomeContent(
                     val fromGrid = lastKey?.let { key -> focusRequesters[key] }
                     val fromHero = if (hasHero && lastKey == null) heroFocusRequester else null
                     fromCwRow ?: fromGrid ?: fromHero ?: FocusRequester.Default
+                }
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+                        val isAtTop = gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
+                        if (isAtTop && requestUpdateBannerFocus?.invoke() == true) {
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                    false
                 }
                 .dpadRepeatThrottle(),
             contentPadding = PaddingValues(
@@ -590,7 +631,9 @@ fun GridHomeContent(
                         cardStyle = uiState.continueWatchingCardStyle,
                         cornerRadius = posterCardStyle.cornerRadius,
                         posterCardWidth = posterCardStyle.width,
-                        posterCardHeight = posterCardStyle.height
+                        posterCardHeight = posterCardStyle.height,
+                        useExpandedBackdropArt = true,
+                        alwaysShowLandscapeClearlogo = uiState.alwaysShowLandscapeClearlogo
                     )
                 }
             }
@@ -614,11 +657,14 @@ fun GridHomeContent(
                         fullWidth = gridWidth,
                         items = remember(
                             uiState.upcomingItems,
+                            uiState.catalogRows,
                             uiState.customPosterUrlPattern,
                             uiState.customPosterEnabledScreens,
                         ) {
-                            uiState.upcomingItems.withCustomPosterUrls(
-                                com.nuvio.tv.core.poster.patternForScreen(uiState.customPosterUrlPattern, com.nuvio.tv.core.poster.CustomPosterScreen.CONTINUE_WATCHING, uiState.customPosterEnabledScreens)
+                            uiState.upcomingItems.withHomeLandscapePosters(
+                                catalogRows = uiState.catalogRows,
+                                customPosterPattern = uiState.customPosterUrlPattern,
+                                enabledScreens = uiState.customPosterEnabledScreens
                             )
                         },
                         title = stringResource(R.string.upcoming_section_title),
@@ -666,7 +712,9 @@ fun GridHomeContent(
                         cardStyle = uiState.continueWatchingCardStyle,
                         cornerRadius = posterCardStyle.cornerRadius,
                         posterCardWidth = posterCardStyle.width,
-                        posterCardHeight = posterCardStyle.height
+                        posterCardHeight = posterCardStyle.height,
+                        useExpandedBackdropArt = true,
+                        alwaysShowLandscapeClearlogo = uiState.alwaysShowLandscapeClearlogo
                     )
                 }
             }
@@ -758,6 +806,7 @@ fun GridHomeContent(
                         }
                         GridContentCard(
                             item = gridItem.item,
+                            modifier = if (itemKey in firstColumnKeys) sidebarTriggerModifier else Modifier,
                             focusRequester = focusRequester ?: focusRequesters.getOrPut(itemKey) { FocusRequester() },
                             posterCardStyle = posterCardStyle,
                             showLabel = uiState.posterLabelsEnabled,
@@ -809,6 +858,7 @@ fun GridHomeContent(
                         }
                         SeeAllGridCard(
                             posterCardStyle = posterCardStyle,
+                            modifier = if (itemKey in firstColumnKeys) sidebarTriggerModifier else Modifier,
                             focusRequester = focusRequester ?: focusRequesters.getOrPut(itemKey) { FocusRequester() },
                             onFocused = remember(itemKey) {
                                 {
@@ -837,6 +887,7 @@ fun GridHomeContent(
                             collectionTitle = gridItem.collectionTitle,
                             focusGlowEnabled = gridItem.focusGlowEnabled,
                             posterCardStyle = posterCardStyle,
+                            modifier = if (itemKey in firstColumnKeys) sidebarTriggerModifier else Modifier,
                             focusRequester = focusRequesters.getOrPut(itemKey) { FocusRequester() },
                             onFocused = remember(itemKey) { { lastFocusedGridItemKey.value = itemKey; activeCwRowKey.value = null } },
                             onClick = remember(gridItem.collectionId, gridItem.folder.id) {
@@ -874,11 +925,7 @@ private fun GridStickyHeader(
         }
     }
 
-    AnimatedVisibility(
-        visible = isScrolledPastHeroState.value && currentSectionName != null,
-        enter = fadeIn(),
-        exit = fadeOut()
-    ) {
+    if (isScrolledPastHeroState.value && currentSectionName != null) {
         StickyCategoryHeader(
             sectionName = currentSectionName ?: ""
         )
@@ -976,7 +1023,7 @@ private fun SeeAllGridCard(
             ),
             border = CardDefaults.border(
                 focusedBorder = Border(
-                    border = NuvioTheme.focusRing.border(posterCardStyle.focusedBorderWidth),
+                    border = NuvioTheme.posterFocusRing.border(posterCardStyle.focusedBorderWidth),
                     shape = seeAllCardShape
                 )
             ),
@@ -1041,6 +1088,10 @@ private fun GridCollectionFolderCard(
     val cardDepthStyle = LocalCardDepthStyle.current
     var isFocused by remember { mutableStateOf(false) }
     val activeImageUrl = collectionFolderCardImageUrl(folder, isFocused)
+    val posterFocusRing = com.nuvio.tv.ui.theme.rememberPosterFocusRingStyle(
+        imageUrl = activeImageUrl ?: folder.coverImageUrl,
+        isFocused = isFocused
+    )
     val coverRequest = rememberCollectionFolderCover(activeImageUrl)
     val loadedCover = remember(activeImageUrl) { mutableStateOf<Image?>(null) }
     val cardGlow = rememberArtworkBackedCardGlow(
@@ -1071,7 +1122,7 @@ private fun GridCollectionFolderCard(
         ),
         border = CardDefaults.border(
             focusedBorder = Border(
-                border = NuvioTheme.focusRing.border(posterCardStyle.focusedBorderWidth),
+                border = posterFocusRing.border(posterCardStyle.focusedBorderWidth),
                 shape = cardShape
             )
         ),
@@ -1114,11 +1165,7 @@ private fun GridCollectionFolderCard(
             val focusGifUrl = if (isFocused && folder.focusGifEnabled) folder.focusGifUrl else null
             if (!focusGifUrl.isNullOrBlank()) {
                 var gifLoaded by remember(focusGifUrl) { mutableStateOf(false) }
-                val gifAlpha by animateFloatAsState(
-                    targetValue = if (gifLoaded) 1f else 0f,
-                    animationSpec = tween(durationMillis = 200),
-                    label = "gifFadeIn"
-                )
+                val gifAlpha = if (gifLoaded) 1f else 0f
                 AsyncImage(
                     model = focusGifUrl,
                     contentDescription = null,
@@ -1196,4 +1243,31 @@ private fun buildSectionMapping(gridItems: List<GridItem>, indexOffset: Int = 0)
         }
     }
     return SectionMapping(mapping)
+}
+
+internal fun computeGridFirstColumnKeys(
+    items: List<Pair<GridItem, String>>,
+    columnsPerRow: Int
+): Set<String> {
+    val cols = columnsPerRow.coerceAtLeast(1)
+    val firstColKeys = HashSet<String>()
+    var indexInSection = 0
+    for ((item, key) in items) {
+        when (item) {
+            is GridItem.Hero,
+            is GridItem.SectionDivider,
+            is GridItem.CollectionHeader -> {
+                indexInSection = 0
+            }
+            is GridItem.Content,
+            is GridItem.SeeAll,
+            is GridItem.CollectionFolder -> {
+                if (indexInSection % cols == 0) {
+                    firstColKeys.add(key)
+                }
+                indexInSection++
+            }
+        }
+    }
+    return firstColKeys
 }

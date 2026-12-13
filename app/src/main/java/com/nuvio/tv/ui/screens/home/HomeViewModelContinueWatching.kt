@@ -1,7 +1,6 @@
 package com.nuvio.tv.ui.screens.home
 
 import android.os.SystemClock
-import android.util.Log
 import androidx.lifecycle.viewModelScope
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.core.tracking.RewatchRunPosition
@@ -18,7 +17,6 @@ import com.nuvio.tv.data.simkl.runningRewatchSessionsOf
 import com.nuvio.tv.domain.model.ContinueWatchingSortMode
 import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.Meta
-import com.nuvio.tv.domain.model.Video
 import com.nuvio.tv.domain.model.WatchProgress
 import com.nuvio.tv.domain.model.normalizeLanguageCode
 import com.nuvio.tv.domain.model.countryToLanguageCode
@@ -51,7 +49,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Collections
@@ -105,7 +102,8 @@ internal data class CwMetaSummary(
     val imdbRating: Float?,
     val language: String?,
     val country: String?,
-    val videos: List<CwVideoSummary>
+    val videos: List<CwVideoSummary>,
+    val landscapePoster: String? = null
 ) {
     fun watchableEpisodes(): List<CwVideoSummary> {
         val candidates = videos.filter { it.season != null && it.episode != null && (it.season ?: 0) > 0 }
@@ -185,6 +183,7 @@ private fun Meta.toCwSummary(): CwMetaSummary = CwMetaSummary(
     name = name,
     poster = poster,
     backdropUrl = backdropUrl,
+    landscapePoster = landscapePoster,
     logo = logo,
     description = description,
     genres = genres,
@@ -342,7 +341,7 @@ internal fun HomeViewModel.loadContinueWatchingPipeline() {
                 hasLoadedRemoteProgress = hasLoadedRemoteProgress,
                 rewatchRuns = rewatchRuns
             )
-        }.debounce(CW_PROGRESS_DEBOUNCE_MS).holdWhilePlayerOpen().collectLatest { snapshot ->
+        }.debounce { if (_initialCwResolved.value) CW_PROGRESS_DEBOUNCE_MS else 0L }.holdWhilePlayerOpen().collectLatest { snapshot ->
             cwLastCycleStartedAtMs = System.currentTimeMillis()
             val debug = CwDebugSession()
             val pipelineProfileId = profileManager.activeProfileId.value
@@ -521,7 +520,9 @@ internal fun HomeViewModel.loadContinueWatchingPipeline() {
                                     episodeImdbRating = cached?.takeIf { sameEpisode }?.episodeImdbRating,
                                     genres = cached?.genres ?: emptyList(),
                                     releaseInfo = cached?.releaseInfo,
-                                    contentLanguage = cached?.contentLanguage
+                                    contentLanguage = cached?.contentLanguage,
+                                    landscapePoster = cached?.landscapePoster
+                                        ?: findCatalogItemById(progress.contentId)?.landscapePoster.normalizeImageUrl()
                                 )
                             )
                         }
@@ -558,7 +559,9 @@ internal fun HomeViewModel.loadContinueWatchingPipeline() {
                                     episodeDescription = cached.episodeDescription,
                                     episodeImdbRating = cached.episodeImdbRating,
                                     genres = cached.genres,
-                                    releaseInfo = cached.releaseInfo
+                                    releaseInfo = cached.releaseInfo,
+                                    landscapePoster = cached.landscapePoster
+                                        ?: findCatalogItemById(cached.contentId)?.landscapePoster.normalizeImageUrl()
                                 )
                             )
                         }
@@ -626,7 +629,9 @@ internal fun HomeViewModel.loadContinueWatchingPipeline() {
                             seedSeason = cached.seedSeason,
                             seedEpisode = cached.seedEpisode,
                             contentLanguage = cached.contentLanguage
-                        )
+                        ),
+                        landscapePoster = cached.landscapePoster
+                            ?: findCatalogItemById(cached.contentId)?.landscapePoster.normalizeImageUrl()
                     )
                 }
                 // Keep the card of a series whose episode was just finished until its fresh
@@ -685,7 +690,8 @@ internal fun HomeViewModel.loadContinueWatchingPipeline() {
                                 com.nuvio.tv.data.local.CachedInProgressItem(
                                     contentId = item.progress.contentId, contentType = item.progress.contentType,
                                     name = item.progress.name, poster = item.progress.poster,
-                                    backdrop = item.progress.backdrop, logo = item.progress.logo,
+                                    backdrop = item.progress.backdrop, landscapePoster = item.landscapePoster,
+                                    logo = item.progress.logo,
                                     videoId = item.progress.videoId, season = item.progress.season,
                                     episode = item.progress.episode, episodeTitle = item.progress.episodeTitle,
                                     position = item.progress.position, duration = item.progress.duration,
@@ -1267,7 +1273,7 @@ internal fun HomeViewModel.loadContinueWatchingPipeline() {
                         val info = nu.info
                         com.nuvio.tv.data.local.CachedNextUpItem(
                             contentId = info.contentId, contentType = info.contentType, name = info.name,
-                            poster = info.poster, backdrop = info.backdrop, logo = info.logo,
+                            poster = info.poster, backdrop = info.backdrop, landscapePoster = nu.landscapePoster, logo = info.logo,
                             videoId = info.videoId, season = info.season, episode = info.episode,
                             episodeTitle = info.episodeTitle, episodeDescription = info.episodeDescription,
                             thumbnail = info.thumbnail?.takeIf { it !in brokenUrls },
@@ -1286,7 +1292,7 @@ internal fun HomeViewModel.loadContinueWatchingPipeline() {
                         val isSeries = p.contentType.let { it == "series" || it == "anime" || it == "tv" }
                         com.nuvio.tv.data.local.CachedInProgressItem(
                             contentId = p.contentId, contentType = p.contentType, name = p.name,
-                            poster = p.poster, backdrop = p.backdrop, logo = p.logo,
+                            poster = p.poster, backdrop = p.backdrop, landscapePoster = ip.landscapePoster, logo = p.logo,
                             videoId = p.videoId, season = p.season, episode = p.episode,
                             episodeTitle = p.episodeTitle, position = p.position, duration = p.duration,
                             lastWatched = p.lastWatched, progressPercent = p.progressPercent,
@@ -1440,42 +1446,6 @@ private fun choosePreferredNextUpSeed(items: List<WatchProgress>, nextUpFromFurt
                 )
             }
         )
-}
-
-private suspend fun HomeViewModel.resolveCurrentEpisodeDescription(
-    progress: WatchProgress,
-    meta: CwMetaSummary,
-    video: CwVideoSummary?,
-    debug: CwDebugSession? = null
-): String? {
-    if (isSeriesTypeCW(progress.contentType)) {
-        if (video != null) {
-            val season = video.season
-            val episode = video.episode
-            val episodeOverview = video.overview?.takeIf { it.isNotBlank() }
-            if (episodeOverview != null) return episodeOverview
-            if (season != null && episode != null && currentTmdbSettings.enabled) {
-                val tmdbId = resolveTmdbIdForNextUp(progress, meta, debug)
-                if (tmdbId != null) {
-                    val tmdbStartedAtMs = SystemClock.elapsedRealtime()
-                    val tmdbOverview = runCatching {
-                        tmdbMetadataService.fetchEpisodeEnrichment(
-                            tmdbId = tmdbId,
-                            seasonNumbers = listOf(season),
-                            language = currentTmdbSettings.language
-                        )[season to episode]?.overview
-                    }.getOrNull()
-                    debug?.recordTmdbCall(
-                        kind = "current-episode-description",
-                        elapsedMs = SystemClock.elapsedRealtime() - tmdbStartedAtMs,
-                        success = !tmdbOverview.isNullOrBlank()
-                    )
-                    if (!tmdbOverview.isNullOrBlank()) return tmdbOverview
-                }
-            }
-        }
-    }
-    return meta.description?.takeIf { it.isNotBlank() }
 }
 
 private fun resolveVideoForProgress(progress: WatchProgress, meta: CwMetaSummary): CwVideoSummary? {
@@ -2091,7 +2061,11 @@ private suspend fun HomeViewModel.buildNextUpItem(
         "built contentId=${progress.contentId} name=${progress.name} next=${nextUp.season}x${nextUp.episode} " +
             "videoId=${nextUp.videoId} lastWatched=${nextUp.lastWatched}"
     )
-    return ContinueWatchingItem.NextUp(info)
+    return ContinueWatchingItem.NextUp(
+        info = info,
+        landscapePoster = seedMeta?.landscapePoster.normalizeImageUrl()
+            ?: findCatalogItemById(progress.contentId)?.landscapePoster.normalizeImageUrl()
+    )
 }
 
 private suspend fun HomeViewModel.enrichInProgressItem(
@@ -2184,7 +2158,10 @@ private suspend fun HomeViewModel.enrichInProgressItem(
         contentLanguage = tmdbData?.contentLanguage
             ?: normalizeLanguageCode(meta.language)
             ?: countryToLanguageCode(meta.country)
-            ?: item.contentLanguage
+            ?: item.contentLanguage,
+        landscapePoster = meta.landscapePoster.normalizeImageUrl()
+            ?: findCatalogItemById(item.progress.contentId)?.landscapePoster.normalizeImageUrl()
+            ?: item.landscapePoster
     )
 }
 
@@ -2297,7 +2274,12 @@ private suspend fun HomeViewModel.enrichNextUpItem(
                 "released=${enrichedInfo.released} hasAired=${enrichedInfo.hasAired} title=${enrichedInfo.episodeTitle}"
         )
     }
-    item.copy(info = enrichedInfo)
+    item.copy(
+        info = enrichedInfo,
+        landscapePoster = meta.landscapePoster.normalizeImageUrl()
+            ?: findCatalogItemById(item.info.contentId)?.landscapePoster.normalizeImageUrl()
+            ?: item.landscapePoster
+    )
 }
 
 private suspend fun HomeViewModel.findNextUpEpisodeFromMetaSeed(
@@ -2816,6 +2798,7 @@ private fun HomeViewModel.persistLocalContinueWatchingMetadata(
                 name = info.name,
                 poster = info.poster,
                 backdrop = info.backdrop,
+                landscapePoster = nextUp.landscapePoster,
                 logo = info.logo,
                 videoId = info.videoId,
                 season = info.season,
@@ -2852,6 +2835,7 @@ private fun HomeViewModel.persistLocalContinueWatchingMetadata(
                 name = p.name,
                 poster = p.poster,
                 backdrop = p.backdrop,
+                landscapePoster = ip.landscapePoster,
                 logo = p.logo,
                 videoId = p.videoId,
                 season = p.season,
@@ -3310,22 +3294,6 @@ private suspend fun HomeViewModel.resolveTmdbIdForNextUp(
         elapsedMs = SystemClock.elapsedRealtime() - startedAtMs
     )
     return null
-}
-
-private fun shouldFetchNextUpTmdbFallback(
-    item: ContinueWatchingItem.NextUp,
-    meta: CwMetaSummary,
-    video: CwVideoSummary?
-): Boolean {
-    val hasName = !(item.info.name.isBlank() && meta.name.isNullOrBlank())
-    val hasPoster = item.info.poster != null || meta.poster.normalizeImageUrl() != null
-    val hasBackdrop = item.info.backdrop != null || meta.backdropUrl.normalizeImageUrl() != null
-    val hasLogo = item.info.logo != null || meta.logo.normalizeImageUrl() != null
-    val hasEpisodeTitle = item.info.episodeTitle != null || video?.title?.takeIf { it.isNotBlank() } != null
-    val hasEpisodeDescription = item.info.episodeDescription != null || video?.overview?.takeIf { it.isNotBlank() } != null
-    val hasThumbnail = item.info.thumbnail != null || video?.thumbnail.normalizeImageUrl() != null
-    val hasReleaseDate = item.info.released != null || video?.released?.trim()?.takeIf { it.isNotEmpty() } != null
-    return !(hasName && hasPoster && hasBackdrop && hasLogo && hasEpisodeTitle && hasEpisodeDescription && hasThumbnail && hasReleaseDate)
 }
 
 private fun resolveNextUpReleaseState(

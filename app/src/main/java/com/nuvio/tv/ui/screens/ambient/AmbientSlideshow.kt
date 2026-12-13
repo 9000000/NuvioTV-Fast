@@ -75,8 +75,25 @@ private class LoadedSlide(
 @Composable
 fun AmbientSlideshow(
     slides: List<AmbientSlide>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // [CUSTOM-HOOK: M10-AMBIENT-TRAILER] Start
+    displayMode: com.nuvio.tv.domain.model.AmbientDisplayMode = com.nuvio.tv.domain.model.AmbientDisplayMode.BACKDROP,
+    trailerAudioEnabled: Boolean = true,
+    allowTrailerPlayback: Boolean = true,
+    resolveTrailer: suspend (AmbientSlide) -> com.nuvio.tv.data.trailer.TrailerPlaybackSource? = { null }
 ) {
+    if (displayMode == com.nuvio.tv.domain.model.AmbientDisplayMode.TRAILER) {
+        AmbientTrailerSlideshow(
+            slides = slides,
+            modifier = modifier,
+            displayMode = displayMode,
+            trailerAudioEnabled = trailerAudioEnabled,
+            allowTrailerPlayback = allowTrailerPlayback,
+            resolveTrailer = resolveTrailer
+        )
+        return
+    }
+    // [CUSTOM-HOOK: M10-AMBIENT-TRAILER] End
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current

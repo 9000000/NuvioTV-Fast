@@ -9,7 +9,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -120,6 +119,7 @@ fun CommentsSection(
     canLoadMore: Boolean,
     error: String?,
     upFocusRequester: FocusRequester? = null,
+    downFocusRequester: FocusRequester? = null,
     entryFocusToken: Int = 0,
     onEntryFocusHandled: () -> Unit = {},
     onRetry: () -> Unit,
@@ -285,7 +285,7 @@ fun CommentsSection(
                     selected = commentsMode == CommentsMode.TITLE,
                     focusRequester = resolvedTitleModeFocusRequester,
                     upFocusRequester = upFocusRequester,
-                    downFocusRequester = commentsTargetFocusRequester,
+                    downFocusRequester = if (comments.isEmpty()) downFocusRequester else commentsTargetFocusRequester,
                     leftFocusRequester = if (isRtl) resolvedEpisodeModeFocusRequester else FocusRequester.Cancel,
                     rightFocusRequester = if (isRtl) FocusRequester.Cancel else resolvedEpisodeModeFocusRequester,
                     onClick = { onCommentsModeSelected(CommentsMode.TITLE) }
@@ -302,7 +302,7 @@ fun CommentsSection(
                     selected = commentsMode == CommentsMode.EPISODE,
                     focusRequester = resolvedEpisodeModeFocusRequester,
                     upFocusRequester = upFocusRequester,
-                    downFocusRequester = commentsTargetFocusRequester,
+                    downFocusRequester = if (comments.isEmpty()) downFocusRequester else commentsTargetFocusRequester,
                     leftFocusRequester = if (isRtl) FocusRequester.Cancel else resolvedTitleModeFocusRequester,
                     rightFocusRequester = if (isRtl) resolvedTitleModeFocusRequester else FocusRequester.Cancel,
                     onClick = {
@@ -373,9 +373,13 @@ fun CommentsSection(
                                 if (canToggleEpisodeComments) {
                                     Modifier.focusProperties {
                                         up = controlsFocusRequester
+                                        if (downFocusRequester != null) down = downFocusRequester
                                     }
                                 } else {
-                                    upFocusModifier
+                                    Modifier.focusProperties {
+                                        if (upFocusRequester != null) up = upFocusRequester
+                                        if (downFocusRequester != null) down = downFocusRequester
+                                    }
                                 }
                             ),
                         colors = ButtonDefaults.colors(
@@ -408,7 +412,16 @@ fun CommentsSection(
                             ) {
                                 lockCommentFocusId = true
                             }
-                            false
+                            if (
+                                downFocusRequester != null &&
+                                event.type == KeyEventType.KeyDown &&
+                                event.key == Key.DirectionDown
+                            ) {
+                                downFocusRequester.requestFocus()
+                                true
+                            } else {
+                                false
+                            }
                         }
                         .onFocusChanged { state ->
                             if (!state.hasFocus) lockCommentFocusId = false
@@ -1105,15 +1118,6 @@ private fun formatCommentTimestamp(createdAt: String?, updatedAt: String?): Stri
 
     val formatter = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault())
     return formatter.format(instant.atZone(ZoneId.systemDefault()))
-}
-
-private fun commentMaxLines(length: Int): Int = when {
-    length <= 160 -> 7
-    length <= 280 -> 10
-    length <= 420 -> 13
-    length <= 650 -> 17
-    length <= 900 -> 22
-    else -> 28
 }
 
 private fun selectedEpisodeLabel(video: Video): String {

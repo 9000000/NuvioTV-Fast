@@ -68,7 +68,7 @@ private data class HomePosterOptionsTarget(
     val addonBaseUrl: String
 )
 
-private const val HOME_STABLE_GATE_TIMEOUT_MS = 5_000L
+private const val HOME_STABLE_GATE_TIMEOUT_MS = 2_500L
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -117,12 +117,17 @@ fun HomeScreen(
         initialValue = false
     )
     val hasCatalogContent = uiState.catalogRows.any { it.items.isNotEmpty() }
-    val hasCollectionContent = uiState.homeRows.any { it is HomeRow.CollectionRow }
+    val hasCollectionContent = uiState.homeRows.any {
+        it is HomeRow.CollectionRow && it.collection.folders.isNotEmpty()
+    }
     val hasHeroContent = uiState.heroItems.isNotEmpty()
+    val hasVisibleHeroContent = uiState.heroSectionEnabled && hasHeroContent
+    val hasContinueWatchingContent = uiState.continueWatchingEnabled && uiState.continueWatchingItems.isNotEmpty()
     val modernPresentationReady =
         uiState.homeLayout != HomeLayout.MODERN ||
             modernPresentation.rows.list.isNotEmpty() ||
-            (uiState.heroSectionEnabled && hasHeroContent && !hasCatalogContent && !hasCollectionContent)
+            (hasVisibleHeroContent && !hasCatalogContent && !hasCollectionContent)
+    
     var showHomeContentWithAnimation by rememberSaveable { mutableStateOf(false) }
     var hasShownInitialHomeContent by rememberSaveable { mutableStateOf(false) }
     // Once we've shown stable home content, never go back to loading gate.
@@ -188,9 +193,10 @@ fun HomeScreen(
 
     LaunchedEffect(
         uiState.isLoading,
+        uiState.installedAddonsCount,
         hasCatalogContent,
         hasCollectionContent,
-        hasHeroContent,
+        hasVisibleHeroContent,
         initialCwResolved,
         modernPresentationReady
     ) {
@@ -205,8 +211,8 @@ fun HomeScreen(
             !uiState.isLoading &&
             initialCwResolved &&
             modernPresentationReady &&
-            // When addons are installed, require at least one catalog row.
-            (hasCatalogContent || uiState.installedAddonsCount == 0)
+            // When addons are installed, require at least one renderable catalog/collection/hero section.
+            (hasCatalogContent || hasCollectionContent || hasVisibleHeroContent || uiState.installedAddonsCount == 0)
         ) {
             Log.d("HomeGate", "RELEASE: catalogs=$hasCatalogContent cwResolved=$initialCwResolved cwItems=${uiState.continueWatchingItems.size} addons=${uiState.installedAddonsCount}")
             homeStableGateReleased = true
@@ -241,18 +247,25 @@ fun HomeScreen(
 
     val noAddonsError = stringResource(R.string.home_empty_no_sources_title)
     val noCatalogAddonsError = stringResource(R.string.home_error_no_catalog_addons)
-    val hasAnyContent = uiState.catalogRows.isNotEmpty() ||
-        (uiState.continueWatchingEnabled && uiState.continueWatchingItems.isNotEmpty()) ||
-        uiState.heroItems.isNotEmpty() ||
+    val hasAnyContent = hasCatalogContent ||
+        hasContinueWatchingContent ||
+        hasVisibleHeroContent ||
         hasCollectionContent
+    val isHomeContentRevealed = showHomeContentWithAnimation || hasShownInitialHomeContent
+    val showModernUnavailableFallback =
+        uiState.homeLayout == HomeLayout.MODERN &&
+            homeStableGateReleased &&
+            !uiState.isLoading &&
+            !modernPresentationReady
     val showStartupLoader = when {
         !uiState.layoutPreferencesReady -> true
         uiState.isLoading && !hasAnyContent -> true
         uiState.error == noAddonsError && uiState.catalogRows.isEmpty() -> !homeStableGateReleased
-        uiState.error == noCatalogAddonsError && uiState.catalogRows.isEmpty() && !hasCollectionContent && !hasHeroContent -> !homeStableGateReleased
+        uiState.error == noCatalogAddonsError && uiState.catalogRows.isEmpty() && !hasCollectionContent && !hasVisibleHeroContent -> !homeStableGateReleased
         uiState.error != null && uiState.catalogRows.isEmpty() -> false
         !uiState.isLoading && !hasAnyContent -> !homeStableGateReleased
-        else -> !homeStableGateReleased || !modernPresentationReady || !showHomeContentWithAnimation
+        showModernUnavailableFallback -> false
+        else -> !homeStableGateReleased || !modernPresentationReady || !isHomeContentRevealed
     }
 
     // Reports the home screen as fully drawn once it leaves the loading state so startup timing is measurable and post-launch work can be deferred.
@@ -299,7 +312,7 @@ fun HomeScreen(
                 }
             }
 
-            uiState.error == noCatalogAddonsError && uiState.catalogRows.isEmpty() && !hasCollectionContent && !hasHeroContent -> {
+            uiState.error == noCatalogAddonsError && uiState.catalogRows.isEmpty() && !hasCollectionContent && !hasVisibleHeroContent -> {
                 if (!homeStableGateReleased) {
                     Unit
                 } else {
@@ -342,6 +355,19 @@ fun HomeScreen(
                 }
             }
 
+            showModernUnavailableFallback -> {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = stringResource(R.string.web_no_catalogs),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = NuvioTheme.colors.TextSecondary
+                    )
+                }
+            }
+
             else -> {
                 // On first launch, wait for stable content before revealing home.
                 // Once released, never go back to loading (homeStableGateReleased is rememberSaveable).
@@ -358,17 +384,13 @@ fun HomeScreen(
                             showHomeContentWithAnimation = true
                         }
                     }
-                    LaunchedEffect(showHomeContentWithAnimation) {
-                        if (showHomeContentWithAnimation) {
+                    LaunchedEffect(isHomeContentRevealed) {
+                        if (isHomeContentRevealed) {
                             hasShownInitialHomeContent = true
                         }
                     }
-                    // Keep loading visible during the single-frame gap before animation starts.
-                    if (!showHomeContentWithAnimation) {
-                        Unit
-                    }
                     AnimatedVisibility(
-                        visible = showHomeContentWithAnimation,
+                        visible = isHomeContentRevealed,
                         enter = if (hasShownInitialHomeContent) {
                             EnterTransition.None
                         } else {
@@ -413,6 +435,7 @@ fun HomeScreen(
                             HomeLayout.MODERN -> ModernHomeRoute(
                                 viewModel = viewModel,
                                 uiState = uiState,
+                                modernPresentation = modernPresentation,
                                 onNavigateToDetail = onNavigateToDetailStable,
                                 onContinueWatchingClick = onContinueWatchingClickStable,
                                 onContinueWatchingStartFromBeginning = onContinueWatchingStartFromBeginningStable,
@@ -648,6 +671,7 @@ private fun GridHomeRoute(
 private fun ModernHomeRoute(
     viewModel: HomeViewModel,
     uiState: HomeUiState,
+    modernPresentation: ModernHomePresentationState,
     onNavigateToDetail: (String, String, String) -> Unit,
     onContinueWatchingClick: (ContinueWatchingItem) -> Unit,
     onContinueWatchingStartFromBeginning: (ContinueWatchingItem) -> Unit,
@@ -659,7 +683,6 @@ private fun ModernHomeRoute(
 ) {
     val focusState by viewModel.focusState.collectAsStateWithLifecycle()
     val scrollToTopTrigger by viewModel.scrollToTopTrigger.collectAsStateWithLifecycle()
-    val modernPresentation by viewModel.modernHomePresentation.collectAsStateWithLifecycle()
     // Passed down as State, not values: enrichment changes on most focus moves, and reading it
     // here recomposed all of the home content for each one.
     val enrichingItemId = viewModel.enrichingItemId.collectAsStateWithLifecycle()

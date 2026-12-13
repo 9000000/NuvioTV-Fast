@@ -78,13 +78,18 @@ import com.nuvio.tv.core.util.firstGraphemeOrNull
 @Composable
 fun CastSection(
     cast: List<MetaCastMember>,
-    listState: LazyListState,
+    listState: LazyListState? = null,
     modifier: Modifier = Modifier,
     title: String = "Cast",
     leadingCast: List<MetaCastMember> = emptyList(),
     upFocusRequester: FocusRequester? = null,
     downFocusRequester: FocusRequester? = null,
+    // [CUSTOM-HOOK: M12-Leanback]
+    onNavigateUp: (() -> Boolean)? = null,
+    onNavigateDown: (() -> Boolean)? = null,
     sectionFocusRequester: FocusRequester? = null,
+    entryFocusNonce: Int = 0,
+    onClearEntryFocus: () -> Unit = {},
     restorePersonId: Int? = null,
     restoreFocusToken: Int = 0,
     blockDefaultRestore: Boolean = false,
@@ -97,8 +102,37 @@ fun CastSection(
 ) {
     if (cast.isEmpty() && leadingCast.isEmpty()) return
 
+    // [CUSTOM-HOOK: M12-Leanback]
+    if (com.nuvio.tv.ui.fast.FastUiConfig.useNativeLeanbackDetailRows) {
+        LeanbackCastSection(
+            cast = cast,
+            listState = listState,
+            modifier = modifier,
+            title = title,
+            leadingCast = leadingCast,
+            upFocusRequester = upFocusRequester,
+            downFocusRequester = downFocusRequester,
+            onNavigateUp = onNavigateUp,
+            onNavigateDown = onNavigateDown,
+            sectionFocusRequester = sectionFocusRequester,
+            entryFocusNonce = entryFocusNonce,
+            onClearEntryFocus = onClearEntryFocus,
+            restorePersonId = restorePersonId,
+            restoreFocusToken = restoreFocusToken,
+            blockDefaultRestore = blockDefaultRestore,
+            lastFocusedPersonKey = lastFocusedPersonKey,
+            onLastFocusedPersonKeyChange = onLastFocusedPersonKeyChange,
+            onRestoreFocusHandled = onRestoreFocusHandled,
+            onCastMemberFocused = onCastMemberFocused,
+            onCastMemberClick = onCastMemberClick,
+            windowResetKey = windowResetKey
+        )
+        return
+    }
+
+    val resolvedListState = listState ?: androidx.compose.foundation.lazy.rememberLazyListState()
     val castIds = remember(leadingCast, cast) { castWindowIds(leadingCast, cast) }
-    listState.keepDetailRowWindow(
+    resolvedListState.keepDetailRowWindow(
         itemIds = castIds,
         lazyKeyAt = { index -> castLazyKeyAt(index, leadingCast, cast) },
         resetKey = windowResetKey
@@ -257,7 +291,7 @@ fun CastSection(
                     }
                 }
                 .focusGroup(),
-            state = listState,
+            state = resolvedListState,
             contentPadding = PaddingValues(horizontal = NuvioTheme.spacing.xxxl, vertical = 6.dp),
             horizontalArrangement = Arrangement.Start
         ) {

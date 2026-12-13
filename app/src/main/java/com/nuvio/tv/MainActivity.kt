@@ -53,6 +53,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -265,14 +266,18 @@ private data class MainUiPrefs(
     val modernSidebarEnabled: Boolean = false,
     val modernSidebarBlurPref: Boolean = false,
     val discoverLocation: DiscoverLocation? = null,
+    val startupTab: com.nuvio.tv.domain.model.StartupTab = com.nuvio.tv.domain.model.StartupTab.HOME,
     val hideCalendar: Boolean = false,
     val smoothBringIntoViewEnabled: Boolean = true,
     val fastHorizontalNavigationEnabled: Boolean = false,
     val composeHighlighterEnabled: Boolean = false,
     val settingsUiStyle: SettingsUiStyle = SettingsUiStyle.CLASSIC,
     val cardDepthStyle: CardDepthStyle = CardDepthStyle(),
+    val animationsEnabled: Boolean = true,
+    val posterBorderStyle: com.nuvio.tv.domain.model.PosterBorderStyle = com.nuvio.tv.domain.model.PosterBorderStyle.Default,
     val landscapePosterMode: Boolean = false,
-    val alwaysBackdropWithLogo: Boolean = false
+    val alwaysBackdropWithLogo: Boolean = false,
+    val gpuOffscreenCompositingEnabled: Boolean = false
 )
 
 @AndroidEntryPoint
@@ -283,6 +288,10 @@ open class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var layoutPreferenceDataStore: LayoutPreferenceDataStore
+
+    // [CUSTOM-HOOK: M17-CustomUiPrefs]
+    @Inject
+    lateinit var customUiPreferencesDataStore: com.nuvio.tv.data.local.custom.CustomUiPreferencesDataStore
 
     @Inject
     lateinit var experienceModeDataStore: ExperienceModeDataStore
@@ -364,6 +373,8 @@ open class MainActivity : ComponentActivity() {
 
     /** True until the first onResume after onCreate completes. */
     private var isFirstResumeAfterCreate = false
+    // [CUSTOM-HOOK: M13-Splash]
+    private var isAppReadyForDisplay = false
 
     @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
     override fun attachBaseContext(newBase: Context) {
@@ -385,7 +396,12 @@ open class MainActivity : ComponentActivity() {
 
     @OptIn(ExperimentalFoundationApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        // [CUSTOM-HOOK: M13-Splash]
+        val splashScreen = installSplashScreen()
+        splashScreen.setKeepOnScreenCondition { !isAppReadyForDisplay }
+        window?.decorView?.postDelayed({
+            isAppReadyForDisplay = true
+        }, 1500L)
         super.onCreate(savedInstanceState)
         isFirstResumeAfterCreate = true
         window?.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
@@ -527,6 +543,7 @@ open class MainActivity : ComponentActivity() {
                 startupSession,
                 themeDataStore,
                 layoutPreferenceDataStore,
+                customUiPreferencesDataStore,
                 experienceModeDataStore,
                 memberAccessRepository
             ) {
@@ -600,19 +617,35 @@ open class MainActivity : ComponentActivity() {
                     layoutPreferenceDataStore.alwaysShowLandscapeClearlogo
                 ) { landscape, backdropWithLogo -> landscape to backdropWithLogo }
 
+                // [CUSTOM-HOOK: M17-CustomUiPrefs] Combine isolated fork UI preferences
+                val customVisualPrefsFlow = combine(
+                    customUiPreferencesDataStore.startupTab,
+                    customUiPreferencesDataStore.animationsEnabled,
+                    customUiPreferencesDataStore.posterBorderStyle,
+                    customUiPreferencesDataStore.gpuOffscreenCompositingEnabled
+                ) { startupTab, animationsEnabled, posterBorderStyle, gpuOffscreen ->
+                    MainUiPrefs(
+                        startupTab = startupTab,
+                        animationsEnabled = animationsEnabled,
+                        posterBorderStyle = posterBorderStyle,
+                        gpuOffscreenCompositingEnabled = gpuOffscreen
+                    )
+                }
+
                 combine(
                     themeAndExperienceFlow,
                     layoutAndFeaturesFlow,
                     extraFeaturesFlow,
-                    layoutPreferenceDataStore.cardDepthStyle,
+                    combine(layoutPreferenceDataStore.cardDepthStyle, customVisualPrefsFlow, ::Pair),
                     landscapePrefsFlow
-                ) { themePrefs, layoutPrefs, extraPrefs, cardDepthStyle, (landscapePosterMode, alwaysBackdropWithLogo) ->
+                ) { themePrefs, layoutPrefs, extraPrefs, (cardDepthStyle, customVisualPrefs), (landscapePosterMode, alwaysBackdropWithLogo) ->
                     themePrefs.copy(
                         hasChosenLayout = layoutPrefs.hasChosenLayout,
                         sidebarCollapsed = layoutPrefs.sidebarCollapsed,
                         modernSidebarEnabled = layoutPrefs.modernSidebarEnabled,
                         modernSidebarBlurPref = layoutPrefs.modernSidebarBlurPref,
                         discoverLocation = layoutPrefs.discoverLocation,
+                        startupTab = customVisualPrefs.startupTab,
                         hideCalendar = layoutPrefs.hideCalendar,
                         addonSetupSkipped = extraPrefs.addonSetupSkipped,
                         smoothBringIntoViewEnabled = extraPrefs.smoothBringIntoViewEnabled,
@@ -620,8 +653,11 @@ open class MainActivity : ComponentActivity() {
                         composeHighlighterEnabled = extraPrefs.composeHighlighterEnabled,
                         settingsUiStyle = extraPrefs.settingsUiStyle,
                         cardDepthStyle = cardDepthStyle,
+                        animationsEnabled = customVisualPrefs.animationsEnabled,
+                        posterBorderStyle = customVisualPrefs.posterBorderStyle,
                         landscapePosterMode = landscapePosterMode,
-                        alwaysBackdropWithLogo = alwaysBackdropWithLogo
+                        alwaysBackdropWithLogo = alwaysBackdropWithLogo,
+                        gpuOffscreenCompositingEnabled = customVisualPrefs.gpuOffscreenCompositingEnabled
                     )
                 }
             }
@@ -642,7 +678,10 @@ open class MainActivity : ComponentActivity() {
                 appFont = mainUiPrefs.font,
                 amoledMode = mainUiPrefs.amoledMode,
                 amoledSurfacesMode = mainUiPrefs.amoledSurfacesMode,
-                settingsUiStyle = mainUiPrefs.settingsUiStyle
+                settingsUiStyle = mainUiPrefs.settingsUiStyle,
+                // [CUSTOM-HOOK: M17-Theme]
+                animationsEnabled = mainUiPrefs.animationsEnabled,
+                posterBorderStyle = mainUiPrefs.posterBorderStyle
             ) {
                 val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
                 val bringIntoViewSpec = if (mainUiPrefs.smoothBringIntoViewEnabled) {
@@ -659,6 +698,8 @@ open class MainActivity : ComponentActivity() {
                 }
                 val highlighterEnabled = BuildConfig.IS_DEBUG_BUILD && mainUiPrefs.composeHighlighterEnabled
                 com.nuvio.tv.ui.util.RecompositionHighlighterFlag.enabled = highlighterEnabled
+                // [CUSTOM-HOOK: M12-Leanback]
+                val sharedLeanbackPool = com.nuvio.tv.ui.leanback.pool.rememberSharedLeanbackPool()
                 val profileBgSelection = resolveProfileBackgroundSelection(
                     profile = activeProfile,
                     entitlements = mainUiPrefs.memberAccess.entitlements
@@ -671,12 +712,9 @@ open class MainActivity : ComponentActivity() {
                     context.getSharedPreferences("startup_splash", android.content.Context.MODE_PRIVATE)
                 }
                 val splashPreferencesReady = mainUiPrefs.hasChosenLayout != null && mainUiPrefs.experienceModeLoaded
-                val splashBackground = remember(
-                    profileBgSelection, profileBgCatalog, activeProfile, activeProfileId,
-                    focusedSplashColor, focusedSplashBgUrl, focusedSplashCacheKey,
-                    focusedSplashTheme, splashPreferencesReady, mainUiPrefs.theme
-                ) {
-                    val bgUrl = when (profileBgSelection) {
+                // [CUSTOM-HOOK: M13-Splash] Offload splashPrefs writes to Dispatchers.IO
+                val resolvedProfileBgUrl = remember(profileBgSelection, profileBgCatalog) {
+                    when (profileBgSelection) {
                         is ProfileBackgroundSelection.Custom -> profileBgSelection.url
                         is ProfileBackgroundSelection.Catalog -> {
                             profileBgCatalog.firstOrNull { it.id == profileBgSelection.id }
@@ -684,34 +722,49 @@ open class MainActivity : ComponentActivity() {
                         }
                         else -> null
                     }
+                }
+                LaunchedEffect(
+                    splashPreferencesReady,
+                    activeProfileId,
+                    activeProfile,
+                    profileBgSelection,
+                    resolvedProfileBgUrl,
+                    mainUiPrefs.theme
+                ) {
+                    if (!splashPreferencesReady) return@LaunchedEffect
                     val colorHex = activeProfile?.avatarColorHex
-                    // Only overwrite bg_url when we have a real value or when
-                    // we know the profile has no background at all.
-                    if (splashPreferencesReady && colorHex != null) {
-                        splashPrefs.edit().putString("color_$activeProfileId", colorHex).apply()
-                    }
-                    if (splashPreferencesReady && bgUrl != null) {
-                        splashPrefs.edit()
-                            .putString("bg_url_$activeProfileId", bgUrl)
-                            .apply()
-                    } else if (splashPreferencesReady && profileBgSelection == null && activeProfile != null) {
-                        splashPrefs.edit()
-                            .remove("bg_url_$activeProfileId")
-                            .apply()
-                    }
                     val activeTheme = mainUiPrefs.theme
-                    if (splashPreferencesReady && activeTheme != AppTheme.WHITE) {
-                        splashPrefs.edit().putString("theme_$activeProfileId", activeTheme.name).apply()
-                    } else if (splashPreferencesReady) {
-                        splashPrefs.edit().remove("theme_$activeProfileId").apply()
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val editor = splashPrefs.edit()
+                        if (colorHex != null) {
+                            editor.putString("color_$activeProfileId", colorHex)
+                        }
+                        if (resolvedProfileBgUrl != null) {
+                            editor.putString("bg_url_$activeProfileId", resolvedProfileBgUrl)
+                        } else if (profileBgSelection == null && activeProfile != null) {
+                            editor.remove("bg_url_$activeProfileId")
+                        }
+                        if (activeTheme != AppTheme.WHITE) {
+                            editor.putString("theme_$activeProfileId", activeTheme.name)
+                        } else {
+                            editor.remove("theme_$activeProfileId")
+                        }
+                        editor.apply()
                     }
-                    // Fall back to cached values only on cold start (no focused override)
+                }
+                val splashBackground = remember(
+                    profileBgSelection, profileBgCatalog, resolvedProfileBgUrl, activeProfile, activeProfileId,
+                    focusedSplashColor, focusedSplashBgUrl, focusedSplashCacheKey,
+                    focusedSplashTheme, splashPreferencesReady, mainUiPrefs.theme
+                ) {
+                    val colorHex = activeProfile?.avatarColorHex
+                    val activeTheme = mainUiPrefs.theme
                     val hasFocusedOverride = focusedSplashColor != null
                     val fallbackColor = if (colorHex == null && !hasFocusedOverride) splashPrefs.getString("color_$activeProfileId", null) else null
                     val fallbackBg = if (
-                        bgUrl == null && !hasFocusedOverride && (!splashPreferencesReady || profileBgSelection != null)
+                        resolvedProfileBgUrl == null && !hasFocusedOverride && (!splashPreferencesReady || profileBgSelection != null)
                     ) splashPrefs.getString("bg_url_$activeProfileId", null) else null
-                    val resolvedBgUrl = if (hasFocusedOverride) focusedSplashBgUrl else (bgUrl ?: fallbackBg)
+                    val resolvedBgUrl = if (hasFocusedOverride) focusedSplashBgUrl else (resolvedProfileBgUrl ?: fallbackBg)
                     val skipGradient = !hasFocusedOverride && resolvedBgUrl == null &&
                         profileBgSelection is ProfileBackgroundSelection.Catalog
                     // Resolve branded logo: focused theme (profile screen) > active theme > cached theme > default
@@ -748,7 +801,10 @@ open class MainActivity : ComponentActivity() {
                     com.nuvio.tv.core.player.LocalBackgroundTrailerController provides backgroundTrailerController,
                     LocalSplashBackground provides splashBackground,
                     LocalStartupLoadingState provides startupLoadingState,
-                    LocalStartupSplashEnabled provides startupSplashEnabled
+                    LocalStartupSplashEnabled provides startupSplashEnabled,
+                    // [CUSTOM-HOOK: M12-Leanback]
+                    com.nuvio.tv.ui.components.LocalGpuOffscreenCompositing provides mainUiPrefs.gpuOffscreenCompositingEnabled,
+                    com.nuvio.tv.ui.leanback.pool.LocalLeanbackRecycledViewPool provides sharedLeanbackPool
                 ) {
                 val transparentPlayerBackdrop = PlayerWindowBackdrop.isTransparentRequested
                 Surface(
@@ -770,6 +826,13 @@ open class MainActivity : ComponentActivity() {
                     var startupDestination = StartupDestination.Loading
                     val surfaceContentReady = hasSeenAuthQrOnFirstLaunch != null &&
                         authState !is AuthState.Loading
+
+                    // [CUSTOM-HOOK: M13-Splash]
+                    if (surfaceContentReady && !isAppReadyForDisplay) {
+                        androidx.compose.runtime.SideEffect {
+                            isAppReadyForDisplay = true
+                        }
+                    }
 
                     if (!surfaceContentReady) {
                         // Still loading auth state; nothing to show yet.
@@ -914,11 +977,23 @@ open class MainActivity : ComponentActivity() {
                     val modernSidebarEnabled = mainUiPrefs.modernSidebarEnabled
                     val modernSidebarBlurEnabled =
                         mainUiPrefs.modernSidebarBlurPref && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
-                    val hideBuiltInHeadersForFloatingPill = modernSidebarEnabled && !sidebarCollapsed
+                    val hideBuiltInHeadersForFloatingPill =
+                        (com.nuvio.tv.ui.fast.FastUiConfig.useNativeSidebar || modernSidebarEnabled) && !sidebarCollapsed
+
+                    // [CUSTOM-HOOK: M03-LiveTv] Decoupled drawer flag via FastShellHooks
+                    val showLiveTvInDrawer by remember { FastShellHooks.isLiveTvNavEnabledFlow() }.collectAsState()
 
                     val startDestination = when {
                         needsExperienceSelection -> Screen.ExperienceModeSelection.route
-                        layoutChosen -> Screen.Home.route
+                        layoutChosen -> when (mainUiPrefs.startupTab) {
+                            com.nuvio.tv.domain.model.StartupTab.LIVE_TV ->
+                                if (showLiveTvInDrawer) Screen.LiveTv.route else Screen.Home.route
+                            com.nuvio.tv.domain.model.StartupTab.DISCOVER ->
+                                if (discoverLocation == DiscoverLocation.IN_SIDEBAR) Screen.Discover.route else Screen.Home.route
+                            com.nuvio.tv.domain.model.StartupTab.SEARCH -> Screen.Search.route
+                            com.nuvio.tv.domain.model.StartupTab.LIBRARY -> Screen.Library.route
+                            com.nuvio.tv.domain.model.StartupTab.HOME -> Screen.Home.route
+                        }
                         else -> Screen.LayoutSelection.route
                     }
                     val navController = rememberNavController()
@@ -1129,9 +1204,13 @@ open class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    val rootRoutes = remember(discoverLocation, hideCalendar) {
+                    val rootRoutes = remember(discoverLocation, showLiveTvInDrawer, hideCalendar) {
                         buildSet {
                             add(Screen.Home.route)
+                            // [CUSTOM-HOOK: M03-LiveTv]
+                            if (showLiveTvInDrawer) {
+                                add(Screen.LiveTv.route)
+                            }
                             add(Screen.Search.route)
                             add(Screen.Library.route)
                             if (!hideCalendar) {
@@ -1150,6 +1229,8 @@ open class MainActivity : ComponentActivity() {
                     val strNavLibrary = stringResource(R.string.nav_library)
                     val strNavCalendar = stringResource(R.string.nav_calendar)
                     val strNavSettings = stringResource(R.string.nav_settings)
+                    // [CUSTOM-HOOK: M03-LiveTv]
+                    val strNavLiveTv = stringResource(R.string.nav_livetv)
                     val drawerItems = remember(
                         strNavHome,
                         strNavDiscover,
@@ -1157,6 +1238,8 @@ open class MainActivity : ComponentActivity() {
                         strNavLibrary,
                         strNavCalendar,
                         strNavSettings,
+                        strNavLiveTv,
+                        showLiveTvInDrawer,
                         discoverLocation,
                         hideCalendar
                     ) {
@@ -1174,6 +1257,16 @@ open class MainActivity : ComponentActivity() {
                                         route = Screen.Discover.route,
                                         label = strNavDiscover,
                                         icon = Icons.Default.Explore
+                                    )
+                                )
+                            }
+                            // [CUSTOM-HOOK: M03-LiveTv]
+                            if (showLiveTvInDrawer) {
+                                add(
+                                    DrawerItem(
+                                        route = Screen.LiveTv.route,
+                                        label = strNavLiveTv,
+                                        icon = Icons.Default.LiveTv
                                     )
                                 )
                             }
@@ -1242,6 +1335,24 @@ open class MainActivity : ComponentActivity() {
                         showBanner = updateState.showBanner && currentRoute?.startsWith("player/") != true
                     )
 
+                    // [CUSTOM-HOOK: M13-NativeSidebar]
+                    val contentFocusRequester = remember { FocusRequester() }
+                    val updateBannerActionFocusRequester = remember { FocusRequester() }
+                    val requestUpdateBannerFocus = remember(updateBannerState.showBanner) {
+                        if (updateBannerState.showBanner) {
+                            {
+                                runCatching {
+                                    updateBannerActionFocusRequester.requestFocus()
+                                    true
+                                }.getOrDefault(false)
+                            }
+                        } else null
+                    }
+
+                    CompositionLocalProvider(
+                        LocalRequestUpdateBannerFocus provides requestUpdateBannerFocus,
+                        LocalContentFocusRequester provides contentFocusRequester
+                    ) {
                     UpdateBannerHost(
                         state = updateBannerState,
                         onDismissBanner = updateViewModel::dismissBanner,
@@ -1266,7 +1377,30 @@ open class MainActivity : ComponentActivity() {
                         }
                         Box(modifier = Modifier.fillMaxSize()) {
                             CompositionLocalProvider(LocalNavViewModelStoreOwner provides navViewModelStoreOwner) {
-                                if (modernSidebarEnabled) {
+                                // [CUSTOM-HOOK: M13-NativeSidebar]
+                                if (com.nuvio.tv.ui.fast.FastUiConfig.useNativeSidebar) {
+                                    FastNativeSidebarScaffold(
+                                        contentFocusRequester = contentFocusRequester,
+                                        longPressBackHeld = longPressBackHeld,
+                                        navController = navController,
+                                        startDestination = startDestination,
+                                        currentRoute = currentRoute,
+                                        rootRoutes = rootRoutes,
+                                        drawerItems = drawerItems,
+                                        selectedDrawerRoute = selectedDrawerRoute,
+                                        selectedDrawerItem = selectedDrawerItem,
+                                        sidebarCollapsed = sidebarCollapsed,
+                                        modernSidebarBlurEnabled = mainUiPrefs.modernSidebarBlurPref,
+                                        hideBuiltInHeaders = hideBuiltInHeadersForFloatingPill,
+                                        activeProfileName = activeProfile?.name ?: "",
+                                        activeProfileColorHex = activeProfile?.avatarColorHex ?: "#1E88E5",
+                                        activeProfileAvatarImageUrl = activeProfileAvatarImageUrl,
+                                        showProfileSelector = profiles.size > 1,
+                                        onSwitchProfile = handleSwitchProfile,
+                                        onNavigate = { optimisticRoute = it },
+                                        onExitApp = handleExitApp
+                                    )
+                                } else if (modernSidebarEnabled) {
                                     ModernSidebarScaffold(
                                         longPressBackHeld = longPressBackHeld,
                                         navController = navController,
@@ -1324,9 +1458,17 @@ open class MainActivity : ComponentActivity() {
 
 
                             val isTrailerPlaying by trailerPlayerPool.isTrailerPlaying.collectAsState()
-                            LaunchedEffect(isTrailerPlaying) {
-                                if (!isTrailerPlaying) ambientIdleController.onInteraction()
+                            // [CUSTOM-HOOK: M14-Ambient]
+                            val isAmbientShowing by ambientIdleController.isShowing.collectAsState()
+                            LaunchedEffect(isTrailerPlaying, isAmbientShowing) {
+                                if (!isTrailerPlaying && !isAmbientShowing) {
+                                    ambientIdleController.onInteraction()
+                                }
                             }
+                            val isPlayerActive = currentRoute?.startsWith("player/") == true
+                            val isLiveTvActive = currentRoute == Screen.LiveTv.route ||
+                                currentRoute?.startsWith("${Screen.LiveTv.route}/") == true
+                            val rewatchPromptQuestion by rewatchConsentRepository.question.collectAsState()
                             /*
                              * The rewatch question belongs at the same layer as `NuvioNavHost`, above
                              * the screens and next to the other app wide overlays. Hanging it in
@@ -1337,12 +1479,15 @@ open class MainActivity : ComponentActivity() {
                             RewatchPromptOverlay(repository = rewatchConsentRepository)
                             AmbientModeHost(
                                 controller = ambientIdleController,
-                                allowed = currentRoute?.startsWith("player/") != true &&
+                                allowed = !isPlayerActive &&
+                                    !isLiveTvActive &&
                                     autoNextOverlay == null &&
-                                    !isTrailerPlaying,
+                                    rewatchPromptQuestion == null &&
+                                    (!isTrailerPlaying || isAmbientShowing),
                                 onShown = { trailerPlayerPool.stop() }
                             )
                         }
+                    }
                     }
                 } 
             } 
@@ -1354,47 +1499,34 @@ open class MainActivity : ComponentActivity() {
                             startupLoadingState.complete = true
                         }
                     }
-                    val showSplash = shouldShowStartupSplash(
-                        enabled = startupSplashEnabled,
-                        complete = startupLoadingState.complete,
-                        destination = startupDestination
-                    )
-                    val animatedSplashAlpha by animateFloatAsState(
-                        targetValue = if (showSplash) 1f else 0f,
-                        animationSpec = tween(if (showSplash) 0 else 400),
-                        label = "startupSplashAlpha"
-                    )
-                    val splashAlpha = if (showSplash) 1f else animatedSplashAlpha
-                    LaunchedEffect(splashAlpha, startupDestination) {
-                        if (splashAlpha == 0f && startupDestination != StartupDestination.ProfileSelection) {
+                    // [CUSTOM-HOOK: M13-Splash] Draw-phase isolated fade overlay
+                    FastStartupSplashOverlay(
+                        startupSplashEnabled = startupSplashEnabled,
+                        startupLoadingState = startupLoadingState,
+                        startupDestination = startupDestination,
+                        splashBackground = splashBackground,
+                        onClearFocusedOverride = {
                             focusedSplashColor = null
                             focusedSplashBgUrl = null
                             focusedSplashCacheKey = null
                             focusedSplashTheme = null
                         }
-                    }
-                    if (splashAlpha > 0f) {
-                        com.nuvio.tv.ui.components.StartupSplashScreen(
-                            profileColorHex = splashBackground.profileColorHex,
-                            profileBackgroundUrl = splashBackground.backgroundUrl,
-                            backgroundCacheKey = splashBackground.backgroundCacheKey,
-                            skipGradient = splashBackground.skipGradient,
-                            brandWordmarkRes = splashBackground.brandWordmarkRes,
-                            modifier = Modifier.graphicsLayer { alpha = splashAlpha }
-                        )
-                    }
+                    )
                     }
                 }
                 }
             }
         }
 
-        jankStats = JankStats.createAndTrack(window) { frameData ->
-            if (frameData.isJank) {
-                Log.w(
-                    "JankStats",
-                    "JANK: ${frameData.frameDurationUiNanos / 1_000_000}ms | states: ${frameData.states}"
-                )
+        // [CUSTOM-HOOK: M13-Perf] Debug-only JankStats
+        if (BuildConfig.IS_DEBUG_BUILD) {
+            jankStats = JankStats.createAndTrack(window) { frameData ->
+                if (frameData.isJank) {
+                    Log.w(
+                        "JankStats",
+                        "JANK: ${frameData.frameDurationUiNanos / 1_000_000}ms | states: ${frameData.states}"
+                    )
+                }
             }
         }
     }
@@ -1496,8 +1628,52 @@ open class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        // [CUSTOM-HOOK: M13-LeakFix]
+        if (externalPlaybackTracker.activityLauncher === externalPlayerLauncher) {
+            externalPlaybackTracker.activityLauncher = null
+        }
         super.onDestroy()
         PluginRuntimeHooks.onActivityDestroy()
+    }
+}
+
+@Composable
+private fun FastStartupSplashOverlay(
+    startupSplashEnabled: Boolean,
+    startupLoadingState: StartupLoadingState,
+    startupDestination: StartupDestination,
+    splashBackground: SplashBackground,
+    onClearFocusedOverride: () -> Unit
+) {
+    val showSplash = shouldShowStartupSplash(
+        enabled = startupSplashEnabled,
+        complete = startupLoadingState.complete,
+        destination = startupDestination
+    )
+    val animatedSplashAlphaState = animateFloatAsState(
+        targetValue = if (showSplash) 1f else 0f,
+        animationSpec = tween(if (showSplash) 0 else 400),
+        label = "startupSplashAlpha"
+    )
+    val isVisible by remember(showSplash) {
+        derivedStateOf { showSplash || animatedSplashAlphaState.value > 0f }
+    }
+    LaunchedEffect(isVisible, startupDestination) {
+        if (!isVisible && startupDestination != StartupDestination.ProfileSelection) {
+            onClearFocusedOverride()
+        }
+    }
+    if (isVisible) {
+        com.nuvio.tv.ui.components.StartupSplashScreen(
+            profileColorHex = splashBackground.profileColorHex,
+            profileBackgroundUrl = splashBackground.backgroundUrl,
+            backgroundCacheKey = splashBackground.backgroundCacheKey,
+            skipGradient = splashBackground.skipGradient,
+            brandWordmarkRes = splashBackground.brandWordmarkRes,
+            modifier = Modifier.graphicsLayer {
+                alpha = if (showSplash) 1f else animatedSplashAlphaState.value
+            }
+        )
     }
 }
 
@@ -2373,12 +2549,13 @@ private fun ModernSidebarScaffold(
 }
 
 @Composable
-private fun CollapsedSidebarPill(
+internal fun CollapsedSidebarPill(
     label: String,
     iconRes: Int?,
     icon: ImageVector?,
     iconOnly: Boolean,
     blurEnabled: Boolean,
+    translucent: Boolean = blurEnabled,
     hazeState: HazeState? = null,
     modifier: Modifier = Modifier,
     onExpand: () -> Unit
@@ -2389,8 +2566,8 @@ private fun CollapsedSidebarPill(
     val bgCard = colors.BackgroundCard
     val borderBase = colors.Border
     val mediaColors = colors.media
-    val pillBackgroundBrush = remember(blurEnabled) {
-        val alpha = if (blurEnabled) 0.65f else 0.96f
+    val pillBackgroundBrush = remember(translucent) {
+        val alpha = if (translucent) 0.70f else 0.96f
         Brush.verticalGradient(listOf(
             Color(0xFF1C1C1E).copy(alpha = alpha),
             Color(0xFF1C1C1E).copy(alpha = alpha)
@@ -2476,11 +2653,15 @@ private fun CollapsedSidebarPill(
     }
 }
 
-private fun navigateToDrawerRoute(
+internal fun navigateToDrawerRoute(
     navController: NavHostController,
     currentRoute: String?,
     targetRoute: String
 ) {
+    // [CUSTOM-HOOK: M03-LiveTv]
+    if (targetRoute == Screen.LiveTv.route) {
+        FastShellHooks.onLiveTvDrawerClick()
+    }
     if (currentRoute == targetRoute) {
         if (targetRoute == Screen.Home.route) {
             // Scroll Home to top by clearing saved focus/scroll state on the ViewModel.
@@ -2508,7 +2689,7 @@ private fun navigateToDrawerRoute(
     }
 }
 
-private fun isBlockedContentKey(key: Key): Boolean {
+internal fun isBlockedContentKey(key: Key): Boolean {
     return key == Key.DirectionUp ||
         key == Key.DirectionDown ||
         key == Key.DirectionLeft ||

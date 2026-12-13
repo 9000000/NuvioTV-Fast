@@ -161,56 +161,76 @@ private fun PlaybackNavHost(
         navController = navController,
         startDestination = startDestination,
         enterTransition = {
-            val from = initialState.destination.route.orEmpty()
-            val to = targetState.destination.route.orEmpty()
-            val isAutoPlayNav = targetState.arguments
-                ?.getString("autoPlayNav")
-                ?.toBooleanStrictOrNull() == true
-            if (isStreamToPlayer(from, to) && isAutoPlayNav) {
+            // [CUSTOM-HOOK: M17-Animations]
+            if (!NuvioMotion.animationsEnabled) {
                 EnterTransition.None
             } else {
-                fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.medium))
+                val from = initialState.destination.route.orEmpty()
+                val to = targetState.destination.route.orEmpty()
+                val isAutoPlayNav = targetState.arguments
+                    ?.getString("autoPlayNav")
+                    ?.toBooleanStrictOrNull() == true
+                if (isStreamToPlayer(from, to) && isAutoPlayNav) {
+                    EnterTransition.None
+                } else {
+                    fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.fast))
+                }
             }
         },
         exitTransition = {
-            val from = initialState.destination.route.orEmpty()
-            val to = targetState.destination.route.orEmpty()
-            val isAutoPlayNav = targetState.arguments
-                ?.getString("autoPlayNav")
-                ?.toBooleanStrictOrNull() == true
-            if (isStreamToPlayer(from, to) && isAutoPlayNav) {
+            if (!NuvioMotion.animationsEnabled) {
                 ExitTransition.None
             } else if (isLeavingFramedHeroTrailer()) {
                 fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.medium), targetAlpha = 1f)
             } else {
-                fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.medium))
+                val from = initialState.destination.route.orEmpty()
+                val to = targetState.destination.route.orEmpty()
+                val isAutoPlayNav = targetState.arguments
+                    ?.getString("autoPlayNav")
+                    ?.toBooleanStrictOrNull() == true
+                if (isStreamToPlayer(from, to) && isAutoPlayNav) {
+                    ExitTransition.None
+                } else {
+                    fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.fast))
+                }
             }
         },
         popEnterTransition = {
-            val from = initialState.destination.route.orEmpty()
-            val to = targetState.destination.route.orEmpty()
-            val isAutoPlayNav = initialState.arguments
-                ?.getString("autoPlayNav")
-                ?.toBooleanStrictOrNull() == true
-            if (isPlayerToStream(from, to) && isAutoPlayNav) {
+            if (!NuvioMotion.animationsEnabled) {
                 EnterTransition.None
             } else {
-                fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.medium))
+                val from = initialState.destination.route.orEmpty()
+                val to = targetState.destination.route.orEmpty()
+                val isAutoPlayNav = initialState.arguments
+                    ?.getString("autoPlayNav")
+                    ?.toBooleanStrictOrNull() == true
+                if (isPlayerToStream(from, to) && isAutoPlayNav) {
+                    EnterTransition.None
+                } else {
+                    fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.fast))
+                }
             }
         },
         popExitTransition = {
-            val from = initialState.destination.route.orEmpty()
-            val to = targetState.destination.route.orEmpty()
-            val isAutoPlayNav = initialState.arguments
-                ?.getString("autoPlayNav")
-                ?.toBooleanStrictOrNull() == true
-            if (isPlayerToStream(from, to) && isAutoPlayNav) {
+            if (!NuvioMotion.animationsEnabled) {
                 ExitTransition.None
             } else {
-                fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.medium))
+                val from = initialState.destination.route.orEmpty()
+                val to = targetState.destination.route.orEmpty()
+                val isAutoPlayNav = initialState.arguments
+                    ?.getString("autoPlayNav")
+                    ?.toBooleanStrictOrNull() == true
+                if (isPlayerToStream(from, to) && isAutoPlayNav) {
+                    ExitTransition.None
+                } else {
+                    fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.fast))
+                }
             }
         }
     ) {
+        // [CUSTOM-HOOK: M13-CustomNavGraph]
+        com.nuvio.tv.FastShellHooks.registerCustomNavRoutes(this, navController)
+
         composable(Screen.ExperienceModeSelection.route) {
             ExperienceModeSelectionScreen(
                 onContinue = { mode ->
@@ -902,6 +922,22 @@ private fun PlaybackNavHost(
                     nullable = true
                     defaultValue = null
                 },
+                // [CUSTOM-HOOK: M04-TorrServer]
+                navArgument("infoHash") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("fileIdx") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("sources") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
                 navArgument("contentLanguage") {
                     type = NavType.StringType
                     nullable = true
@@ -918,6 +954,17 @@ private fun PlaybackNavHost(
                     defaultValue = null
                 },
                 navArgument("profileId") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                // [CUSTOM-HOOK: M03-LiveTv]
+                navArgument("drmType") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("drmKey") {
                     type = NavType.StringType
                     nullable = true
                     defaultValue = null

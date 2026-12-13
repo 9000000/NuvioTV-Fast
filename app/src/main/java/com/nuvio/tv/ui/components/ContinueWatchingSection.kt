@@ -156,7 +156,10 @@ fun ContinueWatchingSection(
     imageHeight: Dp = 162.dp,
     cardStyle: ContinueWatchingCardStyle = ContinueWatchingCardStyle.CARD,
     cornerRadius: Dp = NuvioTheme.radii.md,
-    posterTitleOverride: TextStyle? = null
+    posterTitleOverride: TextStyle? = null,
+    // [CUSTOM-HOOK: M05-CW-EXPANDED]
+    useExpandedBackdropArt: Boolean = false,
+    alwaysShowLandscapeClearlogo: Boolean = LocalAlwaysBackdropWithLogo.current
 ) {
     if (items.isEmpty()) return
 
@@ -274,6 +277,8 @@ fun ContinueWatchingSection(
                     cornerRadius = cornerRadius,
                     isFocused = isCardFocused,
                     posterTitleOverride = posterTitleOverride,
+                    useExpandedBackdropArt = useExpandedBackdropArt,
+                    alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
                     modifier = Modifier
                         .onFocusChanged { focusState ->
                             isCardFocused = focusState.isFocused
@@ -457,8 +462,25 @@ fun ContinueWatchingCard(
     isFocused: Boolean = false,
     cornerRadius: Dp = NuvioTheme.radii.md,
     posterTitleOverride: TextStyle? = null,
-    showAiredBadge: Boolean = true
+    showAiredBadge: Boolean = true,
+    // [CUSTOM-HOOK: M05-CW-EXPANDED]
+    useExpandedBackdropArt: Boolean = false,
+    alwaysShowLandscapeClearlogo: Boolean = LocalAlwaysBackdropWithLogo.current
 ) {
+    if (useExpandedBackdropArt && com.nuvio.tv.ui.fast.FastUiConfig.useExpandedContinueWatchingCards) {
+        FastExpandedContinueWatchingCard(
+            item = item,
+            onClick = onClick,
+            onLongPress = onLongPress,
+            modifier = modifier,
+            cardWidth = cardWidth,
+            imageHeight = imageHeight,
+            isFocused = isFocused,
+            cornerRadius = cornerRadius,
+            alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo
+        )
+        return
+    }
     val isPosterStyle = cardStyle == ContinueWatchingCardStyle.POSTER
     val isWideStyle = cardStyle == ContinueWatchingCardStyle.WIDE
     val effectiveEpisodeThumbnails =

@@ -31,6 +31,7 @@ data class HomeUiState(
     val alwaysShowLandscapeClearlogo: Boolean = false,
     val heroDescriptionAutoScrollEnabled: Boolean = false,
     val modernHeroFullScreenBackdropEnabled: Boolean = false,
+    val modernSingleRowEnabled: Boolean = false,
     val homeImdbRatingsVisibility: HomeImdbRatingsVisibility = HomeImdbRatingsVisibility.SHOW_ALL,
     val detailImdbRatingsVisibility: DetailImdbRatingsVisibility = DetailImdbRatingsVisibility.SHOW_ALL,
     val heroItems: List<MetaPreview> = emptyList(),
@@ -95,6 +96,7 @@ sealed class ContinueWatchingItem {
         val contentLanguage: String? = null,
         override val shufflePlayback: Boolean = false,
         val originalPoster: String? = null,
+        val landscapePoster: String? = null,
         val customLandscapePoster: String? = null,
         val mdbListRatings: com.nuvio.tv.domain.model.MDBListRatings? = null
     ) : ContinueWatchingItem()
@@ -104,6 +106,7 @@ sealed class ContinueWatchingItem {
         val info: NextUpInfo,
         override val shufflePlayback: Boolean = false,
         val originalPoster: String? = null,
+        val landscapePoster: String? = null,
         val customLandscapePoster: String? = null
     ) : ContinueWatchingItem()
 }
@@ -113,6 +116,37 @@ val ContinueWatchingItem.shuffleFocusKey: String?
         is ContinueWatchingItem.InProgress -> "cw_shuffle_${progress.contentId}"
         is ContinueWatchingItem.NextUp -> "cw_shuffle_${info.contentId}"
     }
+
+internal val ContinueWatchingItem.logoUrl: String?
+    get() = when (this) {
+        is ContinueWatchingItem.InProgress -> progress.logo
+        is ContinueWatchingItem.NextUp -> info.logo
+    }?.trim()?.takeIf { it.isNotEmpty() }
+
+internal fun ContinueWatchingItem.resolveExpandedBackdropArtwork(
+    alwaysShowLandscapeClearlogo: Boolean,
+    brokenUrls: Set<String> = emptySet()
+): com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec.ExpandedArtworkResolution {
+    fun usable(url: String?): String? = url?.trim()?.takeIf { it.isNotEmpty() && it !in brokenUrls }
+    return when (this) {
+        is ContinueWatchingItem.InProgress -> com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec.resolveExpandedBackdropArtwork(
+            posterUrl = usable(progress.poster),
+            backdropUrl = usable(progress.backdrop),
+            landscapePosterUrl = usable(customLandscapePoster ?: landscapePoster),
+            rawPosterFallbackUrl = usable(originalPoster),
+            alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
+            isLandscape = false
+        )
+        is ContinueWatchingItem.NextUp -> com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec.resolveExpandedBackdropArtwork(
+            posterUrl = usable(info.poster),
+            backdropUrl = usable(info.backdrop),
+            landscapePosterUrl = usable(customLandscapePoster ?: landscapePoster),
+            rawPosterFallbackUrl = usable(originalPoster),
+            alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo,
+            isLandscape = false
+        )
+    }
+}
 
 fun ContinueWatchingClickAction.opensDetails(item: ContinueWatchingItem): Boolean = when (this) {
     ContinueWatchingClickAction.STREAM -> false

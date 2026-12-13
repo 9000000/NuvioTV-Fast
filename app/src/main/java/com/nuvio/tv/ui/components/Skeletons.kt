@@ -540,20 +540,10 @@ private fun ShimmerPill(
 
 @Composable
 fun rememberShimmerBrush(backdropAware: Boolean = false): Brush {
-    val shimmerColors = skeletonShimmerColors(backdropAware)
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val translate by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1000f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = LinearEasing)
-        ),
-        label = "shimmer_translate"
-    )
-
-    return Brush.linearGradient(
-        colors = shimmerColors,
-        start = Offset(translate - 1000f, 0f),
-        end = Offset(translate, 0f)
-    )
+    val color = if (backdropAware) {
+        NuvioTheme.colors.TextPrimary.copy(alpha = 0.08f)
+    } else {
+        NuvioTheme.colors.SurfaceVariant.copy(alpha = 0.40f)
+    }
+    return remember(color) { androidx.compose.ui.graphics.SolidColor(color) }
 }

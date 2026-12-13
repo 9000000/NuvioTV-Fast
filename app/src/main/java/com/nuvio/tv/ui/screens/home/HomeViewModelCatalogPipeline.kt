@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.PLACEHOLDER_IMAGE_URL
@@ -46,9 +47,10 @@ private data class CatalogUpdateResult(
 @OptIn(FlowPreview::class)
 internal fun HomeViewModel.observeCollectionsPipeline() {
     viewModelScope.launch {
+        var isInitial = true
         collectionsDataStore.collections
             .distinctUntilChanged()
-            .debounce(300)
+            .debounce { if (isInitial) { isInitial = false; 0L } else 300L }
             .collectLatest { collections ->
                 // Deduplicate by collection ID (keep last occurrence) to prevent
                 // duplicate LazyColumn keys when users import overlapping collections.
@@ -158,7 +160,7 @@ internal suspend fun HomeViewModel.loadAllCatalogsPipeline(
     // sources are still unknown when the first catalogs publish, and the hero
     // falls back to whichever catalog answered first. Read them before loading
     // so the hero only ever renders its own sources.
-    currentHeroCatalogKeys = layoutPreferenceDataStore.heroCatalogSelections.first()
+    currentHeroCatalogKeys = layoutPreferenceDataStore.heroCatalogSelections.firstOrNull() ?: emptyList()
 
     activeCatalogLoadSignature = signature
     catalogsLoadInProgress = true
@@ -166,6 +168,7 @@ internal suspend fun HomeViewModel.loadAllCatalogsPipeline(
     lastHomeCatalogRefreshAtMs = android.os.SystemClock.elapsedRealtime()
     catalogLoadGeneration += 1
     val generation = catalogLoadGeneration
+    dripLazyCatalogJob?.cancel()
     cancelInFlightCatalogLoads()
 
     // On reload (not first load), keep existing UI data visible while new
@@ -184,6 +187,7 @@ internal suspend fun HomeViewModel.loadAllCatalogsPipeline(
     reconcilePosterStatusObserversPipeline(emptyList())
     _fullCatalogRows.value = emptyList()
     hasRenderedFirstCatalog = false
+    pendingCatalogUpdateDirty = false
     trailerPreviewLoadingIds.clear()
     trailerPreviewNegativeCache.clear()
     trailerPreviewUrlsState.clear()
@@ -357,6 +361,10 @@ internal suspend fun HomeViewModel.loadAllCatalogsPipeline(
         eagerCatalogs.forEach { (addon, catalog) ->
             loadCatalogPipeline(addon, catalog, generation)
         }
+        if (eagerCatalogs.isEmpty()) {
+            catalogsLoadInProgress = false
+            scheduleBackgroundDripLazyCatalogs(generation)
+        }
 
         // Immediately schedule an update so placeholder rows appear in the UI
         // while catalogs are still loading.
@@ -429,7 +437,8 @@ internal fun HomeViewModel.loadCatalogPipeline(
     /** True only for the ON_RESUME refresh, where a row already on screen must be merged into. */
     isRefresh: Boolean = false,
     requestedByUser: Boolean = false,
-    forceReplace: Boolean = false
+    forceReplace: Boolean = false,
+    isLazyLoad: Boolean = false
 ) {
     val loadJob = viewModelScope.launch {
         var hasCountedCompletion = false
@@ -469,7 +478,8 @@ internal fun HomeViewModel.loadCatalogPipeline(
                         synchronized(catalogStateLock) {
                             placeholderDescriptors.removeAll { it.catalogKey == key }
                         }
-                        if (!hasCountedCompletion) {
+                        val countedThisCompletion = !hasCountedCompletion
+                        if (countedThisCompletion) {
                             pendingCatalogLoads = (pendingCatalogLoads - 1).coerceAtLeast(0)
                             hasCountedCompletion = true
                         }
@@ -480,19 +490,12 @@ internal fun HomeViewModel.loadCatalogPipeline(
                         if (pendingCatalogLoads == 0) {
                             catalogsLoadInProgress = false
                         }
-                        // Batch updates: only trigger a UI rebuild when all
-                        // eager catalogs have completed, or let the debounce
-                        // in scheduleUpdateCatalogRows coalesce intermediate
-                        // arrivals.  When pending == 0 we always flush.
-                        if (pendingCatalogLoads == 0) {
-                            scheduleUpdateCatalogRows()
-                        } else if (!hasRenderedFirstCatalog) {
-                            // First content arriving — show it quickly so the
-                            // user sees something beyond placeholders.
-                            scheduleUpdateCatalogRows()
+                        // Flush progressively via coalesced window so completed eager/lazy rows
+                        // appear without waiting on the slowest sibling addon.
+                        scheduleUpdateCatalogRows()
+                        if (countedThisCompletion && !isLazyLoad && !isRefresh && pendingCatalogLoads == 0) {
+                            scheduleBackgroundDripLazyCatalogs(generation)
                         }
-                        // Otherwise, let the next completion or the final
-                        // pendingCatalogLoads==0 trigger the update.
                     }
                     is NetworkResult.Error -> {
                         val errorKey = catalogKey(
@@ -504,7 +507,8 @@ internal fun HomeViewModel.loadCatalogPipeline(
                         synchronized(catalogStateLock) {
                             placeholderDescriptors.removeAll { it.catalogKey == errorKey }
                         }
-                        if (!hasCountedCompletion) {
+                        val countedThisCompletion = !hasCountedCompletion
+                        if (countedThisCompletion) {
                             pendingCatalogLoads = (pendingCatalogLoads - 1).coerceAtLeast(0)
                             hasCountedCompletion = true
                         }
@@ -515,9 +519,9 @@ internal fun HomeViewModel.loadCatalogPipeline(
                         if (pendingCatalogLoads == 0) {
                             catalogsLoadInProgress = false
                         }
-                        // Same batching logic as success path.
-                        if (pendingCatalogLoads == 0 || !hasRenderedFirstCatalog) {
-                            scheduleUpdateCatalogRows()
+                        scheduleUpdateCatalogRows()
+                        if (countedThisCompletion && !isLazyLoad && !isRefresh && pendingCatalogLoads == 0) {
+                            scheduleBackgroundDripLazyCatalogs(generation)
                         }
                     }
                     NetworkResult.Loading -> {
@@ -528,6 +532,61 @@ internal fun HomeViewModel.loadCatalogPipeline(
         }
     }
     registerCatalogLoadJob(loadJob)
+}
+
+/**
+ * Progressively preloads a bounded window of unrequested lazy rows just below the fold
+ * after the eager wave settles, stepping back when open-file pressure is high.
+ */
+internal fun HomeViewModel.scheduleBackgroundDripLazyCatalogs(
+    generation: Long,
+    initialDelayMs: Long = 200L,
+    batchDelayMs: Long = 100L
+) {
+    dripLazyCatalogJob?.cancel()
+    dripLazyCatalogJob = viewModelScope.launch {
+        if (initialDelayMs > 0L) {
+            delay(initialDelayMs)
+        }
+        if (generation != catalogLoadGeneration) return@launch
+        if (isOpenFilesHighCheck()) {
+            Log.d(HomeViewModel.TAG, "Skipping background drip-load due to high open file count")
+            return@launch
+        }
+
+        val maxWindow = imageLoadingProfile.eagerCatalogRows + imageLoadingProfile.dripAheadRows
+        val orderedCatalogKeys = snapshotCatalogState().first
+            .asSequence()
+            .filterNot { it.startsWith("collection_") }
+            .take(maxWindow)
+            .toList()
+
+        val keysToDrip = synchronized(catalogStateLock) {
+            orderedCatalogKeys.filter { key ->
+                key !in lazyLoadRequestedKeys &&
+                    catalogsMap[key] == null &&
+                    pendingLazyCatalogs.containsKey(key)
+            }
+        }.take(imageLoadingProfile.dripAheadRows)
+
+        if (keysToDrip.isEmpty()) return@launch
+
+        val batchSize = if (imageLoadingProfile.isLowRam) 2 else 3
+        val batches = keysToDrip.chunked(batchSize)
+        batches.forEachIndexed { batchIndex, batch ->
+            if (generation != catalogLoadGeneration) return@launch
+            if (isOpenFilesHighCheck()) {
+                Log.d(HomeViewModel.TAG, "Stopping background drip-load due to high open file count")
+                return@launch
+            }
+            batch.forEach { key ->
+                requestLazyCatalogLoad(key)
+            }
+            if (batchIndex < batches.lastIndex && batchDelayMs > 0L) {
+                delay(batchDelayMs)
+            }
+        }
+    }
 }
 
 internal fun HomeViewModel.loadMoreCatalogItemsPipeline(catalogId: String, addonId: String, type: String) {
@@ -894,7 +953,15 @@ internal suspend fun HomeViewModel.updateCatalogRowsPipeline() {
 
     // Clear any stale error when content is now available (e.g., hero
     // catalogs loaded after the initial startup race set an error).
-    val hasContent = computedHomeRows.isNotEmpty() || baseHeroItems.isNotEmpty() || displayRows.isNotEmpty()
+    val hasAnyRowsOrHero = computedHomeRows.isNotEmpty() || baseHeroItems.isNotEmpty() || displayRows.isNotEmpty()
+    val hasRenderableContent = computedHomeRows.any { row ->
+        when (row) {
+            is HomeRow.Catalog -> row.row.items.isNotEmpty()
+            is HomeRow.CollectionRow -> row.collection.folders.isNotEmpty()
+            is HomeRow.PlaceholderCatalog -> false
+        }
+    } || baseHeroItems.isNotEmpty() || displayRows.any { it.items.isNotEmpty() }
+    val stillLoadingInitialCatalogs = catalogsLoadInProgress && pendingCatalogLoads > 0 && !hasRenderableContent
 
     _uiState.update { state ->
         state.copy(
@@ -902,8 +969,8 @@ internal suspend fun HomeViewModel.updateCatalogRowsPipeline() {
             heroItems = if (state.heroItems == baseHeroItems) state.heroItems else baseHeroItems,
             gridItems = if (state.gridItems == nextGridItems) state.gridItems else nextGridItems,
             homeRows = if (state.homeRows == computedHomeRows) state.homeRows else computedHomeRows,
-            isLoading = false,
-            error = if (hasContent) null else state.error
+            isLoading = stillLoadingInitialCatalogs,
+            error = if (hasAnyRowsOrHero) null else state.error
         )
     }
 

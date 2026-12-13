@@ -31,10 +31,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -44,13 +42,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.relocation.BringIntoViewResponder
 import androidx.compose.foundation.relocation.bringIntoViewResponder
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
@@ -84,7 +82,6 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.runtime.State
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
@@ -113,11 +110,9 @@ import com.nuvio.tv.ui.util.localizedGenreLabel
 import com.nuvio.tv.ui.util.recompositionHighlighter
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.ui.draw.clip
 import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
@@ -125,8 +120,6 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
-import coil3.imageLoader
-import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import androidx.compose.ui.platform.LocalContext
@@ -162,7 +155,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 
-private enum class RestoreTarget {
+internal enum class RestoreTarget {
     HERO,
     EPISODE,
     CAST_MEMBER,
@@ -171,6 +164,40 @@ private enum class RestoreTarget {
     COLLECTION,
     COMPANY_OR_NETWORK
 }
+
+internal fun shouldAllowPeopleTabsFocus(
+    initialHeroFocusRequested: Boolean,
+    pendingRestoreType: RestoreTarget?,
+    hasPendingEpisodeFocusLock: Boolean = false
+): Boolean = initialHeroFocusRequested && pendingRestoreType == null && !hasPendingEpisodeFocusLock
+
+internal fun shouldBlockSecondarySectionRestore(
+    initialHeroFocusRequested: Boolean,
+    pendingRestoreType: RestoreTarget?,
+    sectionTarget: RestoreTarget,
+    hasPendingEpisodeFocusLock: Boolean = false
+): Boolean = !initialHeroFocusRequested ||
+    hasPendingEpisodeFocusLock ||
+    (pendingRestoreType != null && pendingRestoreType != sectionTarget)
+
+internal fun shouldHeroFocusClearPendingRestore(
+    pendingRestoreType: RestoreTarget?,
+    restoreOnNextResume: Boolean,
+    restoreFocusToken: Int,
+    hasPendingEpisodeFocusLock: Boolean = false
+): Boolean {
+    if (pendingRestoreType == null || pendingRestoreType == RestoreTarget.HERO) return false
+    if (hasPendingEpisodeFocusLock) return false
+    if (pendingRestoreType == RestoreTarget.EPISODE && (restoreOnNextResume || restoreFocusToken > 0)) {
+        return false
+    }
+    return true
+}
+
+internal fun shouldScrollToEpisodesRowForRestore(
+    hasEpisodesRowVisible: Boolean,
+    hasSeasons: Boolean
+): Boolean = hasSeasons && !hasEpisodesRowVisible
 
 private class DetailTapScroll {
     var rapidDown: Boolean = false
@@ -399,25 +426,6 @@ private const val USER_INTERACTION_DISPATCH_DEBOUNCE_MS = 120L
 private fun formatDetailYearRange(releaseInfo: String?): String? {
     if (releaseInfo.isNullOrBlank()) return null
     return releaseInfo.trim()
-}
-
-private fun applyDither(bmp: android.graphics.Bitmap) {
-    val pixels = IntArray(bmp.width * bmp.height)
-    bmp.getPixels(pixels, 0, bmp.width, 0, 0, bmp.width, bmp.height)
-    val rng = java.util.Random(0)
-    for (i in pixels.indices) {
-        val p = pixels[i]
-        val a = (p ushr 24) and 0xFF
-        val r = (p ushr 16) and 0xFF
-        val g = (p ushr 8) and 0xFF
-        val b = p and 0xFF
-        val noise = rng.nextInt(3) - 1
-        pixels[i] = ((a shl 24) or
-            ((r + noise).coerceIn(0, 255) shl 16) or
-            ((g + noise).coerceIn(0, 255) shl 8) or
-            (b + noise).coerceIn(0, 255))
-    }
-    bmp.setPixels(pixels, 0, bmp.width, 0, 0, bmp.width, bmp.height)
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -1420,7 +1428,7 @@ private fun MetaDetailsContent(
             episodesForSeason = episodesForSeason
         )
     }
-    val isPlayEnabled = playbackAvailability.canStream(meta.apiType, heroVideo?.id ?: meta.id, meta.id, heroVideo)
+    val isPlayEnabled = !playbackAvailability.isLoaded || playbackAvailability.canStream(meta.apiType, heroVideo?.id ?: meta.id, meta.id, heroVideo)
     val canPlayEpisode = remember(playbackAvailability, meta.apiType, meta.id) {
         { video: Video -> playbackAvailability.canStream(meta.apiType, video.id, meta.id, video) }
     }
@@ -1455,6 +1463,7 @@ private fun MetaDetailsContent(
         }
     }
     val selectedSeasonFocusRequester = remember { FocusRequester() }
+    val seasonFocusRequesters = remember { mutableMapOf<Int, FocusRequester>() }
     val heroPlayButtonFocusRequester = remember { FocusRequester() }
     var synopsisTruncated by remember(meta.id, meta.description) { mutableStateOf(false) }
     val heroPlayFocusRequester = if (synopsisTruncated || !(shufflePoolEmpty || isPlayEnabled)) null else heroPlayButtonFocusRequester
@@ -1521,6 +1530,18 @@ private fun MetaDetailsContent(
     ) {
         mutableStateOf(false)
     }
+    val resolvedReturnFocusTarget = remember(meta, detailReturnEpisodeFocusRequest) {
+        resolveDetailReturnEpisodeFocusTarget(meta, detailReturnEpisodeFocusRequest)
+    }
+    val hasUnresolvedEpisodeReturnRequest = isSeries &&
+        !returnEpisodeFocusDismissed &&
+        resolvedReturnFocusTarget != null &&
+        episodesForSeason.isNotEmpty() &&
+        lastReturnFocusRestoreId == null
+    val hasPendingEpisodeFocusLock =
+        pendingRestoreType == RestoreTarget.EPISODE ||
+            hasUnresolvedEpisodeReturnRequest ||
+            pendingSeasonEdgeFocus != null
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
@@ -1556,21 +1577,24 @@ private fun MetaDetailsContent(
             }
         }
     }
+    var lastDetailDpadKey by rememberSaveable(meta.id) { mutableIntStateOf(0) }
+    val tapScroll = remember { DetailTapScroll() }
+    val currentLastDetailDpadKey by rememberUpdatedState(lastDetailDpadKey)
+    val currentPendingRestoreType by rememberUpdatedState(pendingRestoreType)
     var seasonTabsHeightPx by remember { mutableIntStateOf(0) }
     var episodesRowHeightPx by remember { mutableIntStateOf(0) }
-    val detailRowBringIntoViewResponder = remember(suppressDetailRowRelocation) {
+    // SeasonTabs scroll position is explicitly managed by onHeroNavigateDown and
+    // onEpisodesRowNavigateUp. Suppress automatic Compose BringIntoView relocation here so
+    // focusing a SeasonTab after animateScrollToItem(1) never bounces the page back down.
+    val detailRowBringIntoViewResponder = remember {
         object : BringIntoViewResponder {
-            override fun calculateRectForParent(localRect: Rect): Rect {
-                if (suppressDetailRowRelocation) return Rect.Zero
-                if (seasonTabsHeightPx <= 0 || episodesRowHeightPx <= 0) return localRect
-                return Rect(localRect.left, 0f, localRect.right, (seasonTabsHeightPx + episodesRowHeightPx).toFloat())
-            }
-
+            override fun calculateRectForParent(localRect: Rect): Rect = Rect.Zero
             override suspend fun bringChildIntoView(localRect: () -> Rect?) { }
         }
     }
-    var lastDetailDpadKey by rememberSaveable(meta.id) { mutableIntStateOf(0) }
-    val tapScroll = remember { DetailTapScroll() }
+    val currentShowSeasonTabsForResponder by rememberUpdatedState(
+        isSeries && seasons.isNotEmpty() && !(seasons.size == 1 && meta.apiType.equals("other", ignoreCase = true))
+    )
     var offscreenHeroFocusJob by remember { mutableStateOf<Job?>(null) }
 
     fun focusHeroFromOffscreen(): Boolean {
@@ -1594,12 +1618,19 @@ private fun MetaDetailsContent(
         }
         return true
     }
-    val episodeRowStayVerticalResponder = remember(lastDetailDpadKey, pendingRestoreType) {
+    val episodeRowStayVerticalResponder = remember {
         object : BringIntoViewResponder {
             override fun calculateRectForParent(localRect: Rect): Rect {
-                val stayVertical = pendingRestoreType == RestoreTarget.EPISODE ||
-                    lastDetailDpadKey == KeyEvent.KEYCODE_DPAD_LEFT ||
-                    lastDetailDpadKey == KeyEvent.KEYCODE_DPAD_RIGHT
+                val episodesIndex = if (currentShowSeasonTabsForResponder) 2 else 1
+                val layoutInfo = listState.layoutInfo
+                val epItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == episodesIndex }
+                val episodesFullyVisible = epItem != null &&
+                    epItem.offset >= 0 &&
+                    (epItem.offset + epItem.size) <= layoutInfo.viewportEndOffset
+                val stayVertical = currentPendingRestoreType == RestoreTarget.EPISODE ||
+                    currentLastDetailDpadKey == KeyEvent.KEYCODE_DPAD_LEFT ||
+                    currentLastDetailDpadKey == KeyEvent.KEYCODE_DPAD_RIGHT ||
+                    (currentLastDetailDpadKey == KeyEvent.KEYCODE_DPAD_DOWN && episodesFullyVisible)
                 return when {
                     stayVertical -> Rect(localRect.left, 0f, localRect.right, 0f)
                     seasonTabsHeightPx > 0 && episodesRowHeightPx > 0 -> Rect(
@@ -1731,6 +1762,9 @@ private fun MetaDetailsContent(
     }
 
     fun markEpisodeRestore(episodeId: String, restoreOnResume: Boolean = true) {
+        if (restoreOnResume) {
+            capturePageScroll()
+        }
         restoreOnNextResume = restoreOnResume &&
             lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
         restoreFocusToken = 0
@@ -1801,12 +1835,35 @@ private fun MetaDetailsContent(
         if (childOverlayVisible) return
         if (!restoreOnNextResume || pendingRestoreType == null) return
         restoreOnNextResume = false
+        // When returning from playback with an explicit (season, episode) return request,
+        // let LaunchedEffect(detailReturnEpisodeFocusRequest) coordinate scroll + restore
+        // so ON_RESUME and the return-focus effect never race or cancel each other's scroll.
+        if (pendingRestoreType == RestoreTarget.EPISODE && hasUnresolvedEpisodeReturnRequest) {
+            return
+        }
+        val restoreTarget = pendingRestoreType
         val index = savedRestoreScrollIndex
         val offset = savedRestoreScrollOffset
-        val bumpCompany = pendingRestoreType == RestoreTarget.COMPANY_OR_NETWORK
+        val bumpCompany = restoreTarget == RestoreTarget.COMPANY_OR_NETWORK
+        val episodesRowItemIndex = if (currentShowSeasonTabsForResponder) 2 else 1
         coroutineScope.launch {
             if (index >= 0) {
                 animateDetailScrollTo(index, offset)
+            }
+            if (restoreTarget == RestoreTarget.EPISODE) {
+                val episodesVisible = listState.layoutInfo.visibleItemsInfo.any { it.key == "episodes_row" }
+                if (shouldScrollToEpisodesRowForRestore(
+                        hasEpisodesRowVisible = episodesVisible,
+                        hasSeasons = seasons.isNotEmpty()
+                    )
+                ) {
+                    listState.scrollToItem(1)
+                    withFrameNanos { }
+                    if (listState.layoutInfo.visibleItemsInfo.none { it.key == "episodes_row" }) {
+                        listState.scrollToItem(episodesRowItemIndex)
+                        withFrameNanos { }
+                    }
+                }
             }
             if (bumpCompany) {
                 companyRestoreToken += 1
@@ -1919,16 +1976,13 @@ private fun MetaDetailsContent(
         if (request?.season == null || request.episode == null) {
             return@LaunchedEffect
         }
-        val targetEpisode = resolveDetailReturnEpisodeFocusTarget(
-            meta = meta,
-            request = request
-        )
-        if (targetEpisode == null) {
-            initialHeroFocusRequested = true
-            return@LaunchedEffect
-        }
-        if (episodesForSeason.isEmpty()) {
-            initialHeroFocusRequested = true
+        val targetEpisode = resolvedReturnFocusTarget
+        if (targetEpisode == null || episodesForSeason.isEmpty()) {
+            if (targetEpisode == null && meta.videos.isNotEmpty()) {
+                onDetailReturnEpisodeFocusConsumed()
+                heroPlayButtonFocusRequester.requestFocusAfterFrames()
+                initialHeroFocusRequested = true
+            }
             return@LaunchedEffect
         }
 
@@ -1959,16 +2013,34 @@ private fun MetaDetailsContent(
                     onSeasonSelected(step.season)
                 }
                 is ReturnFocusStep.RestoreEpisode -> {
-                    lastReturnFocusRestoreId = step.episodeId
-                    // Prevent the default hero autofocus from stealing focus after the episode restore completes.
+                    // Lock the selected season in the ViewModel once we commit to restoring a
+                    // specific played episode so a late nextToWatch emission (e.g. a later season
+                    // on cold start) cannot auto-switch seasons and unmount the focused episode row.
+                    if (step.consumeRequest) {
+                        onSeasonSelected(selectedSeason)
+                    }
+                    // Prevent default hero autofocus and keep sibling sections locked until
+                    // the episode card actually receives focus.
                     initialHeroFocusRequested = true
                     consumeReturnEpisodeFocusOnClear = step.consumeRequest
                     markEpisodeRestore(step.episodeId, restoreOnResume = false)
-                    restoreFocusToken += 1
                     if (seasons.isNotEmpty()) {
-                        // Ensure the episodes row is composed before requesting focus on a card.
+                        // Ensure the episodes row is actually composed and visible before
+                        // bumping restoreFocusToken (scroll to SeasonTabs first so both stay
+                        // visible, then directly to episodes_row if SeasonTabs are tall).
+                        val episodesRowItemIndex = if (currentShowSeasonTabsForResponder) 2 else 1
                         listState.scrollToItem(1)
+                        withFrameNanos { }
+                        if (listState.layoutInfo.visibleItemsInfo.none { it.key == "episodes_row" }) {
+                            listState.scrollToItem(episodesRowItemIndex)
+                            withFrameNanos { }
+                        }
                     }
+                    // Record lastReturnFocusRestoreId ONLY after scroll settles and right before
+                    // bumping restoreFocusToken so a mid-scroll nextToWatch update can never strand
+                    // the restore in ReturnFocusStep.Idle with restoreFocusToken == 0.
+                    lastReturnFocusRestoreId = step.episodeId
+                    restoreFocusToken += 1
                 }
                 ReturnFocusStep.Idle -> Unit
             }
@@ -2185,9 +2257,8 @@ private fun MetaDetailsContent(
             }
         }
     }
-    // Tracks whether the initial auto-scroll to the "next to play" episode has fired.
-    // Once it fires, no more auto-scrolls happen for the lifetime of this detail screen.
-    var initialEpisodeScrollDone by remember(meta.id) { mutableStateOf(false) }
+    // Tracks whether the initial auto-scroll to the "next to play" episode has fired per season.
+    val initialEpisodeScrollDoneBySeason = remember(meta.id) { mutableStateMapOf<Int, Boolean>() }
     val episodeFocusRequestersBySeason = remember(meta.id) { mutableMapOf<Int, MutableMap<String, FocusRequester>>() }
     val seasonEpisodeFocusRequesters = remember(selectedSeason, episodesForSeason) {
         val byEpisodeId = episodeFocusRequestersBySeason.getOrPut(selectedSeason) { mutableMapOf() }
@@ -2199,18 +2270,43 @@ private fun MetaDetailsContent(
         byEpisodeId.keys.retainAll(episodesForSeason.map { it.id }.toSet())
         byEpisodeId
     }
-    val seasonDownFocusRequester = remember(selectedSeason, episodesForSeason, seasonEpisodeFocusRequesters, lastFocusedEpisodeIdBySeason[selectedSeason], nextToWatch, defaultSeriesVideo, pendingRestoreType, pendingRestoreEpisodeId) {
-        val nextEpisodeId = if (pendingRestoreType == RestoreTarget.EPISODE) {
-            null
-        } else {
-            nextToWatch?.nextVideoId
-                ?: nextToWatch?.let { ntw -> episodesForSeason.firstOrNull { it.season == ntw.nextSeason && it.episode == ntw.nextEpisode }?.id }
-                ?: defaultSeriesVideo?.id?.takeIf { defaultId -> episodesForSeason.any { it.id == defaultId } }
-        }
-        val preferredEpisodeId = lastFocusedEpisodeIdBySeason[selectedSeason]
-            ?: nextEpisodeId?.takeIf { episodesForSeason.any { ep -> ep.id == it } }
-        (preferredEpisodeId?.let { seasonEpisodeFocusRequesters[it] })
-            ?: episodesForSeason.firstOrNull()?.id?.let { seasonEpisodeFocusRequesters[it] }
+
+    val targetEpisodeForCurrentSeason = remember(
+        selectedSeason,
+        episodesForSeason,
+        nextToWatch,
+        episodeProgressMap,
+        watchedEpisodes,
+        defaultSeriesVideo
+    ) {
+        resolveTargetEpisodeForSeason(
+            episodes = episodesForSeason,
+            season = selectedSeason,
+            nextToWatch = nextToWatch,
+            episodeProgressMap = episodeProgressMap,
+            watchedEpisodes = watchedEpisodes,
+            defaultSeriesVideo = defaultSeriesVideo
+        )
+    }
+
+    // Single stable FocusRequester for the LeanbackNativeRow AndroidView hosting episodes.
+    // Keeping this instance stable prevents Compose from detaching/re-attaching the
+    // FocusRequesterModifierNode (and bouncing focus back to SeasonTabs) whenever horizontal
+    // navigation updates lastFocusedEpisodeIdBySeason.
+    val episodesRowFocusRequester = remember { FocusRequester() }
+    val seasonDownFocusRequester = if (episodesForSeason.isNotEmpty()) episodesRowFocusRequester else null
+    val episodesRowEntryFocusNonce = remember(meta.id) { mutableIntStateOf(0) }
+    val castSectionEntryFocusNonce = remember(meta.id) { mutableIntStateOf(0) }
+    val preferredEpisodeIdForSeason = if (pendingRestoreType == RestoreTarget.EPISODE) {
+        pendingRestoreEpisodeId
+    } else {
+        lastFocusedEpisodeIdBySeason[selectedSeason] ?: targetEpisodeForCurrentSeason?.id
+    }
+    val seasonDownFocusIndex = remember(episodesForSeason, preferredEpisodeIdForSeason) {
+        val distinctEpisodes = episodesForSeason.distinctBy { it.id }
+        preferredEpisodeIdForSeason?.let { id ->
+            distinctEpisodes.indexOfFirst { it.id == id }
+        }?.takeIf { it >= 0 } ?: 0
     }
 
     val activePeopleTabFocusRequester = visiblePeopleTabItems
@@ -2223,7 +2319,18 @@ private fun MetaDetailsContent(
         }
     val episodesDownFocusRequester = when {
         hasVisiblePeopleTabs -> activePeopleTabFocusRequester
-        activePeopleTab == PeopleSectionTab.RATINGS -> ratingsContentFocusRequester
+        hasVisiblePeopleSection -> when (activePeopleTab) {
+            PeopleSectionTab.CAST -> castSectionFocusRequester
+            PeopleSectionTab.MORE_LIKE_THIS -> moreLikeSectionFocusRequester
+            PeopleSectionTab.TRAILER -> trailerSectionFocusRequester
+            PeopleSectionTab.COLLECTION -> collectionSectionFocusRequester
+            PeopleSectionTab.RATINGS -> ratingsContentFocusRequester
+        }
+        shouldSplitCollection && collection.isNotEmpty() -> collectionSectionFocusRequester
+        shouldShowCommentsSection -> if (commentsMode == CommentsMode.EPISODE) commentsEpisodeModeFocusRequester else commentsTitleModeFocusRequester
+        isTvShow && meta.networks.isNotEmpty() -> networkSectionFocusRequester
+        meta.productionCompanies.isNotEmpty() -> productionSectionFocusRequester
+        !isTvShow && meta.networks.isNotEmpty() -> networkSectionFocusRequester
         else -> null
     }
     val commentsUpFocusRequester = when {
@@ -2241,6 +2348,30 @@ private fun MetaDetailsContent(
     val canToggleEpisodeComments = isSeries && episodesForSeason.isNotEmpty()
     val commentsSelectedModeFocusRequester =
         if (commentsMode == CommentsMode.EPISODE) commentsEpisodeModeFocusRequester else commentsTitleModeFocusRequester
+
+    val peopleSectionDownFocusRequester = when {
+        shouldSplitCollection && collection.isNotEmpty() -> collectionSectionFocusRequester
+        shouldShowCommentsSection -> if (canToggleEpisodeComments) commentsSelectedModeFocusRequester else commentsRowEntryFocusRequester
+        isTvShow && meta.networks.isNotEmpty() -> networkSectionFocusRequester
+        meta.productionCompanies.isNotEmpty() -> productionSectionFocusRequester
+        !isTvShow && meta.networks.isNotEmpty() -> networkSectionFocusRequester
+        else -> null
+    }
+
+    val collectionSectionDownFocusRequester = when {
+        shouldShowCommentsSection -> if (canToggleEpisodeComments) commentsSelectedModeFocusRequester else commentsRowEntryFocusRequester
+        isTvShow && meta.networks.isNotEmpty() -> networkSectionFocusRequester
+        meta.productionCompanies.isNotEmpty() -> productionSectionFocusRequester
+        !isTvShow && meta.networks.isNotEmpty() -> networkSectionFocusRequester
+        else -> null
+    }
+
+    val commentsDownFocusRequester = when {
+        isTvShow && meta.networks.isNotEmpty() -> networkSectionFocusRequester
+        meta.productionCompanies.isNotEmpty() -> productionSectionFocusRequester
+        !isTvShow && meta.networks.isNotEmpty() -> networkSectionFocusRequester
+        else -> null
+    }
 
     val visiblePeopleTabsList = visiblePeopleTabItems.map { it.tab }
     LaunchedEffect(visiblePeopleTabsList, pendingRestoreType, shouldSplitCollection) {
@@ -2339,7 +2470,8 @@ private fun MetaDetailsContent(
         initialHeroFocusRequested,
         isTrailerPlaying,
         detailReturnEpisodeFocusRequest?.season,
-        detailReturnEpisodeFocusRequest?.episode
+        detailReturnEpisodeFocusRequest?.episode,
+        isPlayEnabled
     ) {
         if (
             !initialHeroFocusRequested &&
@@ -2349,10 +2481,14 @@ private fun MetaDetailsContent(
             detailReturnEpisodeFocusRequest?.episode == null &&
             !isTrailerPlaying
         ) {
-            repeat(3) {
+            repeat(20) {
                 if (initialHeroFocusRequested) return@repeat
-                heroPlayButtonFocusRequester.requestFocusAfterFrames()
-                delay(80)
+                val success = heroPlayButtonFocusRequester.requestFocusAfterFrames()
+                if (success) {
+                    initialHeroFocusRequested = true
+                    return@repeat
+                }
+                delay(50)
             }
         }
     }
@@ -2532,6 +2668,289 @@ private fun MetaDetailsContent(
                 detailPageBringIntoViewSpec
             }
         ) {
+        // Season tabs and episodes for series
+        val showSeasonTabs = isSeries && seasons.isNotEmpty() && !(seasons.size == 1 && meta.apiType.equals("other", ignoreCase = true))
+        val showEpisodesRow = isSeries && seasons.isNotEmpty()
+
+        val onHeroNavigateDown = remember(
+            showSeasonTabs,
+            showEpisodesRow,
+            selectedSeason,
+            hasVisiblePeopleSection,
+            hasVisiblePeopleTabs,
+            shouldSplitCollection,
+            collection.size,
+            shouldShowCommentsSection,
+            canToggleEpisodeComments,
+            commentsSelectedModeFocusRequester,
+            commentsRowEntryFocusRequester,
+            activePeopleTabFocusRequester,
+            selectedSeasonFocusRequester,
+            seasonFocusRequesters,
+            seasonDownFocusRequester,
+            episodesRowEntryFocusNonce,
+            castSectionFocusRequester,
+            isTvShow,
+            meta.networks.size,
+            meta.productionCompanies.size,
+            networkSectionFocusRequester,
+            productionSectionFocusRequester
+        ) {
+            {
+                initialHeroFocusRequested = true
+                coroutineScope.launch {
+                    when {
+                        showSeasonTabs -> {
+                            // Always scroll SeasonTabs to the top of the viewport so both the
+                            // season tabs and the episodes row underneath are visible together.
+                            // detailRowBringIntoViewResponder returns Rect.Zero so focusing the
+                            // season tab afterward will never bounce the scroll position back down.
+                            listState.animateScrollToItem(1)
+                            val req = seasonFocusRequesters[selectedSeason] ?: selectedSeasonFocusRequester
+                            if (!req.requestFocusAfterFrames()) {
+                                selectedSeasonFocusRequester.requestFocusAfterFrames(frames = 0)
+                            }
+                        }
+                        showEpisodesRow -> {
+                            val targetIdx = if (showSeasonTabs) 2 else 1
+                            listState.animateScrollToItem(targetIdx)
+                            episodesRowEntryFocusNonce.intValue++
+                        }
+                        hasVisiblePeopleSection -> {
+                            val targetIdx = 1
+                            listState.animateScrollToItem(targetIdx)
+                            if (hasVisiblePeopleTabs) {
+                                repeat(2) { withFrameNanos { } }
+                                runCatching { activePeopleTabFocusRequester.requestFocus() }
+                            } else if (visiblePeopleTabItems.firstOrNull()?.tab == PeopleSectionTab.CAST) {
+                                castSectionEntryFocusNonce.intValue++
+                            } else {
+                                repeat(2) { withFrameNanos { } }
+                                runCatching { castSectionFocusRequester.requestFocus() }
+                            }
+                        }
+                        shouldSplitCollection && collection.isNotEmpty() -> {
+                            listState.animateScrollToItem(1)
+                            repeat(2) { withFrameNanos { } }
+                            runCatching { collectionSectionFocusRequester.requestFocus() }
+                        }
+                        shouldShowCommentsSection -> {
+                            listState.animateScrollToItem(1)
+                            repeat(2) { withFrameNanos { } }
+                            val req = if (canToggleEpisodeComments) commentsSelectedModeFocusRequester else commentsRowEntryFocusRequester
+                            runCatching { req.requestFocus() }
+                        }
+                        isTvShow && meta.networks.isNotEmpty() -> {
+                            listState.animateScrollToItem(1)
+                            repeat(2) { withFrameNanos { } }
+                            runCatching { networkSectionFocusRequester.requestFocus() }
+                        }
+                        meta.productionCompanies.isNotEmpty() -> {
+                            listState.animateScrollToItem(1)
+                            repeat(2) { withFrameNanos { } }
+                            runCatching { productionSectionFocusRequester.requestFocus() }
+                        }
+                        !isTvShow && meta.networks.isNotEmpty() -> {
+                            listState.animateScrollToItem(1)
+                            repeat(2) { withFrameNanos { } }
+                            runCatching { networkSectionFocusRequester.requestFocus() }
+                        }
+                    }
+                }
+                showSeasonTabs || showEpisodesRow || hasVisiblePeopleSection || (shouldSplitCollection && collection.isNotEmpty()) || shouldShowCommentsSection || meta.networks.isNotEmpty() || meta.productionCompanies.isNotEmpty()
+            }
+        }
+
+        val onSeasonTabsNavigateUp = remember(heroPlayButtonFocusRequester, listState) {
+            {
+                coroutineScope.launch {
+                    val heroVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == 0 }
+                    if (!heroVisible || listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                        listState.animateScrollToItem(0)
+                    }
+                    heroPlayButtonFocusRequester.requestFocusAfterFrames(frames = if (heroVisible) 0 else 2)
+                }
+                true
+            }
+        }
+
+        val onSeasonTabsNavigateDown = remember(showEpisodesRow, showSeasonTabs, episodesRowEntryFocusNonce) {
+            {
+                if (showEpisodesRow) {
+                    initialHeroFocusRequested = true
+                    coroutineScope.launch {
+                        val episodesIndex = if (showSeasonTabs) 2 else 1
+                        val layoutInfo = listState.layoutInfo
+                        val epItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == episodesIndex }
+                        when {
+                            epItem == null -> {
+                                // Episodes row is not composed yet; bring SeasonTabs + Episodes into view together.
+                                listState.animateScrollToItem(if (showSeasonTabs) 1 else episodesIndex)
+                            }
+                            epItem.offset + epItem.size > layoutInfo.viewportEndOffset -> {
+                                // Reveal only the clipped bottom portion without pushing the episodes row to the top.
+                                val overflow = (epItem.offset + epItem.size - layoutInfo.viewportEndOffset).toFloat()
+                                if (overflow > 1f) {
+                                    listState.animateScrollBy(overflow, NuvioMotion.slowTween())
+                                }
+                            }
+                            // Already fully visible: keep current scroll position untouched.
+                        }
+                        episodesRowEntryFocusNonce.intValue++
+                    }
+                    true
+                } else false
+            }
+        }
+
+        val onEpisodesRowNavigateUp = remember(
+            showSeasonTabs,
+            selectedSeason,
+            selectedSeasonFocusRequester,
+            seasonFocusRequesters,
+            heroPlayButtonFocusRequester
+        ) {
+            {
+                if (showSeasonTabs) {
+                    coroutineScope.launch {
+                        val seasonItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 1 }
+                        if (seasonItem == null || seasonItem.offset < 0) {
+                            listState.animateScrollToItem(1)
+                        }
+                        val req = seasonFocusRequesters[selectedSeason] ?: selectedSeasonFocusRequester
+                        if (!req.requestFocusAfterFrames(frames = if (seasonItem != null && seasonItem.offset >= 0) 0 else 2)) {
+                            selectedSeasonFocusRequester.requestFocusAfterFrames(frames = 0)
+                        }
+                    }
+                } else {
+                    coroutineScope.launch {
+                        listState.animateScrollToItem(0)
+                        heroPlayButtonFocusRequester.requestFocusAfterFrames()
+                    }
+                }
+                true
+            }
+        }
+
+        val onPeopleNavigateUp = remember(
+            showEpisodesRow,
+            showSeasonTabs,
+            episodesRowEntryFocusNonce,
+            heroPlayButtonFocusRequester,
+            listState
+        ) {
+            {
+                if (showEpisodesRow) {
+                    coroutineScope.launch {
+                        val episodesIndex = if (showSeasonTabs) 2 else 1
+                        val layoutInfo = listState.layoutInfo
+                        val epItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == episodesIndex }
+                        val seasonItem = if (showSeasonTabs) {
+                            layoutInfo.visibleItemsInfo.firstOrNull { it.index == 1 }
+                        } else null
+                        when {
+                            epItem == null || epItem.offset < 0 || (showSeasonTabs && (seasonItem == null || seasonItem.offset < 0)) -> {
+                                listState.animateScrollToItem(if (showSeasonTabs) 1 else episodesIndex)
+                            }
+                        }
+                        episodesRowEntryFocusNonce.intValue++
+                    }
+                    true
+                } else {
+                    coroutineScope.launch {
+                        listState.animateScrollToItem(0)
+                        heroPlayButtonFocusRequester.requestFocusAfterFrames()
+                    }
+                    true
+                }
+            }
+        }
+
+        val onEpisodesRowNavigateDown = remember(
+            hasVisiblePeopleSection,
+            hasVisiblePeopleTabs,
+            activePeopleTabFocusRequester,
+            castSectionFocusRequester,
+            showSeasonTabs,
+            showEpisodesRow,
+            shouldSplitCollection,
+            collection.size,
+            shouldShowCommentsSection,
+            canToggleEpisodeComments,
+            commentsSelectedModeFocusRequester,
+            commentsRowEntryFocusRequester,
+            isTvShow,
+            meta.networks.size,
+            meta.productionCompanies.size,
+            networkSectionFocusRequester,
+            productionSectionFocusRequester
+        ) {
+            {
+                var targetIdx = 1
+                if (showSeasonTabs) targetIdx++
+                if (showEpisodesRow) targetIdx++
+                when {
+                    hasVisiblePeopleSection -> {
+                        coroutineScope.launch {
+                            listState.animateScrollToItem(targetIdx)
+                            if (hasVisiblePeopleTabs) {
+                                repeat(2) { withFrameNanos { } }
+                                runCatching { activePeopleTabFocusRequester.requestFocus() }
+                            } else if (visiblePeopleTabItems.firstOrNull()?.tab == PeopleSectionTab.CAST) {
+                                castSectionEntryFocusNonce.intValue++
+                            } else {
+                                repeat(2) { withFrameNanos { } }
+                                runCatching { castSectionFocusRequester.requestFocus() }
+                            }
+                        }
+                        true
+                    }
+                    shouldSplitCollection && collection.isNotEmpty() -> {
+                        coroutineScope.launch {
+                            listState.animateScrollToItem(targetIdx)
+                            repeat(2) { withFrameNanos { } }
+                            runCatching { collectionSectionFocusRequester.requestFocus() }
+                        }
+                        true
+                    }
+                    shouldShowCommentsSection -> {
+                        coroutineScope.launch {
+                            listState.animateScrollToItem(targetIdx)
+                            repeat(2) { withFrameNanos { } }
+                            val req = if (canToggleEpisodeComments) commentsSelectedModeFocusRequester else commentsRowEntryFocusRequester
+                            runCatching { req.requestFocus() }
+                        }
+                        true
+                    }
+                    isTvShow && meta.networks.isNotEmpty() -> {
+                        coroutineScope.launch {
+                            listState.animateScrollToItem(targetIdx)
+                            repeat(2) { withFrameNanos { } }
+                            runCatching { networkSectionFocusRequester.requestFocus() }
+                        }
+                        true
+                    }
+                    meta.productionCompanies.isNotEmpty() -> {
+                        coroutineScope.launch {
+                            listState.animateScrollToItem(targetIdx)
+                            repeat(2) { withFrameNanos { } }
+                            runCatching { productionSectionFocusRequester.requestFocus() }
+                        }
+                        true
+                    }
+                    !isTvShow && meta.networks.isNotEmpty() -> {
+                        coroutineScope.launch {
+                            listState.animateScrollToItem(targetIdx)
+                            repeat(2) { withFrameNanos { } }
+                            runCatching { networkSectionFocusRequester.requestFocus() }
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -2623,9 +3042,9 @@ private fun MetaDetailsContent(
                             val name = key as? String ?: return null
                             return when {
                                 name == "hero" -> heroPlayButtonFocusRequester
-                                name == "season_tabs" -> selectedSeasonFocusRequester
+                                name == "season_tabs" -> seasonFocusRequesters[selectedSeason] ?: selectedSeasonFocusRequester
                                 name.startsWith("episodes_") ->
-                                    seasonDownFocusRequester ?: selectedSeasonFocusRequester
+                                    seasonDownFocusRequester ?: seasonFocusRequesters[selectedSeason] ?: selectedSeasonFocusRequester
                                 name == "cast_more_like_tabs" -> activePeopleTabFocusRequester
                                 name == "cast_or_more_like" -> when (activePeopleTab) {
                                     PeopleSectionTab.CAST -> castSectionFocusRequester
@@ -2645,6 +3064,7 @@ private fun MetaDetailsContent(
                                 else -> null
                             }
                         }
+                        val targetKeyName = target?.key as? String
                         val primary = requesterForKey(target?.key)
                         val fallback = visibleItems.firstNotNullOfOrNull { item ->
                             requesterForKey(item.key)?.takeIf { it != primary }
@@ -2652,6 +3072,16 @@ private fun MetaDetailsContent(
                         val landingToken = detailFastScrollToken
                         coroutineScope.launch {
                             try {
+                                when {
+                                    targetKeyName == "episodes_row" && showEpisodesRow -> {
+                                        episodesRowEntryFocusNonce.intValue++
+                                        return@launch
+                                    }
+                                    targetKeyName == "cast_or_more_like" && activePeopleTab == PeopleSectionTab.CAST -> {
+                                        castSectionEntryFocusNonce.intValue++
+                                        return@launch
+                                    }
+                                }
                                 val candidates = listOfNotNull(primary, fallback)
                                 repeat(6) {
                                     for (requester in candidates) {
@@ -2723,14 +3153,24 @@ private fun MetaDetailsContent(
                         hideLogoDuringTrailer = hideLogoDuringTrailer,
                         isTrailerPlaying = isTrailerPlaying,
                         playButtonFocusRequester = heroPlayButtonFocusRequester,
+                        playButtonDownFocusRequester = if (showSeasonTabs) (seasonFocusRequesters[selectedSeason] ?: selectedSeasonFocusRequester) else (seasonDownFocusRequester ?: episodesDownFocusRequester),
+                        onNavigateDown = onHeroNavigateDown,
                         onHeroActionFocused = {
-                            if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                            if (!hasPendingEpisodeFocusLock &&
+                                (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
+                            ) {
                                 coroutineScope.launch {
                                     listState.animateScrollToItem(0)
                                 }
                             }
                             initialHeroFocusRequested = true
-                            if (pendingRestoreType != RestoreTarget.HERO) {
+                            if (shouldHeroFocusClearPendingRestore(
+                                    pendingRestoreType = pendingRestoreType,
+                                    restoreOnNextResume = restoreOnNextResume,
+                                    restoreFocusToken = restoreFocusToken,
+                                    hasPendingEpisodeFocusLock = hasPendingEpisodeFocusLock
+                                )
+                            ) {
                                 clearPendingRestore()
                             }
                         },
@@ -2739,7 +3179,16 @@ private fun MetaDetailsContent(
                         onPlayFocusRestored = {
                             onPlayButtonFocused()
                             initialHeroFocusRequested = true
-                            clearPendingRestore()
+                            if (pendingRestoreType == RestoreTarget.HERO ||
+                                shouldHeroFocusClearPendingRestore(
+                                    pendingRestoreType = pendingRestoreType,
+                                    restoreOnNextResume = restoreOnNextResume,
+                                    restoreFocusToken = restoreFocusToken,
+                                    hasPendingEpisodeFocusLock = hasPendingEpisodeFocusLock
+                                )
+                            ) {
+                                clearPendingRestore()
+                            }
                         },
                         onShowFullDescription = { showSynopsisOverlay = true },
                         onTruncationChanged = { synopsisTruncated = it }
@@ -2747,9 +3196,6 @@ private fun MetaDetailsContent(
                 }
             }
 
-            // Season tabs and episodes for series
-            val showSeasonTabs = isSeries && seasons.isNotEmpty() && !(seasons.size == 1 && meta.apiType.equals("other", ignoreCase = true))
-            val showEpisodesRow = isSeries && seasons.isNotEmpty()
             if (showSeasonTabs) {
                 item(key = "season_tabs", contentType = "season_tabs") {
                     Box(
@@ -2772,17 +3218,20 @@ private fun MetaDetailsContent(
                                 onSeasonSelected(season)
                             },
                             onSeasonLongPress = { seasonOptionsDialogSeason = it },
+                            seasonFocusRequesters = seasonFocusRequesters,
                             selectedTabFocusRequester = selectedSeasonFocusRequester,
                             upFocusRequester = heroPlayFocusRequester,
                             downFocusRequester = seasonDownFocusRequester,
-                            isFocusEnabled = pendingRestoreType != RestoreTarget.EPISODE,
+                            onNavigateUp = onSeasonTabsNavigateUp,
+                            onNavigateDown = onSeasonTabsNavigateDown,
+                            isFocusEnabled = (initialHeroFocusRequested || pendingRestoreType != null) && !hasPendingEpisodeFocusLock,
                             posterStyle = seasonPosterStyle
                         )
                     }
                 }
             }
             if (showEpisodesRow) {
-                item(key = "episodes", contentType = "episodes") {
+                item(key = "episodes_row", contentType = "episodes") {
                     val seasonOrder = remember(seasons) { seasonTabOrder(seasons) }
                     AnimatedContent(
                         targetState = SeasonEpisodes(selectedSeason, episodesForSeason),
@@ -2835,6 +3284,7 @@ private fun MetaDetailsContent(
                         ) {
                             EpisodesRow(
                                 episodes = rowEpisodes,
+                                isFocusEnabled = isCurrentRow && (initialHeroFocusRequested || hasPendingEpisodeFocusLock),
                                 episodeProgressMap = episodeProgressMap,
                                 episodeRatings = visibleEpisodeImdbRatings,
                                 watchedEpisodes = watchedEpisodes,
@@ -2861,8 +3311,14 @@ private fun MetaDetailsContent(
                                 onOpenEpisodeComments = episodeCommentsClick,
                                 showOpenEpisodeComments = shouldShowCommentsSection,
                                 onMarkPreviousEpisodesWatched = onMarkPreviousEpisodesWatched,
-                                upFocusRequester = if (showSeasonTabs) selectedSeasonFocusRequester else heroPlayFocusRequester,
+                                upFocusRequester = if (showSeasonTabs) (seasonFocusRequesters[rowSeason] ?: selectedSeasonFocusRequester) else heroPlayFocusRequester,
                                 downFocusRequester = episodesDownFocusRequester,
+                                entryFocusRequester = if (isCurrentRow) seasonDownFocusRequester else null,
+                                entryFocusNonce = if (isCurrentRow) episodesRowEntryFocusNonce.intValue else 0,
+                                entryFocusIndex = seasonDownFocusIndex,
+                                onClearEntryFocus = { episodesRowEntryFocusNonce.intValue = 0 },
+                                onNavigateDown = onEpisodesRowNavigateDown,
+                                onNavigateUp = onEpisodesRowNavigateUp,
                                 episodeFocusRequesters = rowEpisodeFocusRequesters,
                                 onSeasonEdgeReached = onSeasonEdgeReached@{ direction ->
                                     if (pendingRestoreType == RestoreTarget.EPISODE || pendingSeasonEdgeFocus != null) {
@@ -2904,25 +3360,11 @@ private fun MetaDetailsContent(
                                 },
                                 scrollToEpisodeId = if (!isCurrentRow || lastFocusedEpisodeIdBySeason[rowSeason] != null) {
                                     null
-                                } else if (!initialEpisodeScrollDone && pendingRestoreType != RestoreTarget.EPISODE) {
-                                    val ntwId = nextToWatch?.nextVideoId
-                                        ?: nextToWatch?.let { ntw -> rowEpisodes.firstOrNull { it.season == ntw.nextSeason && it.episode == ntw.nextEpisode }?.id }
-                                    if (ntwId != null) {
-                                        ntwId
-                                    } else if (nextToWatch != null) {
-                                        // nextToWatch resolved but target is in a different season — mark done and fall through.
-                                        initialEpisodeScrollDone = true
-                                        defaultSeriesVideo?.id?.takeIf { defaultId -> rowEpisodes.any { it.id == defaultId } }
-                                    } else {
-                                        // nextToWatch not yet calculated — emit null so LaunchedEffect waits.
-                                        null
-                                    }
-                                } else if (lastFocusedEpisodeIdBySeason[rowSeason] == null && !initialEpisodeScrollDone && pendingRestoreType != RestoreTarget.EPISODE) {
-                                    // Initial scroll not yet done; fall back to default only if user hasn't focused anything yet.
-                                    defaultSeriesVideo?.id?.takeIf { defaultId -> rowEpisodes.any { it.id == defaultId } }
+                                } else if (initialEpisodeScrollDoneBySeason[rowSeason] != true && pendingRestoreType != RestoreTarget.EPISODE) {
+                                    targetEpisodeForCurrentSeason?.id
                                 } else null,
                                 onScrollToEpisodeHandled = {
-                                    initialEpisodeScrollDone = true
+                                    initialEpisodeScrollDoneBySeason[rowSeason] = true
                                 },
                                 anchorEpisodeId = lastFocusedEpisodeIdBySeason[rowSeason],
                                 windowResetKey = meta.id,
@@ -2938,12 +3380,47 @@ private fun MetaDetailsContent(
         if (hasVisiblePeopleSection) {
                 if (hasVisiblePeopleTabs) {
                     item(key = "cast_more_like_tabs", contentType = "horizontal_row") {
+                        val activeTabDownFocusRequester = when (activePeopleTab) {
+                            PeopleSectionTab.CAST -> castSectionFocusRequester
+                            PeopleSectionTab.MORE_LIKE_THIS -> moreLikeSectionFocusRequester
+                            PeopleSectionTab.TRAILER -> trailerSectionFocusRequester
+                            PeopleSectionTab.COLLECTION -> collectionSectionFocusRequester
+                            PeopleSectionTab.RATINGS -> ratingsContentFocusRequester
+                        }
+                        val peopleContentItemIndex = 1 +
+                            (if (showSeasonTabs) 1 else 0) +
+                            (if (showEpisodesRow) 1 else 0) +
+                            (if (hasVisiblePeopleTabs) 1 else 0)
                         PeopleSectionTabs(
                             activeTab = activePeopleTab,
                             tabs = visiblePeopleTabItems,
-                            tabsCanFocus = pendingRestoreType != RestoreTarget.COMPANY_OR_NETWORK,
+                            tabsCanFocus = shouldAllowPeopleTabsFocus(
+                                initialHeroFocusRequested = initialHeroFocusRequested,
+                                pendingRestoreType = pendingRestoreType,
+                                hasPendingEpisodeFocusLock = hasPendingEpisodeFocusLock
+                            ),
                             upFocusRequester = seasonDownFocusRequester ?: heroPlayFocusRequester,
-                            ratingsDownFocusRequester = ratingsContentFocusRequester,
+                            contentDownFocusRequester = activeTabDownFocusRequester,
+                            onNavigateUp = onPeopleNavigateUp,
+                            onNavigateDown = if (activePeopleTab == PeopleSectionTab.CAST) {
+                                {
+                                    coroutineScope.launch {
+                                        val layoutInfo = listState.layoutInfo
+                                        val contentItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == peopleContentItemIndex }
+                                        when {
+                                            contentItem == null -> listState.animateScrollToItem(peopleContentItemIndex)
+                                            contentItem.offset + contentItem.size > layoutInfo.viewportEndOffset -> {
+                                                val overflow = (contentItem.offset + contentItem.size - layoutInfo.viewportEndOffset).toFloat()
+                                                if (overflow > 1f) {
+                                                    listState.animateScrollBy(overflow, NuvioMotion.slowTween())
+                                                }
+                                            }
+                                        }
+                                        castSectionEntryFocusNonce.intValue++
+                                    }
+                                    true
+                                }
+                            } else null,
                             onTabFocused = { tab ->
                                 val lockedTab = when (pendingRestoreType) {
                                     RestoreTarget.MORE_LIKE_THIS -> PeopleSectionTab.MORE_LIKE_THIS
@@ -2986,11 +3463,19 @@ private fun MetaDetailsContent(
                                     title = if (hasVisiblePeopleTabs) "" else strTabCast,
                                     leadingCast = directorWriterMembers,
                                     upFocusRequester = if (hasVisiblePeopleTabs) castTabFocusRequester else seasonDownFocusRequester ?: heroPlayFocusRequester,
-                                    downFocusRequester = if (shouldShowCommentsSection && canToggleEpisodeComments) commentsSelectedModeFocusRequester else null,
+                                    downFocusRequester = peopleSectionDownFocusRequester,
+                                    onNavigateUp = if (!hasVisiblePeopleTabs) onPeopleNavigateUp else null,
                                     sectionFocusRequester = castSectionFocusRequester,
+                                    entryFocusNonce = castSectionEntryFocusNonce.intValue,
+                                    onClearEntryFocus = { castSectionEntryFocusNonce.intValue = 0 },
                                     restorePersonId = if (!childOverlayVisible && pendingRestoreType == RestoreTarget.CAST_MEMBER) pendingRestoreCastPersonId else null,
                                     restoreFocusToken = if (pendingRestoreType == RestoreTarget.CAST_MEMBER) restoreFocusToken else 0,
-                                    blockDefaultRestore = pendingRestoreType != null && pendingRestoreType != RestoreTarget.CAST_MEMBER,
+                                    blockDefaultRestore = shouldBlockSecondarySectionRestore(
+                                        initialHeroFocusRequested = initialHeroFocusRequested,
+                                        pendingRestoreType = pendingRestoreType,
+                                        sectionTarget = RestoreTarget.CAST_MEMBER,
+                                        hasPendingEpisodeFocusLock = hasPendingEpisodeFocusLock
+                                    ),
                                     lastFocusedPersonKey = lastFocusedCastKey,
                                     onLastFocusedPersonKeyChange = { lastFocusedCastKey = it },
                                     onRestoreFocusHandled = {
@@ -3020,11 +3505,17 @@ private fun MetaDetailsContent(
                                     sourceLabel = moreLikeThisSourceLabel,
                                     posterCardCornerRadius = posterCardCornerRadiusDp.dp,
                                     upFocusRequester = if (hasVisiblePeopleTabs) moreLikeTabFocusRequester else seasonDownFocusRequester ?: heroPlayFocusRequester,
-                                    downFocusRequester = if (shouldShowCommentsSection && canToggleEpisodeComments) commentsSelectedModeFocusRequester else null,
+                                    downFocusRequester = peopleSectionDownFocusRequester,
+                                    onNavigateUp = if (!hasVisiblePeopleTabs) onPeopleNavigateUp else null,
                                     sectionFocusRequester = moreLikeSectionFocusRequester,
                                     restoreItemId = if (!childOverlayVisible && pendingRestoreType == RestoreTarget.MORE_LIKE_THIS) pendingRestoreMoreLikeItemId else null,
                                     restoreFocusToken = if (pendingRestoreType == RestoreTarget.MORE_LIKE_THIS) restoreFocusToken else 0,
-                                    blockDefaultRestore = pendingRestoreType != null && pendingRestoreType != RestoreTarget.MORE_LIKE_THIS,
+                                    blockDefaultRestore = shouldBlockSecondarySectionRestore(
+                                        initialHeroFocusRequested = initialHeroFocusRequested,
+                                        pendingRestoreType = pendingRestoreType,
+                                        sectionTarget = RestoreTarget.MORE_LIKE_THIS,
+                                        hasPendingEpisodeFocusLock = hasPendingEpisodeFocusLock
+                                    ),
                                     lastFocusedItemId = lastFocusedMoreLikeItemId,
                                     onLastFocusedItemIdChange = { lastFocusedMoreLikeItemId = it },
                                     onRestoreFocusHandled = {
@@ -3052,11 +3543,7 @@ private fun MetaDetailsContent(
                                     listState = trailerListState,
                                     posterCardCornerRadius = posterCardCornerRadiusDp.dp,
                                     upFocusRequester = if (hasVisiblePeopleTabs) trailerTabFocusRequester else seasonDownFocusRequester ?: heroPlayFocusRequester,
-                                    downFocusRequester = when {
-                                        shouldSplitCollection && collection.isNotEmpty() -> collectionSectionFocusRequester
-                                        shouldShowCommentsSection && canToggleEpisodeComments -> commentsSelectedModeFocusRequester
-                                        else -> null
-                                    },
+                                    downFocusRequester = peopleSectionDownFocusRequester,
                                     sectionFocusRequester = trailerSectionFocusRequester,
                                     restoreTrailerId = if (restoreSharedTrailerFocusToken > 0) selectedSharedTrailer?.playbackKey else null,
                                     restoreFocusToken = restoreSharedTrailerFocusToken,
@@ -3076,11 +3563,16 @@ private fun MetaDetailsContent(
                                     listState = collectionListState,
                                     posterCardCornerRadius = posterCardCornerRadiusDp.dp,
                                     upFocusRequester = if (hasVisiblePeopleTabs) collectionTabFocusRequester else seasonDownFocusRequester ?: heroPlayFocusRequester,
-                                    downFocusRequester = if (shouldShowCommentsSection && canToggleEpisodeComments) commentsSelectedModeFocusRequester else null,
+                                    downFocusRequester = peopleSectionDownFocusRequester,
                                     sectionFocusRequester = collectionSectionFocusRequester,
                                     restoreItemId = if (!childOverlayVisible && pendingRestoreType == RestoreTarget.COLLECTION) pendingRestoreCollectionItemId else null,
                                     restoreFocusToken = if (pendingRestoreType == RestoreTarget.COLLECTION) restoreFocusToken else 0,
-                                    blockDefaultRestore = pendingRestoreType != null && pendingRestoreType != RestoreTarget.COLLECTION,
+                                    blockDefaultRestore = shouldBlockSecondarySectionRestore(
+                                        initialHeroFocusRequested = initialHeroFocusRequested,
+                                        pendingRestoreType = pendingRestoreType,
+                                        sectionTarget = RestoreTarget.COLLECTION,
+                                        hasPendingEpisodeFocusLock = hasPendingEpisodeFocusLock
+                                    ),
                                     lastFocusedItemId = lastFocusedCollectionItemId,
                                     onLastFocusedItemIdChange = { lastFocusedCollectionItemId = it },
                                     onRestoreFocusHandled = {
@@ -3113,7 +3605,7 @@ private fun MetaDetailsContent(
                                     } else {
                                         seasonDownFocusRequester ?: heroPlayFocusRequester
                                     },
-                                    downFocusRequester = if (shouldShowCommentsSection && canToggleEpisodeComments) commentsSelectedModeFocusRequester else null,
+                                    downFocusRequester = peopleSectionDownFocusRequester,
                                     firstItemFocusRequester = ratingsContentFocusRequester,
                                     ratingsGridFocusRequester = ratingsGridFocusRequester,
                                     modifier = Modifier.heightIn(min = if (!hasItemsBelow) castSectionHeight else NuvioTheme.spacing.none)
@@ -3143,10 +3635,16 @@ private fun MetaDetailsContent(
                         } else {
                             seasonDownFocusRequester ?: heroPlayFocusRequester
                         },
+                        downFocusRequester = collectionSectionDownFocusRequester,
                         sectionFocusRequester = collectionSectionFocusRequester,
                         restoreItemId = if (!childOverlayVisible && pendingRestoreType == RestoreTarget.COLLECTION) pendingRestoreCollectionItemId else null,
                         restoreFocusToken = if (pendingRestoreType == RestoreTarget.COLLECTION) restoreFocusToken else 0,
-                        blockDefaultRestore = pendingRestoreType != null && pendingRestoreType != RestoreTarget.COLLECTION,
+                        blockDefaultRestore = shouldBlockSecondarySectionRestore(
+                            initialHeroFocusRequested = initialHeroFocusRequested,
+                            pendingRestoreType = pendingRestoreType,
+                            sectionTarget = RestoreTarget.COLLECTION,
+                            hasPendingEpisodeFocusLock = hasPendingEpisodeFocusLock
+                        ),
                         lastFocusedItemId = lastFocusedCollectionItemId,
                         onLastFocusedItemIdChange = { lastFocusedCollectionItemId = it },
                         onRestoreFocusHandled = {
@@ -3185,6 +3683,7 @@ private fun MetaDetailsContent(
                         canLoadMore = canLoadMoreComments,
                         error = commentsError,
                         upFocusRequester = commentsUpFocusRequester,
+                        downFocusRequester = commentsDownFocusRequester,
                         entryFocusToken = commentsEntryFocusToken,
                         onEntryFocusHandled = {
                             commentsEntryFocusToken = 0
@@ -3220,6 +3719,7 @@ private fun MetaDetailsContent(
                             } else {
                                 commentsUpFocusRequester
                             },
+                            downFocusRequester = if (meta.productionCompanies.isNotEmpty()) productionSectionFocusRequester else null,
                             sectionFocusRequester = networkSectionFocusRequester,
                             allowPageScroll = ::allowCompanyPageScroll,
                             windowResetKey = meta.id,
@@ -3246,10 +3746,11 @@ private fun MetaDetailsContent(
                             onRestoreFocusHandled = { clearPendingRestore() },
                             onCompanyFocused = { overflow -> onCompanyRowFocused(overflow) },
                             upFocusRequester = when {
-                                shouldShowCommentsSection && meta.networks.isEmpty() -> commentsRowEntryFocusRequester
-                                meta.networks.isEmpty() -> commentsUpFocusRequester
-                                else -> null
+                                meta.networks.isNotEmpty() -> networkSectionFocusRequester
+                                shouldShowCommentsSection -> commentsRowEntryFocusRequester
+                                else -> commentsUpFocusRequester
                             },
+                            downFocusRequester = null,
                             sectionFocusRequester = productionSectionFocusRequester,
                             allowPageScroll = ::allowCompanyPageScroll,
                             windowResetKey = meta.id,
@@ -3280,6 +3781,7 @@ private fun MetaDetailsContent(
                             } else {
                                 commentsUpFocusRequester
                             },
+                            downFocusRequester = if (meta.networks.isNotEmpty()) networkSectionFocusRequester else null,
                             sectionFocusRequester = productionSectionFocusRequester,
                             allowPageScroll = ::allowCompanyPageScroll,
                             windowResetKey = meta.id,
@@ -3306,10 +3808,11 @@ private fun MetaDetailsContent(
                             onRestoreFocusHandled = { clearPendingRestore() },
                             onCompanyFocused = { overflow -> onCompanyRowFocused(overflow) },
                             upFocusRequester = when {
-                                shouldShowCommentsSection && meta.productionCompanies.isEmpty() -> commentsRowEntryFocusRequester
-                                meta.productionCompanies.isEmpty() -> commentsUpFocusRequester
-                                else -> null
+                                meta.productionCompanies.isNotEmpty() -> productionSectionFocusRequester
+                                shouldShowCommentsSection -> commentsRowEntryFocusRequester
+                                else -> commentsUpFocusRequester
                             },
+                            downFocusRequester = null,
                             sectionFocusRequester = networkSectionFocusRequester,
                             allowPageScroll = ::allowCompanyPageScroll,
                             windowResetKey = meta.id,
@@ -3598,8 +4101,9 @@ private fun BackdropLayer(
             AsyncImage(
                 model = heroBackdropRequest,
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                alpha = backdropAlphaState.value,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = backdropAlphaState.value },
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopEnd
             )
@@ -3607,8 +4111,9 @@ private fun BackdropLayer(
         AsyncImage(
             model = backdropRequest,
             contentDescription = null,
-            modifier = Modifier.fillMaxSize(),
-            alpha = backdropAlphaState.value,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = backdropAlphaState.value },
             onSuccess = { showHeroBackdropUnderlay = false },
             contentScale = ContentScale.Crop,
             alignment = Alignment.TopEnd
@@ -3702,7 +4207,9 @@ private fun PeopleSectionTabs(
     tabs: List<PeopleTabItem>,
     tabsCanFocus: Boolean = true,
     upFocusRequester: FocusRequester? = null,
-    ratingsDownFocusRequester: FocusRequester? = null,
+    contentDownFocusRequester: FocusRequester? = null,
+    onNavigateUp: (() -> Boolean)? = null,
+    onNavigateDown: (() -> Boolean)? = null,
     onTabFocused: (PeopleSectionTab) -> Unit
 ) {
     val defaultRequester = tabs.first().focusRequester
@@ -3732,9 +4239,10 @@ private fun PeopleSectionTabs(
                     selected = activeTab == item.tab,
                     canFocus = tabsCanFocus,
                     focusRequester = item.focusRequester,
-                    activeFocusRequester = if (activeTab != item.tab) restorerRequester else null,
                     upFocusRequester = upFocusRequester,
-                    downFocusRequester = if (item.tab == PeopleSectionTab.RATINGS) ratingsDownFocusRequester else null,
+                    downFocusRequester = contentDownFocusRequester,
+                    onNavigateUp = onNavigateUp,
+                    onNavigateDown = onNavigateDown,
                     onFocused = { onTabFocused(item.tab) }
                 )
             }
@@ -3742,6 +4250,9 @@ private fun PeopleSectionTabs(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .focusRestorer { restorerRequester }
+                .focusGroup()
         ) {
             renderTabs(tabs)
         }
@@ -3755,29 +4266,42 @@ private fun PeopleSectionTabButton(
     selected: Boolean,
     canFocus: Boolean = true,
     focusRequester: FocusRequester,
-    activeFocusRequester: FocusRequester? = null,
     upFocusRequester: FocusRequester? = null,
     downFocusRequester: FocusRequester? = null,
+    onNavigateUp: (() -> Boolean)? = null,
+    onNavigateDown: (() -> Boolean)? = null,
     onFocused: () -> Unit
 ) {
     var isFocused by remember { mutableStateOf(false) }
-
-    LaunchedEffect(isFocused, selected) {
-        if (isFocused && !selected && activeFocusRequester != null) {
-            runCatching { activeFocusRequester.requestFocus() }
-        }
-    }
 
     Card(
         onClick = onFocused,
         modifier = Modifier
             .focusRequester(focusRequester)
+            .onPreviewKeyEvent { event ->
+                val native = event.nativeKeyEvent
+                if (native.action == KeyEvent.ACTION_DOWN) {
+                    when (native.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_UP -> {
+                            if (onNavigateUp != null && onNavigateUp()) {
+                                return@onPreviewKeyEvent true
+                            }
+                        }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            if (onNavigateDown != null && onNavigateDown()) {
+                                return@onPreviewKeyEvent true
+                            }
+                        }
+                    }
+                }
+                false
+            }
             .focusProperties {
                 this.canFocus = canFocus
-                if (upFocusRequester != null) {
+                if (onNavigateUp == null && upFocusRequester != null) {
                     up = upFocusRequester
                 }
-                if (downFocusRequester != null) {
+                if (onNavigateDown == null && downFocusRequester != null) {
                     down = downFocusRequester
                 }
             }
@@ -3792,28 +4316,77 @@ private fun PeopleSectionTabButton(
                 role = Role.Tab
                 this.selected = selected
             },
+        shape = CardDefaults.shape(shape = RoundedCornerShape(NuvioTheme.radii.xl)),
         colors = CardDefaults.colors(
-            containerColor = Color.Transparent,
-            focusedContainerColor = Color.Transparent
+            containerColor = if (selected) NuvioTheme.colors.SurfaceVariant else Color.Transparent,
+            focusedContainerColor = NuvioTheme.colors.Secondary
         ),
         border = CardDefaults.border(
             focusedBorder = Border(
-                border = BorderStroke(NuvioTheme.spacing.none, Color.Transparent),
+                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
                 shape = RoundedCornerShape(NuvioTheme.radii.xl)
             )
         ),
-        scale = CardDefaults.scale(focusedScale = 1.03f)
+        scale = CardDefaults.scale(focusedScale = 1.0f)
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.titleMedium,
             color = when {
-                isFocused -> NuvioTheme.colors.TextPrimary
-                selected -> NuvioTheme.colors.TextPrimary.copy(alpha = 0.92f)
+                isFocused -> NuvioTheme.colors.OnSecondary
+                selected -> NuvioTheme.colors.TextPrimary
                 else -> NuvioTheme.colors.TextPrimary.copy(alpha = 0.55f)
             },
-            modifier = Modifier.padding(horizontal = NuvioTheme.spacing.xxs, vertical = NuvioTheme.spacing.xxs)
+            modifier = Modifier.padding(horizontal = NuvioTheme.spacing.md, vertical = NuvioTheme.spacing.xs)
         )
     }
 }
 
+private fun resolveTargetEpisodeForSeason(
+    episodes: List<Video>,
+    season: Int,
+    nextToWatch: NextToWatch?,
+    episodeProgressMap: Map<Pair<Int, Int>, WatchProgress>,
+    watchedEpisodes: Set<Pair<Int, Int>>,
+    defaultSeriesVideo: Video?
+): Video? {
+    if (episodes.isEmpty()) return null
+
+    // 1. Next to watch if it matches this season
+    if (nextToWatch != null) {
+        val ntwById = episodes.firstOrNull { it.id == nextToWatch.nextVideoId }
+        if (ntwById != null) return ntwById
+
+        if (nextToWatch.nextSeason == null || nextToWatch.nextSeason == season) {
+            val ntwBySeasonEp = episodes.firstOrNull { it.episode == nextToWatch.nextEpisode }
+            if (ntwBySeasonEp != null) return ntwBySeasonEp
+        }
+    }
+
+    // 2. In-progress episode in this season
+    val inProgress = episodes.firstOrNull { ep ->
+        val s = ep.season ?: season
+        val e = ep.episode ?: return@firstOrNull false
+        episodeProgressMap[s to e]?.isInProgress() == true
+    }
+    if (inProgress != null) return inProgress
+
+    // 3. Next unwatched episode in this season
+    val watchedIndices = episodes.mapIndexedNotNull { index, ep ->
+        val s = ep.season ?: season
+        val e = ep.episode ?: return@mapIndexedNotNull null
+        val isWatched = episodeProgressMap[s to e]?.isCompleted() == true || (s to e) in watchedEpisodes
+        if (isWatched) index else null
+    }
+    if (watchedIndices.isNotEmpty()) {
+        val lastWatchedIndex = watchedIndices.maxOrNull() ?: -1
+        val nextUnwatched = episodes.getOrNull(lastWatchedIndex + 1)
+        if (nextUnwatched != null) return nextUnwatched
+        val lastWatched = episodes.getOrNull(lastWatchedIndex)
+        if (lastWatched != null) return lastWatched
+    }
+
+    // 4. Default episode or first episode in season
+    val defaultEp = defaultSeriesVideo?.takeIf { defaultVid -> episodes.any { it.id == defaultVid.id } }
+    return defaultEp ?: episodes.firstOrNull()
+}

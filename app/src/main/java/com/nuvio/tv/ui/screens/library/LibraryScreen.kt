@@ -113,7 +113,7 @@ import com.nuvio.tv.ui.util.localizedGenreLabel
 import kotlinx.coroutines.delay
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextDirection
-import androidx.compose.ui.text.TextStyle
+import com.nuvio.tv.LocalOpenSidebar
 import com.nuvio.tv.R
 
 private const val KEY_REPEAT_THROTTLE_MS = 80L
@@ -144,6 +144,7 @@ fun LibraryScreen(
     val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
     val watchedSeriesIds by viewModel.watchedSeriesIds.collectAsState()
     val activityContext = LocalContext.current
+    val openSidebar = LocalOpenSidebar.current
     val scope = rememberCoroutineScope()
     var showDeleteConfirm by remember(uiState.showManageDialog) { mutableStateOf(false) }
     var expandedPicker by remember { mutableStateOf<String?>(null) }
@@ -151,7 +152,9 @@ fun LibraryScreen(
     val servers by serversViewModel.servers.collectAsState()
     val serverShelves by serversViewModel.shelves.collectAsState()
     val hasServers = servers.enabledConnections.isNotEmpty()
-    val viewModes = LibraryViewMode.entries.filter { it != LibraryViewMode.Servers || hasServers }
+    val viewModes = remember(hasServers) {
+        LibraryViewMode.entries.filter { it != LibraryViewMode.Servers || hasServers }
+    }
     val viewMode = selectedViewMode.takeIf { it in viewModes } ?: LibraryViewMode.Saved
     var activeCloudItem by remember { mutableStateOf<CloudLibraryItem?>(null) }
     var pendingCloudPlayback by remember { mutableStateOf<CloudLibraryPlaybackInfo?>(null) }
@@ -170,8 +173,9 @@ fun LibraryScreen(
     val visibleItemIndexByKey = remember(visibleItemKeys) {
         visibleItemKeys.withIndex().associate { (index, key) -> key to index }
     }
-    val posterFocusRequesters = remember(visibleItemKeys) {
-        visibleItemKeys.associateWith { FocusRequester() }
+    val posterFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val getPosterFocusRequester: (String) -> FocusRequester = remember(posterFocusRequesters) {
+        { key -> posterFocusRequesters.getOrPut(key) { FocusRequester() } }
     }
     val layoutDirection = LocalLayoutDirection.current
     val firstVisiblePosterKey = visibleItemKeys.firstOrNull()
@@ -182,11 +186,13 @@ fun LibraryScreen(
             keys.firstOrNull() // First in logical order = leftmost in LTR
         }
     }
-    val posterCardStyle = PosterCardDefaults.Style.copy(
-        width = uiState.posterCardWidthDp.dp,
-        height = (uiState.posterCardWidthDp * 3 / 2).dp,
-        cornerRadius = uiState.posterCardCornerRadiusDp.dp
-    )
+    val posterCardStyle = remember(uiState.posterCardWidthDp, uiState.posterCardCornerRadiusDp) {
+        PosterCardDefaults.Style.copy(
+            width = uiState.posterCardWidthDp.dp,
+            height = (uiState.posterCardWidthDp * 3 / 2).dp,
+            cornerRadius = uiState.posterCardCornerRadiusDp.dp
+        )
+    }
 
     val routeCloudPlayback: (CloudLibraryPlaybackInfo) -> Unit = { info ->
         scope.launch {
@@ -226,7 +232,11 @@ fun LibraryScreen(
         if (!uiState.isLoading && pendingPrimaryFocus) {
             val restoreKey = lastFocusedPosterKey
             val restoreIndex = restoreKey?.let { visibleItemIndexByKey[it] }
-            val restoreRequester = restoreKey?.let { posterFocusRequesters[it] }
+            val restoreRequester = if (restoreIndex != null && restoreKey != null) {
+                getPosterFocusRequester(restoreKey)
+            } else {
+                null
+            }
 
             var focused = false
             if (restoreIndex != null && restoreRequester != null) {
@@ -257,9 +267,8 @@ fun LibraryScreen(
         runCatching { gridState.scrollToItem(0) }
         var focused = false
         repeat(6) {
-            focused = posterFocusRequesters[targetKey]
-                ?.let { requester -> runCatching { requester.requestFocus() }.isSuccess }
-                ?: false
+            focused = getPosterFocusRequester(targetKey)
+                .let { requester -> runCatching { requester.requestFocus() }.isSuccess }
             if (focused) return@LaunchedEffect
             delay(24)
         }
@@ -313,10 +322,10 @@ fun LibraryScreen(
             .background(NuvioTheme.colors.Background)
             .focusRestorer {
                 val lastKey = lastFocusedPosterKey
-                (if (lastKey != null && lastKey in posterFocusRequesters) {
-                    posterFocusRequesters[lastKey]
+                (if (lastKey != null && visibleItemIndexByKey.containsKey(lastKey)) {
+                    getPosterFocusRequester(lastKey)
                 } else {
-                    posterFocusRequesters[firstVisibleCardKey]
+                    firstVisibleCardKey?.let { getPosterFocusRequester(it) }
                 }) ?: FocusRequester()
             }
             .onPreviewKeyEvent { event ->
@@ -494,8 +503,30 @@ fun LibraryScreen(
                     item = previewForLongPress,
                     posterCardStyle = posterCardStyle,
                     isWatched = if (isSeries) item.id in watchedSeriesIds else item.id in watchedMovieIds,
-                    focusRequester = posterFocusRequesters[focusKey],
+                    focusRequester = getPosterFocusRequester(focusKey),
                     showLabel = true,
+                    modifier = Modifier.onPreviewKeyEvent { event ->
+                        val native = event.nativeKeyEvent
+                        if (native.action == AndroidKeyEvent.ACTION_DOWN &&
+                            native.keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT
+                        ) {
+                            val itemInfo = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == focusKey }
+                            val isFirstColumn = if (itemInfo != null) {
+                                if (itemInfo.column == 0) {
+                                    true
+                                } else {
+                                    val sameRow = gridState.layoutInfo.visibleItemsInfo.filter { it.row == itemInfo.row }
+                                    sameRow.minByOrNull { it.offset.x }?.key == focusKey
+                                }
+                            } else false
+
+                            if (isFirstColumn && openSidebar != null) {
+                                openSidebar()
+                                return@onPreviewKeyEvent true
+                            }
+                        }
+                        false
+                    },
                     onFocused = {
                         lastFocusedPosterKey = focusKey
                         viewModel.prefetchMetaOnFocus(item.id, item.type)
@@ -532,7 +563,13 @@ fun LibraryScreen(
                 },
                 onItemClick = { itemId, itemType, addonBaseUrl -> onNavigateToDetail(itemId, itemType, addonBaseUrl) },
                 onSeeAll = { row -> onNavigateToCatalogSeeAll(row.catalogId, row.addonId, row.apiType) },
-                onItemLongPress = { item, addonBaseUrl -> viewModel.posterOptions.show(item, addonBaseUrl) }
+                onItemLongPress = { item, addonBaseUrl -> viewModel.posterOptions.show(item, addonBaseUrl) },
+                onNavigateLeftOnFirstItem = {
+                    if (openSidebar != null) {
+                        openSidebar()
+                        true
+                    } else false
+                }
             )
         } else {
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -612,6 +649,12 @@ fun LibraryScreen(
                             1 -> viewModel.resolveCloudPlayback(item, playableFiles.first(), routeCloudPlayback)
                             else -> activeCloudItem = item
                         }
+                    },
+                    onNavigateLeft = {
+                        if (openSidebar != null) {
+                            openSidebar()
+                            true
+                        } else false
                     }
                 )
             }
@@ -988,12 +1031,26 @@ private fun CloudLibraryLoadingState() {
 private fun CloudLibraryCard(
     item: CloudLibraryItem,
     isResolving: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onNavigateLeft: (() -> Boolean)? = null
 ) {
     val fileLine = cloudLibraryFileLine(item)
     Card(
         onClick = { if (!isResolving) onClick() },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (onNavigateLeft != null) {
+                    Modifier.onPreviewKeyEvent { event ->
+                        val native = event.nativeKeyEvent
+                        if (native.action == AndroidKeyEvent.ACTION_DOWN &&
+                            native.keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT
+                        ) {
+                            onNavigateLeft()
+                        } else false
+                    }
+                } else Modifier
+            ),
         shape = CardDefaults.shape(RoundedCornerShape(10.dp)),
         colors = CardDefaults.colors(
             containerColor = NuvioTheme.colors.BackgroundCard,
@@ -1096,6 +1153,17 @@ private fun CloudFilePickerDialog(
     onPlay: (CloudLibraryFile) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val displayFiles = remember(item.playableFiles) {
+        val hasEpisodePattern = item.playableFiles.any { file ->
+            file.name.contains(Regex("(?i)s\\d+e\\d+|ep?\\d+|episode\\s*\\d+"))
+        }
+        if (!hasEpisodePattern) {
+            item.playableFiles.sortedByDescending { it.sizeBytes ?: 0L }
+        } else {
+            item.playableFiles
+        }
+    }
+
     NuvioDialog(
         onDismiss = onDismiss,
         title = stringResource(R.string.cloud_library_file_picker_title),
@@ -1109,7 +1177,7 @@ private fun CloudFilePickerDialog(
                 .heightIn(max = 420.dp),
             verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
         ) {
-            items(item.playableFiles, key = { it.stableKey }) { file ->
+            items(displayFiles, key = { it.stableKey }) { file ->
                 val resolving = resolvingFileKey == "${item.stableKey}:${file.stableKey}"
                 Card(
                     onClick = { if (!resolving) onPlay(file) },

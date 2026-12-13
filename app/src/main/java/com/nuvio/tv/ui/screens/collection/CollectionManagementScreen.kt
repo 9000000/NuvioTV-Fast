@@ -227,6 +227,14 @@ fun CollectionManagementScreen(
                 color = NuvioTheme.colors.TextPrimary,
             )
             val headerActionsEnabled = uiState.movingCollectionKey == null
+            val firstCollectionEditRequester = uiState.collections.firstOrNull()?.id?.let { firstId ->
+                itemFocusRequesters.getOrPut(firstId) { FocusRequester() }
+            }
+            val singleCollectionDownModifier = if (uiState.collections.size == 1 && firstCollectionEditRequester != null) {
+                Modifier.focusProperties { down = firstCollectionEditRequester }
+            } else {
+                Modifier
+            }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm),
                 modifier = Modifier.focusEntryTarget(newButtonFocusRequester)
@@ -260,6 +268,7 @@ fun CollectionManagementScreen(
                                 }
                             }
                         },
+                        modifier = singleCollectionDownModifier,
                         enabled = headerActionsEnabled
                     ) {
                         Text(exportMessage?.let {
@@ -277,13 +286,12 @@ fun CollectionManagementScreen(
                         pendingFocusTarget = "import"
                         viewModel.showImportDialog()
                     },
-                    modifier = Modifier.focusRequester(importButtonFocusRequester),
+                    modifier = Modifier
+                        .focusRequester(importButtonFocusRequester)
+                        .then(singleCollectionDownModifier),
                     enabled = headerActionsEnabled
                 ) {
                     Text(stringResource(R.string.collections_import))
-                }
-                val firstCollectionEditRequester = uiState.collections.firstOrNull()?.id?.let { firstId ->
-                    itemFocusRequesters.getOrPut(firstId) { FocusRequester() }
                 }
                 NuvioButton(
                     onClick = {

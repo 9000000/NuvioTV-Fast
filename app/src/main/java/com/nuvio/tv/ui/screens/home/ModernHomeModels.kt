@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.memory.MemoryCache
 import com.nuvio.tv.core.image.CustomPosterFallbackInterceptor
@@ -32,6 +33,56 @@ internal const val MODERN_HERO_MEDIA_WIDTH_FRACTION = 0.72f
 internal const val MODERN_TRAILER_OVERSCAN_ZOOM = 1.35f
 internal const val MODERN_HERO_FOCUS_DEBOUNCE_MS = 450L
 internal val MODERN_ROW_HEADER_FOCUS_INSET = 40.dp
+internal val MODERN_ROW_TITLE_BOTTOM_SPACING = 4.dp
+internal val MODERN_ROW_CARD_VERTICAL_PADDING = 6.dp
+internal val MODERN_SINGLE_ROW_BOTTOM_INSET = 10.dp
+private const val MODERN_ROWS_VIEWPORT_MAX_FRACTION = 0.6f
+
+/**
+ * Computes the height of the Modern Home rows viewport.
+ * When [singleRowEnabled] is true, lowers the viewport to the bottom of the screen sized to fit
+ * one row using [catalogCardHeight] (expanding only when a visible Continue Watching row uses
+ * taller cards so it is never clipped), plus a safe bottom inset for the focus ring glow.
+ */
+internal fun modernRowsViewportHeight(
+    screenHeight: Dp,
+    defaultFraction: Float,
+    singleRowEnabled: Boolean,
+    rowTitleHeight: Dp,
+    catalogCardHeight: Dp,
+    continueWatchingCardHeight: Dp = 0.dp,
+    hasContinueWatchingRow: Boolean = false,
+    labelHeight: Dp = 0.dp
+): Dp {
+    val defaultHeight = screenHeight * defaultFraction
+    if (!singleRowEnabled) return defaultHeight
+    val effectiveCardHeight = if (hasContinueWatchingRow) {
+        maxOf(catalogCardHeight, continueWatchingCardHeight)
+    } else {
+        catalogCardHeight
+    }
+    val singleRowHeight = rowTitleHeight +
+        MODERN_ROW_TITLE_BOTTOM_SPACING +
+        effectiveCardHeight +
+        labelHeight +
+        (MODERN_ROW_CARD_VERTICAL_PADDING * 2) +
+        MODERN_SINGLE_ROW_BOTTOM_INSET
+    return singleRowHeight.coerceAtMost(screenHeight)
+}
+
+/**
+ * Keeps hero title and description anchored at the upper-left default position even when single-row
+ * mode lowers the poster strip to the bottom of the screen.
+ */
+internal fun modernHeroMetadataBottomPadding(
+    screenHeight: Dp,
+    defaultFraction: Float,
+    rowsViewportHeight: Dp,
+    spacingAboveRows: Dp
+): Dp {
+    val defaultRowsViewportHeight = screenHeight * defaultFraction
+    return maxOf(rowsViewportHeight, defaultRowsViewportHeight) + spacingAboveRows
+}
 internal const val MODERN_CONTINUE_WATCHING_ROW_KEY = "continue_watching"
 internal const val MODERN_UPCOMING_ROW_KEY = "upcoming_section"
 internal val MODERN_LANDSCAPE_LOGO_GRADIENT = Brush.verticalGradient(
@@ -73,7 +124,11 @@ data class HeroPreview(
 
 @Immutable
 sealed class ModernPayload {
-    data class ContinueWatching(val item: ContinueWatchingItem) : ModernPayload()
+    data class ContinueWatching(
+        val item: ContinueWatchingItem,
+        val fallbackImageUrl: String? = null,
+        val showClearlogoOverlay: Boolean = false
+    ) : ModernPayload()
     data class Catalog(
         val focusKey: String,
         val itemId: String,
@@ -193,11 +248,13 @@ class ModernCarouselRowBuildCache {
     var continueWatchingAirsDateTemplate: String = ""
     var continueWatchingUpcomingLabel: String = ""
     var continueWatchingUseLandscapePosters: Boolean = false
+    var continueWatchingAlwaysShowLandscapeClearlogo: Boolean = false
     var continueWatchingShowImdbRatings: Boolean = true
     var continueWatchingRow: HeroCarouselRow? = null
     var upcomingItems: List<ContinueWatchingItem> = emptyList()
     var upcomingTitle: String = ""
     var upcomingUseLandscapePosters: Boolean = false
+    var upcomingAlwaysShowLandscapeClearlogo: Boolean = false
     var upcomingShowImdbRatings: Boolean = true
     var upcomingRow: HeroCarouselRow? = null
     internal val catalogRows = java.util.concurrent.ConcurrentHashMap<String, ModernCatalogRowBuildCacheEntry>()
@@ -260,6 +317,62 @@ internal fun ModernCarouselItem.catalogCardMetrics(
     }
 }
 
+internal fun HeroCarouselRow.isContinueWatchingLikeRow(): Boolean =
+    key == MODERN_CONTINUE_WATCHING_ROW_KEY || key == MODERN_UPCOMING_ROW_KEY
+
+internal fun HeroCarouselRow.representativeCardItem(): ModernCarouselItem? =
+    items.list.firstOrNull { item ->
+        val catalogPayload = item.payload as? ModernPayload.Catalog
+        catalogPayload == null || !catalogPayload.itemId.startsWith("__placeholder_")
+    } ?: items.list.firstOrNull()
+
+internal fun HeroCarouselRow.effectivePosterShape(useLandscapePosters: Boolean): PosterShape {
+    val rep = representativeCardItem() ?: return if (useLandscapePosters) PosterShape.LANDSCAPE else PosterShape.POSTER
+    if (useLandscapePosters && rep.payload !is ModernPayload.CollectionFolder) {
+        return PosterShape.LANDSCAPE
+    }
+    return when (val payload = rep.payload) {
+        is ModernPayload.Catalog -> rep.metaPreview?.posterShape ?: PosterShape.POSTER
+        is ModernPayload.CollectionFolder -> payload.posterShape
+        is ModernPayload.ContinueWatching -> PosterShape.POSTER
+    }
+}
+
+internal fun HeroCarouselRow.isLandscapeRow(useLandscapePosters: Boolean): Boolean =
+    !isContinueWatchingLikeRow() && effectivePosterShape(useLandscapePosters) == PosterShape.LANDSCAPE
+
+internal fun HeroCarouselRow.effectiveCatalogCardMetrics(
+    useLandscapePosters: Boolean,
+    portraitCardWidth: androidx.compose.ui.unit.Dp,
+    portraitCardHeight: androidx.compose.ui.unit.Dp,
+    landscapeCardWidth: androidx.compose.ui.unit.Dp,
+    landscapeCardHeight: androidx.compose.ui.unit.Dp,
+    continueWatchingCardWidth: androidx.compose.ui.unit.Dp,
+    continueWatchingCardHeight: androidx.compose.ui.unit.Dp
+): ModernCatalogCardMetrics {
+    if (isContinueWatchingLikeRow()) {
+        return ModernCatalogCardMetrics(
+            width = continueWatchingCardWidth,
+            height = continueWatchingCardHeight
+        )
+    }
+    val rep = representativeCardItem()
+    if (rep != null) {
+        return rep.catalogCardMetrics(
+            useLandscapePosters = useLandscapePosters,
+            portraitCardWidth = portraitCardWidth,
+            portraitCardHeight = portraitCardHeight,
+            landscapeCardWidth = landscapeCardWidth,
+            landscapeCardHeight = landscapeCardHeight
+        )
+    }
+    return if (useLandscapePosters) {
+        ModernCatalogCardMetrics(width = landscapeCardWidth, height = landscapeCardHeight)
+    } else {
+        ModernCatalogCardMetrics(width = portraitCardWidth, height = portraitCardHeight)
+    }
+}
+
 internal fun ModernCarouselItem.catalogCardRequestMetrics(
     useLandscapePosters: Boolean,
     portraitCardWidth: androidx.compose.ui.unit.Dp,
@@ -311,6 +424,7 @@ internal fun cardImageMemoryCacheKey(
 internal fun buildContinueWatchingItem(
     item: ContinueWatchingItem,
     useLandscapePosters: Boolean,
+    alwaysShowLandscapeClearlogo: Boolean = false,
     showImdbRatings: Boolean,
     detailImdbRatingsVisibility: com.nuvio.tv.domain.model.DetailImdbRatingsVisibility =
         com.nuvio.tv.domain.model.DetailImdbRatingsVisibility.SHOW_ALL,
@@ -318,6 +432,9 @@ internal fun buildContinueWatchingItem(
     upcomingLabel: String,
     context: android.content.Context
 ): ModernCarouselItem {
+    val expandedArtwork = item.resolveExpandedBackdropArtwork(
+        alwaysShowLandscapeClearlogo = alwaysShowLandscapeClearlogo
+    )
     val secondaryHighlightText = when (item) {
         is ContinueWatchingItem.InProgress -> {
             val progress = item.progress
@@ -379,11 +496,7 @@ internal fun buildContinueWatchingItem(
                 genres = item.genres.asStable(),
                 poster = item.progress.poster,
                 backdrop = item.progress.backdrop,
-                imageUrl = if (useLandscapePosters) {
-                    item.customLandscapePoster ?: item.progress.backdrop ?: item.progress.poster
-                } else {
-                    item.progress.poster ?: item.progress.backdrop
-                },
+                imageUrl = expandedArtwork.imageUrl,
                 mdbListRatings = item.mdbListRatings
             )
         }
@@ -411,40 +524,13 @@ internal fun buildContinueWatchingItem(
                 genres = item.info.genres.asStable(),
                 poster = item.info.poster,
                 backdrop = item.info.backdrop,
-                imageUrl = if (useLandscapePosters) {
-                    item.customLandscapePoster ?: firstNonBlank(item.info.backdrop, item.info.poster, item.info.thumbnail)
-                } else {
-                    firstNonBlank(item.info.poster, item.info.backdrop, item.info.thumbnail)
-                },
+                imageUrl = expandedArtwork.imageUrl,
                 mdbListRatings = item.info.mdbListRatings
             )
         }
     }
 
-    val imageUrl = when (item) {
-        is ContinueWatchingItem.InProgress -> if (useLandscapePosters) {
-            item.customLandscapePoster ?: if (isSeriesType(item.progress.contentType)) {
-                firstNonBlank(item.episodeThumbnail, item.progress.poster, item.progress.backdrop)
-            } else {
-                firstNonBlank(item.progress.backdrop, item.progress.poster)
-            }
-        } else {
-            if (isSeriesType(item.progress.contentType)) {
-                firstNonBlank(heroPreview.poster, item.progress.poster, item.progress.backdrop)
-            } else {
-                firstNonBlank(item.progress.poster, item.progress.backdrop)
-            }
-        }
-        is ContinueWatchingItem.NextUp -> if (useLandscapePosters) {
-            item.customLandscapePoster ?: if (item.info.hasAired) {
-                firstNonBlank(item.info.thumbnail, item.info.poster, item.info.backdrop)
-            } else {
-                firstNonBlank(item.info.backdrop, item.info.poster, item.info.thumbnail)
-            }
-        } else {
-            firstNonBlank(item.info.poster, item.info.backdrop, item.info.thumbnail)
-        }
-    }
+    val imageUrl = expandedArtwork.imageUrl
 
     return ModernCarouselItem(
         key = continueWatchingItemKey(item),
@@ -477,7 +563,11 @@ internal fun buildContinueWatchingItem(
         },
         imageUrl = imageUrl,
         heroPreview = heroPreview.copy(imageUrl = imageUrl ?: heroPreview.imageUrl),
-        payload = ModernPayload.ContinueWatching(item)
+        payload = ModernPayload.ContinueWatching(
+            item = item,
+            fallbackImageUrl = expandedArtwork.fallbackUrl,
+            showClearlogoOverlay = expandedArtwork.showOverlay
+        )
     )
 }
 

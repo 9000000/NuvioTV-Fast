@@ -14,7 +14,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.runtime.CompositionLocalProvider
@@ -132,7 +134,7 @@ import com.nuvio.tv.ui.util.rememberLongPressKeyTracker
 
 private const val EPISODE_CARD_CONTENT_TYPE = "episode_card"
 private const val EPISODE_SCROLL_REPEAT_THROTTLE_MS = 80L
-private const val EPISODE_RESTORE_FALLBACK_MS = 250L
+internal const val EPISODE_RESTORE_FALLBACK_MS = 650L
 private const val EPISODE_RESTORE_FOCUS_ATTEMPTS = 24
 private const val EPISODE_OVERLAY_PREFETCH_DELAY_MS = 120L
 private const val SEASON_POSTER_ASPECT = 2f / 3f
@@ -161,6 +163,40 @@ internal fun resolveSeasonPosters(meta: Meta, seasons: List<Int>): Map<Int, Stri
     return posters.takeIf { it.isNotEmpty() }
 }
 
+// [CUSTOM-HOOK: M12-Leanback]
+internal fun resolveSeasonTabFocusRequester(
+    season: Int,
+    seasonFocusRequesters: MutableMap<Int, FocusRequester>
+): FocusRequester = seasonFocusRequesters.getOrPut(season) { FocusRequester() }
+
+internal fun handleSeasonTabDpadDownKey(
+    action: Int,
+    keyCode: Int,
+    onDpadDownPending: () -> Unit,
+    onNavigateDown: (() -> Boolean)?
+): Boolean {
+    if (action == AndroidKeyEvent.ACTION_DOWN && keyCode == AndroidKeyEvent.KEYCODE_DPAD_DOWN) {
+        onDpadDownPending()
+        if (onNavigateDown != null && onNavigateDown()) {
+            return true
+        }
+    }
+    return false
+}
+
+internal fun handleSeasonTabDpadUpKey(
+    action: Int,
+    keyCode: Int,
+    onNavigateUp: (() -> Boolean)?
+): Boolean {
+    if (action == AndroidKeyEvent.ACTION_DOWN && keyCode == AndroidKeyEvent.KEYCODE_DPAD_UP) {
+        if (onNavigateUp != null && onNavigateUp()) {
+            return true
+        }
+    }
+    return false
+}
+
 @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun SeasonTabs(
@@ -168,9 +204,12 @@ fun SeasonTabs(
     selectedSeason: Int,
     onSeasonSelected: (Int) -> Unit,
     onSeasonLongPress: (Int) -> Unit = {},
-    selectedTabFocusRequester: FocusRequester,
+    seasonFocusRequesters: MutableMap<Int, FocusRequester> = remember { mutableMapOf() },
+    selectedTabFocusRequester: FocusRequester? = null,
     upFocusRequester: FocusRequester? = null,
     downFocusRequester: FocusRequester? = null,
+    onNavigateUp: (() -> Boolean)? = null,
+    onNavigateDown: (() -> Boolean)? = null,
     isFocusEnabled: Boolean = true,
     posterStyle: SeasonPosterTabsStyle? = null
 ) {
@@ -185,7 +224,6 @@ fun SeasonTabs(
 
     var lastAppliedSeason by remember { mutableStateOf(selectedSeason) }
     var lastFocusedSeason by remember { mutableStateOf(selectedSeason) }
-    val seasonFocusRequesters = remember { mutableMapOf<Int, FocusRequester>() }
     if (lastAppliedSeason != selectedSeason) {
         lastAppliedSeason = selectedSeason
         lastFocusedSeason = selectedSeason
@@ -222,19 +260,19 @@ fun SeasonTabs(
         lazyListState.requestScrollToItem(selectedIndex)
     }
 
-    val restorerRequester = remember(lastFocusedSeason, selectedSeason, selectedTabFocusRequester) {
-        when {
-            lastFocusedSeason == selectedSeason -> selectedTabFocusRequester
-            else -> seasonFocusRequesters.getOrPut(lastFocusedSeason) { FocusRequester() }
-        }
+    val restorerRequester = remember(lastFocusedSeason, selectedSeason) {
+        val target = if (sortedSeasons.contains(lastFocusedSeason)) lastFocusedSeason else selectedSeason
+        seasonFocusRequesters.getOrPut(target) { FocusRequester() }
     }
 
     val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
+    val animationsEnabled = NuvioTheme.animationsEnabled
     val rowStartPaddingPx = with(LocalDensity.current) { NuvioTheme.spacing.xxxl.toPx() }
-    val seasonBringIntoViewSpec = remember(defaultBringIntoViewSpec, rowStartPaddingPx, isRtl) {
+    val seasonBringIntoViewSpec = remember(defaultBringIntoViewSpec, rowStartPaddingPx, isRtl, animationsEnabled) {
         @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
         object : BringIntoViewSpec {
-            override val scrollAnimationSpec: AnimationSpec<Float> = defaultBringIntoViewSpec.scrollAnimationSpec
+            override val scrollAnimationSpec: AnimationSpec<Float> =
+                if (animationsEnabled) tween(durationMillis = 110, easing = LinearOutSlowInEasing) else snap()
 
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
                 if (isRtl) {
@@ -249,6 +287,7 @@ fun SeasonTabs(
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (selectedTabFocusRequester != null) Modifier.focusRequester(selectedTabFocusRequester) else Modifier)
                 .onFocusChanged { seasonRowHasFocus = it.hasFocus }
                 .onPreviewKeyEvent { event ->
                     val native = event.nativeKeyEvent
@@ -281,10 +320,8 @@ fun SeasonTabs(
         ) {
             items(sortedSeasons, key = { it }) { season ->
                 val isSelected = season == selectedSeason
-                val seasonFocusRequester = if (isSelected) {
-                    selectedTabFocusRequester
-                } else {
-                    remember(season) { seasonFocusRequesters.getOrPut(season) { FocusRequester() } }
+                val seasonFocusRequester = remember(season) {
+                    resolveSeasonTabFocusRequester(season, seasonFocusRequesters)
                 }
                 SeasonTab(
                     season = season,
@@ -298,9 +335,18 @@ fun SeasonTabs(
                     focusRequester = seasonFocusRequester,
                     upFocusRequester = upFocusRequester,
                     downFocusRequester = downFocusRequester,
+                    onNavigateUp = onNavigateUp,
+                    onNavigateDown = onNavigateDown,
                     onClick = onTabClick,
                     onLongPress = onTabLongPress,
-                    onFocused = onTabFocused
+                    onFocused = onTabFocused,
+                    onDpadDownPending = {
+                        if (pendingSeason != null) {
+                            val s = pendingSeason
+                            pendingSeason = null
+                            if (s != null) onSeasonSelected(s)
+                        }
+                    }
                 )
             }
         }
@@ -321,9 +367,12 @@ private fun SeasonTab(
     focusRequester: FocusRequester,
     upFocusRequester: FocusRequester?,
     downFocusRequester: FocusRequester?,
+    onNavigateUp: (() -> Boolean)? = null,
+    onNavigateDown: (() -> Boolean)? = null,
     onClick: (Int) -> Unit,
     onLongPress: (Int) -> Unit,
-    onFocused: (Int, Boolean) -> Unit
+    onFocused: (Int, Boolean) -> Unit,
+    onDpadDownPending: () -> Unit = {}
 ) {
     val tabShape = remember(isPosterMode) {
         RoundedCornerShape(if (isPosterMode) SEASON_TAB_POSTER_CORNER_RADIUS else 20.dp)
@@ -381,10 +430,10 @@ private fun SeasonTab(
                     canFocus = isFocusEnabled
                     if (isRightEdge) right = FocusRequester.Cancel
                     if (isLeftEdge) left = FocusRequester.Cancel
-                    if (isSelected && downFocusRequester != null) {
+                    if (onNavigateDown == null && isSelected && downFocusRequester != null) {
                         down = downFocusRequester
                     }
-                    if (upFocusRequester != null) {
+                    if (onNavigateUp == null && upFocusRequester != null) {
                         up = upFocusRequester
                     }
                 }
@@ -397,6 +446,24 @@ private fun SeasonTab(
                 }
                 .onPreviewKeyEvent { event ->
                     val native = event.nativeKeyEvent
+                    // [CUSTOM-HOOK: M12-Leanback]
+                    if (handleSeasonTabDpadUpKey(
+                            action = native.action,
+                            keyCode = native.keyCode,
+                            onNavigateUp = onNavigateUp
+                        )
+                    ) {
+                        return@onPreviewKeyEvent true
+                    }
+                    if (handleSeasonTabDpadDownKey(
+                            action = native.action,
+                            keyCode = native.keyCode,
+                            onDpadDownPending = onDpadDownPending,
+                            onNavigateDown = onNavigateDown
+                        )
+                    ) {
+                        return@onPreviewKeyEvent true
+                    }
                     if (native.action == AndroidKeyEvent.ACTION_DOWN) {
                         if (native.keyCode == AndroidKeyEvent.KEYCODE_MENU) {
                             longPressTriggered = true
@@ -536,6 +603,13 @@ fun EpisodesRow(
     onMarkPreviousEpisodesWatched: (Video) -> Unit = {},
     upFocusRequester: FocusRequester? = null,
     downFocusRequester: FocusRequester? = null,
+    // [CUSTOM-HOOK: M12-Leanback]
+    entryFocusRequester: FocusRequester? = null,
+    entryFocusNonce: Int = 0,
+    entryFocusIndex: Int = 0,
+    onClearEntryFocus: () -> Unit = {},
+    onNavigateDown: (() -> Boolean)? = null,
+    onNavigateUp: (() -> Boolean)? = null,
     episodeFocusRequesters: MutableMap<String, FocusRequester> = mutableMapOf(),
     restoreEpisodeId: String? = null,
     restoreFocusToken: Int = 0,
@@ -545,6 +619,7 @@ fun EpisodesRow(
     onScrollToEpisodeHandled: () -> Unit = {},
     anchorEpisodeId: String? = null,
     windowResetKey: String? = null,
+    isFocusEnabled: Boolean = true,
     ratingMedia: (Video) -> TrackingMediaReference? = { null },
     /**
      * Called when the user moves past the row's start (direction = -1) or end (direction = 1).
@@ -557,6 +632,57 @@ fun EpisodesRow(
      */
     isInteractive: Boolean = true
 ) {
+    // [CUSTOM-HOOK: M12-Leanback]
+    if (com.nuvio.tv.ui.fast.FastUiConfig.useNativeLeanbackDetailRows) {
+        LeanbackEpisodesRow(
+            episodes = episodes,
+            episodeProgressMap = episodeProgressMap,
+            episodeRatings = episodeRatings,
+            watchedEpisodes = watchedEpisodes,
+            rewatchedEpisodes = rewatchedEpisodes,
+            episodeWatchedPendingKeys = episodeWatchedPendingKeys,
+            blurUnwatchedEpisodes = blurUnwatchedEpisodes,
+            episodeOptionsOverlayStyle = episodeOptionsOverlayStyle,
+            posterCardCornerRadiusDp = posterCardCornerRadiusDp,
+            onEpisodeClick = onEpisodeClick,
+            canPlayEpisode = canPlayEpisode,
+            onEpisodeManualPlayClick = onEpisodeManualPlayClick,
+            onEpisodeStartFromBeginningClick = onEpisodeStartFromBeginningClick,
+            onToggleEpisodeWatched = onToggleEpisodeWatched,
+            onMarkEpisodeRewatched = onMarkEpisodeRewatched,
+            onUnmarkEpisodeRewatched = onUnmarkEpisodeRewatched,
+            showManualPlayOption = showManualPlayOption,
+            onMarkSeasonWatched = onMarkSeasonWatched,
+            onMarkSeasonUnwatched = onMarkSeasonUnwatched,
+            isSeasonFullyWatched = isSeasonFullyWatched,
+            selectedSeason = selectedSeason,
+            onOpenEpisodeComments = onOpenEpisodeComments,
+            showOpenEpisodeComments = showOpenEpisodeComments,
+            onMarkPreviousEpisodesWatched = onMarkPreviousEpisodesWatched,
+            upFocusRequester = upFocusRequester,
+            downFocusRequester = downFocusRequester,
+            entryFocusRequester = entryFocusRequester,
+            entryFocusNonce = entryFocusNonce,
+            entryFocusIndex = entryFocusIndex,
+            onClearEntryFocus = onClearEntryFocus,
+            onNavigateDown = onNavigateDown,
+            onNavigateUp = onNavigateUp,
+            episodeFocusRequesters = episodeFocusRequesters,
+            restoreEpisodeId = restoreEpisodeId,
+            restoreFocusToken = restoreFocusToken,
+            onRestoreFocusHandled = onRestoreFocusHandled,
+            onEpisodeFocused = onEpisodeFocused,
+            scrollToEpisodeId = scrollToEpisodeId,
+            onScrollToEpisodeHandled = onScrollToEpisodeHandled,
+            anchorEpisodeId = anchorEpisodeId,
+            windowResetKey = windowResetKey,
+            isFocusEnabled = isFocusEnabled,
+            ratingMedia = ratingMedia,
+            onSeasonEdgeReached = onSeasonEdgeReached,
+            isInteractive = isInteractive
+        )
+        return
+    }
     val dedupedEpisodes = remember(episodes) { episodes.distinctBy { it.id } }
     var focusedEpisodeId by remember { mutableStateOf<String?>(null) }
     var optionsEpisode by remember { mutableStateOf<Video?>(null) }
@@ -1387,7 +1513,7 @@ fun SeasonOptionsDialog(
     }
 }
 
-private data class EpisodeCardMetrics(
+internal data class EpisodeCardMetrics(
     val rowHorizontalPadding: Dp,
     val rowVerticalPadding: Dp,
     val itemSpacing: Dp,
@@ -1414,7 +1540,7 @@ private data class EpisodeCardMetrics(
 )
 
 @Composable
-private fun rememberEpisodeCardMetrics(posterCardCornerRadiusDp: Int = 12): EpisodeCardMetrics {
+internal fun rememberEpisodeCardMetrics(posterCardCornerRadiusDp: Int = 12): EpisodeCardMetrics {
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val userCornerRadius = posterCardCornerRadiusDp.dp
     return remember(screenWidthDp, userCornerRadius) {
@@ -1544,6 +1670,6 @@ private fun isSelectKey(keyCode: Int): Boolean {
         keyCode == AndroidKeyEvent.KEYCODE_NUMPAD_ENTER
 }
 
-private fun episodePendingKey(video: Video): String {
+internal fun episodePendingKey(video: Video): String {
     return "${video.id}:${video.season ?: -1}:${video.episode ?: -1}"
 }

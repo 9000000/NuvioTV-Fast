@@ -4,6 +4,8 @@ import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nuvio.tv.data.local.AmbientModeDataStore
+import com.nuvio.tv.data.local.custom.CustomUiPreferencesDataStore
+import com.nuvio.tv.data.trailer.TrailerPlaybackSource
 import com.nuvio.tv.domain.model.AmbientModeSettings
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -14,6 +16,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
@@ -27,11 +30,22 @@ private const val REFRESH_INTERVAL_MS = 30L * 60_000L
 @HiltViewModel
 class AmbientModeViewModel @Inject constructor(
     dataStore: AmbientModeDataStore,
-    private val loader: AmbientSlideLoader
+    // [CUSTOM-HOOK: M10-CUSTOM-UI-DATASTORE]
+    customUiPreferencesDataStore: CustomUiPreferencesDataStore,
+    private val loader: AmbientSlideLoader,
+    private val trailerResolver: AmbientTrailerResolver
 ) : ViewModel() {
 
-    val settings: StateFlow<AmbientModeSettings> = dataStore.settings
-        .stateIn(viewModelScope, SharingStarted.Eagerly, AmbientModeSettings())
+    val settings: StateFlow<AmbientModeSettings> = combine(
+        dataStore.settings,
+        customUiPreferencesDataStore.ambientDisplayMode,
+        customUiPreferencesDataStore.ambientTrailerAudioEnabled
+    ) { base, displayMode, trailerAudioEnabled ->
+        base.copy(
+            displayMode = displayMode,
+            trailerAudioEnabled = trailerAudioEnabled
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, AmbientModeSettings())
 
     private val _slides = MutableStateFlow<List<AmbientSlide>>(emptyList())
     val slides: StateFlow<List<AmbientSlide>> = _slides.asStateFlow()
@@ -63,6 +77,9 @@ class AmbientModeViewModel @Inject constructor(
             _slides.value = _slides.value.shuffled()
         }
     }
+
+    suspend fun resolveTrailer(slide: AmbientSlide): TrailerPlaybackSource? =
+        trailerResolver.resolve(slide)
 
     private fun refresh(keys: List<String>) {
         if (loadJob?.isActive == true && loadingKeys == keys) return

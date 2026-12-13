@@ -1,7 +1,7 @@
 package com.nuvio.tv.ui.screens.home
 
-import com.nuvio.tv.ui.theme.NuvioMotion
 
+import com.nuvio.tv.ui.theme.NuvioMotion
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.compose.animation.core.Animatable
@@ -58,7 +58,6 @@ import coil3.request.crossfade
 import com.nuvio.tv.ui.util.LocalRecompositionHighlighterEnabled
 import com.nuvio.tv.ui.util.contentTextDirection
 import com.nuvio.tv.ui.util.recompositionHighlighter
-import coil3.request.transitionFactory
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
@@ -136,6 +135,7 @@ internal fun ModernHeroMediaLayer(
 ) {
     val shouldPlay by remember { derivedStateOf { shouldPlayHeroTrailer() } }
     val trailerRendered by remember { derivedStateOf { heroTrailerFirstFrameRendered() } }
+    val animationsEnabled = NuvioTheme.animationsEnabled
     val transitionProgressState = remember { Animatable(0f) }
     var loadedImageModel by remember { mutableStateOf<Any?>(null) }
     var trailerBackdrop by remember { mutableStateOf<String?>(null) }
@@ -150,8 +150,12 @@ internal fun ModernHeroMediaLayer(
     val rawBackdrop by remember { derivedStateOf { heroBackdrop() } }
     val enriching by remember { derivedStateOf { enrichmentActive() } }
     var displayedBackdrop by remember { mutableStateOf(HeroBackdropState.lastDisplayedUrl ?: heroBackdrop()) }
-    if (rawBackdrop != null && rawBackdrop != displayedBackdrop && !enriching) {
-        displayedBackdrop = rawBackdrop!!
+    LaunchedEffect(rawBackdrop, enriching) {
+        val target = rawBackdrop
+        if (target != null && target != displayedBackdrop && !enriching) {
+            delay(180L)
+            displayedBackdrop = target
+        }
     }
     val imageModel = remember(
         localContext,
@@ -174,12 +178,20 @@ internal fun ModernHeroMediaLayer(
     LaunchedEffect(shouldPlay && trailerRendered) {
         if (shouldPlay && trailerRendered) {
             trailerBackdrop = displayedBackdrop
-            transitionProgressState.animateTo(1f, tween(durationMillis = 480))
+            if (animationsEnabled) {
+                transitionProgressState.animateTo(1f, tween(durationMillis = 480))
+            } else {
+                transitionProgressState.snapTo(1f)
+            }
             return@LaunchedEffect
         }
         if (transitionProgressState.value == 0f) return@LaunchedEffect
         if (backgroundTrailerController == null) {
-            transitionProgressState.animateTo(0f, tween(durationMillis = 480))
+            if (animationsEnabled) {
+                transitionProgressState.animateTo(0f, tween(durationMillis = 480))
+            } else {
+                transitionProgressState.snapTo(0f)
+            }
             return@LaunchedEffect
         }
         releasingTrailer = true
@@ -189,7 +201,11 @@ internal fun ModernHeroMediaLayer(
                     displayedBackdrop != trailerBackdrop && loadedImageModel === currentImageModel
                 }.first { it }
             }
-            transitionProgressState.animateTo(0f, tween(durationMillis = NuvioMotion.tokens.durations.overlay))
+            if (animationsEnabled) {
+                transitionProgressState.animateTo(0f, tween(durationMillis = NuvioMotion.tokens.durations.overlay))
+            } else {
+                transitionProgressState.snapTo(0f)
+            }
             delay(HERO_TRAILER_RELEASE_DELAY_MS)
         } finally {
             releasingTrailer = false
@@ -203,19 +219,33 @@ internal fun ModernHeroMediaLayer(
             if (heroMediaRect != rect) heroMediaRect = rect
         }
     ) {
-        androidx.compose.animation.Crossfade(
-            targetState = imageModel,
-            animationSpec = if (trailerVisible) snap() else tween(durationMillis = NuvioMotion.tokens.durations.overlay),
-            label = "heroBackdropCrossfade"
-        ) { target ->
+        if (animationsEnabled) {
+            androidx.compose.animation.Crossfade(
+                targetState = imageModel,
+                animationSpec = if (trailerVisible) snap() else tween(durationMillis = 280),
+                label = "heroBackdropCrossfade"
+            ) { target ->
+                AsyncImage(
+                    model = target,
+                    contentDescription = null,
+                    onSuccess = { loadedImageModel = target },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = 1f - transitionProgressState.value
+                        },
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopEnd
+                )
+            }
+        } else {
             AsyncImage(
-                model = target,
+                model = imageModel,
                 contentDescription = null,
-                onSuccess = { loadedImageModel = target },
+                onSuccess = { loadedImageModel = imageModel },
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        compositingStrategy = CompositingStrategy.Offscreen
                         alpha = 1f - transitionProgressState.value
                     },
                 contentScale = ContentScale.Crop,
@@ -288,13 +318,16 @@ internal fun ModernHeroMediaLayer(
 internal fun ModernHeroGradientLayer(
     bgColor: Color,
     isFullScreen: () -> Boolean,
+    isTrailerPlayingFullScreen: () -> Boolean = { false },
     modifier: Modifier
 ) {
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val forceOffscreen = com.nuvio.tv.ui.components.LocalGpuOffscreenCompositing.current
     Box(
         modifier = modifier
             .graphicsLayer {
-                compositingStrategy = CompositingStrategy.Offscreen
+                if (forceOffscreen) compositingStrategy = CompositingStrategy.Offscreen
+                alpha = if (isTrailerPlayingFullScreen()) 0f else 1f
             }
             .drawWithCache {
                 val fullScreen = isFullScreen()
@@ -450,12 +483,13 @@ private fun HeroTitleContent(
     val bodyMedium = MaterialTheme.typography.bodyMedium
     val logoMaxWidthPx = remember(density) { with(density) { 220.dp.roundToPx() } }
     val logoHeightPx = remember(density) { with(density) { 100.dp.roundToPx() } }
+    val animationsEnabled = NuvioTheme.animationsEnabled
 
-    val logoModel = remember(context, preview.logo, logoMaxWidthPx, logoHeightPx) {
+    val logoModel = remember(context, preview.logo, logoMaxWidthPx, logoHeightPx, animationsEnabled) {
         preview.logo?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .crossfade(true)
+                .crossfade(animationsEnabled)
                 .size(width = logoMaxWidthPx, height = logoHeightPx)
                 .build()
         }
@@ -463,11 +497,12 @@ private fun HeroTitleContent(
     // Same idea as in HeroTitleBlock: only a flip of the result should recompose this content.
     val latestTrailerPlaying = rememberUpdatedState(trailerPlaying)
     val trailerPlayingValue by remember { derivedStateOf { latestTrailerPlaying.value() } }
-    val metaAlpha by animateFloatAsState(
+    val metaAlphaState = animateFloatAsState(
         targetValue = if (trailerPlayingValue) 0f else 1f,
-        animationSpec = tween(durationMillis = 480),
+        animationSpec = if (animationsEnabled) tween<Float>(durationMillis = 480) else snap<Float>(),
         label = "heroMetaFade"
     )
+    val metaAlpha = metaAlphaState.value
     val scaledTitleStyle = remember(headlineLarge, titleScale) {
         headlineLarge.copy(
             fontSize = headlineLarge.fontSize * titleScale,

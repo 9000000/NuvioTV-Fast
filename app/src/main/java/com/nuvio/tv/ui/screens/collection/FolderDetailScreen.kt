@@ -111,6 +111,15 @@ fun FolderDetailScreen(
     onNavigateToDetail: (String, String, String) -> Unit,
     onBack: () -> Unit
 ) {
+    // [CUSTOM-HOOK: M12-Leanback]
+    if (com.nuvio.tv.ui.fast.FastUiConfig.useNativeLeanbackGrids) {
+        LeanbackFolderDetailScreen(
+            viewModel = viewModel,
+            onNavigateToDetail = onNavigateToDetail,
+            onBack = onBack
+        )
+        return
+    }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val rowsFocusState by viewModel.rowsFocusState.collectAsStateWithLifecycle()
     val followLayoutFocusState by viewModel.followLayoutFocusState.collectAsStateWithLifecycle()

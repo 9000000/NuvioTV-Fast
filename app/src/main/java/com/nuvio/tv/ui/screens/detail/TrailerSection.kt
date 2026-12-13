@@ -53,7 +53,7 @@ private data class TrailerListItem(
 @Composable
 fun TrailerSection(
     trailers: List<MetaTrailer>,
-    listState: LazyListState,
+    listState: LazyListState? = null,
     fallbackThumbnail: String? = null,
     posterCardCornerRadius: Dp = NuvioTheme.spacing.md,
     upFocusRequester: FocusRequester? = null,
@@ -69,6 +69,28 @@ fun TrailerSection(
     windowResetKey: String? = null
 ) {
     if (trailers.isEmpty()) return
+
+    // [CUSTOM-HOOK: M12-Leanback]
+    if (com.nuvio.tv.ui.fast.FastUiConfig.useNativeLeanbackDetailRows) {
+        LeanbackTrailerSection(
+            trailers = trailers,
+            listState = listState,
+            fallbackThumbnail = fallbackThumbnail,
+            posterCardCornerRadius = posterCardCornerRadius,
+            upFocusRequester = upFocusRequester,
+            downFocusRequester = downFocusRequester,
+            sectionFocusRequester = sectionFocusRequester,
+            restoreTrailerId = restoreTrailerId,
+            restoreFocusToken = restoreFocusToken,
+            lastFocusedTrailerId = lastFocusedTrailerId,
+            onLastFocusedTrailerIdChange = onLastFocusedTrailerIdChange,
+            onRestoreFocusHandled = onRestoreFocusHandled,
+            onTrailerFocused = onTrailerFocused,
+            onTrailerClick = onTrailerClick,
+            windowResetKey = windowResetKey
+        )
+        return
+    }
 
     val trailerFallbackTitle = stringResource(R.string.detail_tab_trailer)
     val trailerItems = remember(trailers, trailerFallbackTitle, fallbackThumbnail) {
@@ -114,8 +136,9 @@ fun TrailerSection(
 
     if (trailerItems.isEmpty()) return
 
+    val resolvedListState = listState ?: androidx.compose.foundation.lazy.rememberLazyListState()
     val trailerIds = remember(trailerItems) { trailerItems.map { it.preview.id } }
-    listState.keepDetailRowWindow(
+    resolvedListState.keepDetailRowWindow(
         itemIds = trailerIds,
         lazyKeyAt = { index ->
             trailerItems.getOrNull(index)?.let { previewRowLazyKey(index, it.preview.id, it.preview.name) }
@@ -178,7 +201,7 @@ fun TrailerSection(
             .padding(top = NuvioTheme.spacing.sm, bottom = NuvioTheme.spacing.sm)
     ) {
         LazyRow(
-            state = listState,
+            state = resolvedListState,
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (sectionFocusRequester != null) Modifier.focusRequester(sectionFocusRequester) else Modifier)

@@ -345,14 +345,23 @@ private fun panelSubtitle(date: LocalDate, today: LocalDate, count: Int, isLoadi
     }
 }
 
+private val calendarDateFormatterCache = java.util.concurrent.ConcurrentHashMap<String, DateTimeFormatter>()
+
+private fun cachedDateFormatter(locale: Locale, skeleton: String): DateTimeFormatter {
+    val key = "${locale.toLanguageTag()}|$skeleton"
+    return calendarDateFormatterCache.getOrPut(key) {
+        DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, skeleton), locale)
+    }
+}
+
 private fun formatShortDate(date: LocalDate): String {
     val locale = Locale.getDefault()
     val skeleton = if (date.year == LocalDate.now().year) "EEEdMMM" else "EEEdMMMy"
-    return DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, skeleton), locale).format(date)
+    return cachedDateFormatter(locale, skeleton).format(date)
 }
 
 private fun formatPanelDate(date: LocalDate): String {
     val locale = Locale.getDefault()
     val skeleton = if (date.year == LocalDate.now().year) "EEEEdMMMM" else "EEEEdMMMMy"
-    return DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, skeleton), locale).format(date)
+    return cachedDateFormatter(locale, skeleton).format(date)
 }

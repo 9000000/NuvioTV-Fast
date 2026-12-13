@@ -95,6 +95,15 @@ fun TmdbEntityBrowseScreen(
     onBackPress: () -> Unit,
     onNavigateToDetail: (itemId: String, itemType: String, addonBaseUrl: String?) -> Unit
 ) {
+    // [CUSTOM-HOOK: M12-Leanback]
+    if (com.nuvio.tv.ui.fast.FastUiConfig.useNativeLeanbackGrids) {
+        LeanbackTmdbEntityBrowseScreen(
+            viewModel = viewModel,
+            onBackPress = onBackPress,
+            onNavigateToDetail = onNavigateToDetail
+        )
+        return
+    }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val watchedMovieIds by viewModel.watchedMovieIds.collectAsStateWithLifecycle()
     val watchedSeriesIds by viewModel.watchedSeriesIds.collectAsStateWithLifecycle()

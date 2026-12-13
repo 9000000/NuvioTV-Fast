@@ -44,8 +44,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
@@ -61,7 +59,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -114,6 +111,7 @@ fun HeroCarousel(
     // Slide whose description is still on its first scroll pass, or -1.
     var descriptionScrollHoldIndex by remember { mutableIntStateOf(-1) }
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val openSidebar = com.nuvio.tv.LocalOpenSidebar.current
 
     LaunchedEffect(activeIndex, isFocused) {
         if (!isFocused) return@LaunchedEffect
@@ -158,17 +156,34 @@ fun HeroCarousel(
             }
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown) {
+                    val isRepeat = event.nativeKeyEvent.repeatCount > 0
                     when (event.key) {
                         Key.DirectionLeft -> {
                             if (isRtl) {
                                 if (activeIndex < items.size - 1) { activeIndex++; true } else false
                             } else {
-                                if (activeIndex > 0) { activeIndex--; true } else false
+                                if (activeIndex > 0) {
+                                    activeIndex--
+                                    true
+                                } else if (!isRepeat && openSidebar != null) {
+                                    openSidebar()
+                                    true
+                                } else {
+                                    false
+                                }
                             }
                         }
                         Key.DirectionRight -> {
                             if (isRtl) {
-                                if (activeIndex > 0) { activeIndex--; true } else false
+                                if (activeIndex > 0) {
+                                    activeIndex--
+                                    true
+                                } else if (!isRepeat && openSidebar != null) {
+                                    openSidebar()
+                                    true
+                                } else {
+                                    false
+                                }
                             } else {
                                 if (activeIndex < items.size - 1) { activeIndex++; true } else false
                             }
@@ -188,7 +203,7 @@ fun HeroCarousel(
         // Crossfade between slides
         Crossfade(
             targetState = activeIndex,
-            animationSpec = tween(300),
+            animationSpec = tween(if (NuvioTheme.animationsEnabled) 300 else 0),
             label = "heroSlide"
         ) { index ->
             val item = items.getOrNull(index) ?: return@Crossfade
@@ -271,7 +286,7 @@ private fun HeroCarouselSlide(
         item.logo?.let {
             ImageRequest.Builder(context)
                 .data(it)
-                .crossfade(true)
+                .crossfade(false)
                 .size(width = logoRequestWidthPx, height = logoRequestHeightPx)
                 .build()
         }
@@ -504,9 +519,6 @@ internal fun HeroCarouselBackdrop(
 
     Box(
         modifier = modifier
-            .graphicsLayer {
-                compositingStrategy = CompositingStrategy.Offscreen
-            }
             .drawWithCache {
             val bottomStartFraction = if (fullPage) 0.55f else 0.30f
             val leftEndFraction = if (fullPage) 0.66f else 0.72f

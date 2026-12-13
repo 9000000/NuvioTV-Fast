@@ -51,6 +51,7 @@ import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.contentColorFor
 import androidx.tv.material3.surfaceColorAtElevation
+import com.nuvio.tv.ui.theme.NuvioTheme
 import kotlinx.coroutines.launch
 
 /**
@@ -80,18 +81,21 @@ fun LightweightCard(
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
     val pressed by interactionSource.collectIsPressedAsState()
-    val zIndex = animateFloatAsState(
-        targetValue = if (focused) FOCUSED_Z_INDEX else NON_FOCUSED_Z_INDEX,
-        label = "zIndex"
-    )
-    val scale = animateFloatAsState(
-        targetValue = if (focused && !pressed) focusedScale else 1f,
-        animationSpec = tween(
-            durationMillis = if (focused && !pressed) FOCUS_SCALE_DURATION_MS else UNFOCUS_SCALE_DURATION_MS,
-            easing = SCALE_EASING
-        ),
-        label = "scale"
-    )
+    val animationsEnabled = NuvioTheme.animationsEnabled
+    val zIndex = if (focused) FOCUSED_Z_INDEX else NON_FOCUSED_Z_INDEX
+    val shouldAnimateScale = focusedScale != 1f && animationsEnabled
+    val scale = if (shouldAnimateScale) {
+        animateFloatAsState(
+            targetValue = if (focused && !pressed) focusedScale else 1f,
+            animationSpec = tween(
+                durationMillis = if (focused && !pressed) FOCUS_SCALE_DURATION_MS else UNFOCUS_SCALE_DURATION_MS,
+                easing = SCALE_EASING
+            ),
+            label = "scale"
+        )
+    } else {
+        null
+    }
     val border = if (focused || pressed) focusedBorder else Border.None
     val glow = if (focused && !pressed) focusedGlow else Glow.None
     val glowColor = if (glow.elevationColor == MaterialTheme.colorScheme.surface) {
@@ -137,12 +141,18 @@ fun LightweightCard(
                     }
                     onLongClick { false }
                 }
-                .graphicsLayer {
-                    scaleX = scale.value
-                    scaleY = scale.value
-                }
                 .then(
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    if (scale != null) {
+                        Modifier.graphicsLayer {
+                            scaleX = scale.value
+                            scaleY = scale.value
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
+                .then(
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && glow != Glow.None && glowBlurRadiusPx > 0f && glowColor.alpha > 0f) {
                         CardGlowElement(shape, glowBlurRadiusPx, glowColor)
                     } else {
                         Modifier
@@ -151,7 +161,7 @@ fun LightweightCard(
                 .layout { measurable, constraints ->
                     val placeable = measurable.measure(constraints)
                     layout(placeable.width, placeable.height) {
-                        placeable.place(0, 0, zIndex = zIndex.value)
+                        placeable.place(0, 0, zIndex = zIndex)
                     }
                 }
                 .then(if (border != Border.None) CardBorderElement(shape, border) else Modifier)
@@ -161,10 +171,9 @@ fun LightweightCard(
                     clip = true
                 },
             propagateMinConstraints = true
-        ) {
-            Box(modifier = Modifier.graphicsLayer { alpha = 1f }) {
-                Column(content = content)
-            }
+        )
+        {
+            Column(content = content)
         }
     }
 }
@@ -244,6 +253,10 @@ private class CardGlowNode(
     }
 
     override fun ContentDrawScope.draw() {
+        if (glowBlurRadiusPx <= 0f || color.alpha <= 0f) {
+            drawContent()
+            return
+        }
         drawIntoCanvas { canvas ->
             when (val outline = outlineCache.get(shape, size, layoutDirection, this)) {
                 is Outline.Rectangle -> canvas.drawRect(outline.rect, paint)

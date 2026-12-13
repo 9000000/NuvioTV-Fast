@@ -41,11 +41,14 @@ import com.nuvio.tv.ui.components.PosterCardStyle
 @Composable
 fun MoreLikeThisSection(
     items: List<MetaPreview>,
-    listState: LazyListState,
+    listState: LazyListState? = null,
     sourceLabel: String? = null,
     posterCardCornerRadius: Dp = NuvioTheme.spacing.md,
     upFocusRequester: FocusRequester? = null,
     downFocusRequester: FocusRequester? = null,
+    // [CUSTOM-HOOK: M12-Leanback]
+    onNavigateUp: (() -> Boolean)? = null,
+    onNavigateDown: (() -> Boolean)? = null,
     sectionFocusRequester: FocusRequester? = null,
     restoreItemId: String? = null,
     restoreFocusToken: Int = 0,
@@ -61,8 +64,36 @@ fun MoreLikeThisSection(
 ) {
     if (items.isEmpty()) return
 
+    // [CUSTOM-HOOK: M12-Leanback]
+    if (com.nuvio.tv.ui.fast.FastUiConfig.useNativeLeanbackDetailRows) {
+        LeanbackMoreLikeThisSection(
+            items = items,
+            listState = listState,
+            sourceLabel = sourceLabel,
+            posterCardCornerRadius = posterCardCornerRadius,
+            upFocusRequester = upFocusRequester,
+            downFocusRequester = downFocusRequester,
+            onNavigateUp = onNavigateUp,
+            onNavigateDown = onNavigateDown,
+            sectionFocusRequester = sectionFocusRequester,
+            restoreItemId = restoreItemId,
+            restoreFocusToken = restoreFocusToken,
+            blockDefaultRestore = blockDefaultRestore,
+            lastFocusedItemId = lastFocusedItemId,
+            onLastFocusedItemIdChange = onLastFocusedItemIdChange,
+            onRestoreFocusHandled = onRestoreFocusHandled,
+            onItemFocused = onItemFocused,
+            onItemClick = onItemClick,
+            onItemLongPress = onItemLongPress,
+            isItemWatched = isItemWatched,
+            windowResetKey = windowResetKey
+        )
+        return
+    }
+
+    val resolvedListState = listState ?: androidx.compose.foundation.lazy.rememberLazyListState()
     val itemIds = remember(items) { items.map { it.id } }
-    listState.keepDetailRowWindow(
+    resolvedListState.keepDetailRowWindow(
         itemIds = itemIds,
         lazyKeyAt = { index ->
             items.getOrNull(index)?.let { previewRowLazyKey(index, it.id, it.name) }
@@ -122,7 +153,7 @@ fun MoreLikeThisSection(
             .padding(top = NuvioTheme.spacing.sm, bottom = NuvioTheme.spacing.sm)
     ) {
         LazyRow(
-            state = listState,
+            state = resolvedListState,
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (sectionFocusRequester != null) Modifier.focusRequester(sectionFocusRequester) else Modifier)

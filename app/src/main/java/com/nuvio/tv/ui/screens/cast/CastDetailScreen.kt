@@ -114,6 +114,15 @@ fun CastDetailScreen(
     onBackPress: () -> Unit,
     onNavigateToDetail: (itemId: String, itemType: String, addonBaseUrl: String?) -> Unit
 ) {
+    // [CUSTOM-HOOK: M12-Leanback]
+    if (com.nuvio.tv.ui.fast.FastUiConfig.useNativeLeanbackGrids) {
+        LeanbackCastDetailScreen(
+            viewModel = viewModel,
+            onBackPress = onBackPress,
+            onNavigateToDetail = onNavigateToDetail
+        )
+        return
+    }
     val uiState by viewModel.uiState.collectAsState()
     val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
     val watchedSeriesIds by viewModel.watchedSeriesIds.collectAsState()

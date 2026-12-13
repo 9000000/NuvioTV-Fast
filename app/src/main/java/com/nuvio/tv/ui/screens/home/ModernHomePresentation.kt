@@ -6,12 +6,12 @@ import com.nuvio.tv.LocaleCache
 import com.nuvio.tv.R
 import com.nuvio.tv.core.util.withAppLocale
 import com.nuvio.tv.domain.model.CatalogRow
+import com.nuvio.tv.domain.model.ContinueWatchingCardStyle
 import com.nuvio.tv.domain.model.Collection
 import com.nuvio.tv.domain.model.PLACEHOLDER_IMAGE_URL
 import com.nuvio.tv.domain.model.stableItemKey
 import com.nuvio.tv.ui.util.StableList
 import com.nuvio.tv.ui.util.asStable
-import kotlinx.coroutines.withContext
 
 @Immutable
 internal data class ModernHomePresentationInput(
@@ -20,6 +20,8 @@ internal data class ModernHomePresentationInput(
     val continueWatchingItems: List<ContinueWatchingItem>,
     val upcomingItems: List<ContinueWatchingItem>,
     val useLandscapePosters: Boolean,
+    val alwaysShowLandscapeClearlogo: Boolean = false,
+    val continueWatchingCardStyle: ContinueWatchingCardStyle = ContinueWatchingCardStyle.CARD,
     val showCatalogTypeSuffix: Boolean,
     val showFullReleaseDate: Boolean,
     val showImdbRatings: Boolean,
@@ -42,6 +44,7 @@ internal fun buildModernHomePresentation(
     val strTypeMovie = localizedContext.getString(R.string.type_movie)
     val strTypeSeries = localizedContext.getString(R.string.type_series)
 
+    val isCwLandscape = true
     val rows = buildList {
         val activeCatalogKeys = LinkedHashSet<String>()
         val activeCollectionKeys = LinkedHashSet<String>()
@@ -55,7 +58,8 @@ internal fun buildModernHomePresentation(
                     cache.continueWatchingTitle == strContinueWatching &&
                     cache.continueWatchingAirsDateTemplate == strAirsDate &&
                     cache.continueWatchingUpcomingLabel == strUpcoming &&
-                    cache.continueWatchingUseLandscapePosters == input.useLandscapePosters &&
+                    cache.continueWatchingUseLandscapePosters == isCwLandscape &&
+                    cache.continueWatchingAlwaysShowLandscapeClearlogo == input.alwaysShowLandscapeClearlogo &&
                     cache.continueWatchingShowImdbRatings == input.showImdbRatings
             val continueWatchingRow = if (reuseContinueWatchingRow) {
                 checkNotNull(cache.continueWatchingRow)
@@ -67,7 +71,8 @@ internal fun buildModernHomePresentation(
                     items = input.continueWatchingItems.map { item ->
                         buildContinueWatchingItem(
                             item = item,
-                            useLandscapePosters = input.useLandscapePosters,
+                            useLandscapePosters = isCwLandscape,
+                            alwaysShowLandscapeClearlogo = input.alwaysShowLandscapeClearlogo,
                             showImdbRatings = input.showImdbRatings,
                             detailImdbRatingsVisibility = input.detailImdbRatingsVisibility,
                             airsDateTemplate = strAirsDate,
@@ -81,7 +86,8 @@ internal fun buildModernHomePresentation(
             cache.continueWatchingTitle = strContinueWatching
             cache.continueWatchingAirsDateTemplate = strAirsDate
             cache.continueWatchingUpcomingLabel = strUpcoming
-            cache.continueWatchingUseLandscapePosters = input.useLandscapePosters
+            cache.continueWatchingUseLandscapePosters = isCwLandscape
+            cache.continueWatchingAlwaysShowLandscapeClearlogo = input.alwaysShowLandscapeClearlogo
             cache.continueWatchingShowImdbRatings = input.showImdbRatings
             cache.continueWatchingRow = continueWatchingRow
             add(continueWatchingRow)
@@ -97,7 +103,8 @@ internal fun buildModernHomePresentation(
                 cache.upcomingRow != null &&
                     cache.upcomingItems == input.upcomingItems &&
                     cache.upcomingTitle == strUpcomingSectionTitle &&
-                    cache.upcomingUseLandscapePosters == input.useLandscapePosters &&
+                    cache.upcomingUseLandscapePosters == isCwLandscape &&
+                    cache.upcomingAlwaysShowLandscapeClearlogo == input.alwaysShowLandscapeClearlogo &&
                     cache.upcomingShowImdbRatings == input.showImdbRatings
             val upcomingRow = if (reuseUpcomingRow) {
                 checkNotNull(cache.upcomingRow)
@@ -109,7 +116,8 @@ internal fun buildModernHomePresentation(
                     items = input.upcomingItems.map { item ->
                         buildContinueWatchingItem(
                             item = item,
-                            useLandscapePosters = input.useLandscapePosters,
+                            useLandscapePosters = isCwLandscape,
+                            alwaysShowLandscapeClearlogo = input.alwaysShowLandscapeClearlogo,
                             showImdbRatings = input.showImdbRatings,
                             detailImdbRatingsVisibility = input.detailImdbRatingsVisibility,
                             airsDateTemplate = strAirsDate,
@@ -121,7 +129,8 @@ internal fun buildModernHomePresentation(
             }
             cache.upcomingItems = input.upcomingItems
             cache.upcomingTitle = strUpcomingSectionTitle
-            cache.upcomingUseLandscapePosters = input.useLandscapePosters
+            cache.upcomingUseLandscapePosters = isCwLandscape
+            cache.upcomingAlwaysShowLandscapeClearlogo = input.alwaysShowLandscapeClearlogo
             cache.upcomingShowImdbRatings = input.showImdbRatings
             cache.upcomingRow = upcomingRow
             add(upcomingRow)
@@ -137,9 +146,11 @@ internal fun buildModernHomePresentation(
                     if (catalogRowLimit != null && renderedCatalogRows >= catalogRowLimit) {
                         return@forEachIndexed
                     }
-                    renderedCatalogRows++
                     val rowKey = catalogRowKey(row)
-                    activeCatalogKeys += rowKey
+                    // The same catalog can appear twice (e.g. identical TMDB discover sources);
+                    // a repeated key would crash the lazy list, so drop the duplicate row.
+                    if (!activeCatalogKeys.add(rowKey)) return@forEachIndexed
+                    renderedCatalogRows++
                     val cached = cache.catalogRows[rowKey]
                     val currentLocaleTag = LocaleCache.localeTag
                     val canReuseMappedRow =
