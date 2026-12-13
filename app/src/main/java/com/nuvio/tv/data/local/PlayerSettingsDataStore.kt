@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.nuvio.tv.core.config.ForkDefaults
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.core.player.LastPlaybackDiagnostics
 import com.nuvio.tv.core.player.SubtitleFonts
@@ -158,11 +159,11 @@ data class SubtitleStyleSettings(
     val size: Int = 120, // Percentage (50-200)
     val verticalOffset: Int = 5, // Percentage from bottom (-20 to 50)
     val bold: Boolean = false,
-    val textColor: Int = Color.White.toArgb(),
+    val textColor: Int = ForkDefaults.SUBTITLE_TEXT_COLOR_ARGB,
     val backgroundColor: Int = Color.Transparent.toArgb(),
     val outlineEnabled: Boolean = true,
     val outlineColor: Int = Color.Black.toArgb(),
-    val outlineWidth: Int = OUTLINE_WIDTH_DEFAULT, // 1-5
+    val outlineWidth: Int = OUTLINE_WIDTH_DEFAULT, // 1-15
     val hdrStyleEnabled: Boolean = false,
     val hdrTextColor: Int = Color.White.toArgb(),
     val hdrBrightness: Int = HDR_BRIGHTNESS_DEFAULT, // 0-100, see hdrBrightnessFactor
@@ -217,7 +218,7 @@ data class SubtitleStyleSettings(
         const val HDR_BRIGHTNESS_DEFAULT = 40
         const val BACKGROUND_RADIUS_MAX = 24
         const val OUTLINE_WIDTH_MIN = 1
-        const val OUTLINE_WIDTH_MAX = 5
+        const val OUTLINE_WIDTH_MAX = ForkDefaults.SUBTITLE_OUTLINE_WIDTH_MAX
         const val OUTLINE_WIDTH_DEFAULT = 2
         const val SHADOW_OPACITY_DEFAULT = 75
         const val SHADOW_SIZE_MIN = 1
@@ -400,8 +401,8 @@ data class PlayerSettings(
     val streamAutoPlayFallbackStartupTimeoutSeconds: Int = DEFAULT_SOURCE_STARTUP_TIMEOUT_SECONDS,
     val streamAutoPlayPreferBingeGroupForNextEpisode: Boolean = true,
     val streamAutoPlayReuseBingeGroup: Boolean = false,
-    val streamAutoPlayTimeoutSeconds: Int = 10,
-    val preloadNextEpisodeSources: Boolean = false,
+    val streamAutoPlayTimeoutSeconds: Int = DEFAULT_STREAM_AUTOPLAY_TIMEOUT_SECONDS,
+    val preloadNextEpisodeSources: Boolean = ForkDefaults.PRELOAD_NEXT_EPISODE_SOURCES,
     val stillWatchingEnabled: Boolean = false,
     val stillWatchingEpisodeThreshold: Int = DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD,
     val nextEpisodeThresholdMode: NextEpisodeThresholdMode = NextEpisodeThresholdMode.PERCENTAGE,
@@ -445,16 +446,22 @@ data class PlayerSettings(
             streamAutoPlayMode != StreamAutoPlayMode.MANUAL &&
             playerPreference != PlayerPreference.EXTERNAL
 
-    /** FFmpeg downmix only runs when the app decoder is preferred. */
+    // [CUSTOM-HOOK: M01/M02-FORCE-OPTICAL]
+    /** FFmpeg downmix only runs when the app decoder is preferred and Force AC-3 Optical is off. */
     val effectiveDownmixEnabled: Boolean
-        get() = downmixEnabled && isPreferAppDecoder
+        get() = downmixEnabled && isPreferAppDecoder && !isForceOpticalActive
+
+    /** Force AC-3 optical transcoding requires FFmpeg (decoderPriority != 0). */
+    val isForceOpticalActive: Boolean
+        get() = forceOpticalPassthrough && decoderPriority != 0
 
     /**
      * Tunneled playback cannot share the FFmpeg audio path. Prefer-app decoder
-     * (required for downmix) plus tunneling races at startup and playback never begins.
+     * (required for downmix) and Force AC-3 optical transcoding both force FFmpeg
+     * audio, which races with tunneling at startup so playback never begins.
      */
     val isTunnelingCompatible: Boolean
-        get() = !isPreferAppDecoder
+        get() = !isPreferAppDecoder && !isForceOpticalActive
 
     val effectiveTunnelingEnabled: Boolean
         get() = tunnelingEnabled && isTunnelingCompatible
@@ -480,13 +487,14 @@ data class PlayerSettings(
         const val MIN_POST_PLAY_MOVIE_THRESHOLD_PERCENT = 80
         const val MAX_POST_PLAY_MOVIE_THRESHOLD_PERCENT = 100
 
+        const val DEFAULT_STREAM_AUTOPLAY_TIMEOUT_SECONDS = ForkDefaults.STREAM_AUTOPLAY_TIMEOUT_SECONDS
         const val STREAM_AUTOPLAY_TIMEOUT_UNLIMITED = Int.MAX_VALUE
 
         val STREAM_AUTOPLAY_TIMEOUT_VALUES: List<Int> =
             listOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 30, STREAM_AUTOPLAY_TIMEOUT_UNLIMITED)
 
         fun applyLegacyTimeoutSentinelMigration(stored: Int?): Int {
-            val raw = stored ?: 3
+            val raw = stored ?: DEFAULT_STREAM_AUTOPLAY_TIMEOUT_SECONDS
             if (raw == 11) return STREAM_AUTOPLAY_TIMEOUT_UNLIMITED
             if (raw in STREAM_AUTOPLAY_TIMEOUT_VALUES) return raw
             return STREAM_AUTOPLAY_TIMEOUT_VALUES
@@ -1196,7 +1204,7 @@ class PlayerSettingsDataStore @Inject constructor(
                 streamAutoPlayTimeoutSeconds = PlayerSettings.applyLegacyTimeoutSentinelMigration(
                     prefs[streamAutoPlayTimeoutSecondsKey]
                 ),
-                preloadNextEpisodeSources = prefs[preloadNextEpisodeSourcesKey] ?: false,
+                preloadNextEpisodeSources = prefs[preloadNextEpisodeSourcesKey] ?: ForkDefaults.PRELOAD_NEXT_EPISODE_SOURCES,
                 stillWatchingEnabled = prefs[stillWatchingEnabledKey] ?: false,
                 stillWatchingEpisodeThreshold = prefs[stillWatchingEpisodeThresholdKey]
                     ?.coerceIn(
@@ -1275,7 +1283,7 @@ class PlayerSettingsDataStore @Inject constructor(
                         size = prefs[subtitleSizeKey] ?: 100,
                         verticalOffset = prefs[subtitleVerticalOffsetKey] ?: 5,
                         bold = prefs[subtitleBoldKey] ?: false,
-                        textColor = prefs[subtitleTextColorKey] ?: Color.White.toArgb(),
+                        textColor = prefs[subtitleTextColorKey] ?: ForkDefaults.SUBTITLE_TEXT_COLOR_ARGB,
                         backgroundColor = prefs[subtitleBackgroundColorKey] ?: Color.Transparent.toArgb(),
                         outlineEnabled = prefs[subtitleOutlineEnabledKey] ?: true,
                         outlineColor = prefs[subtitleOutlineColorKey] ?: Color.Black.toArgb(),

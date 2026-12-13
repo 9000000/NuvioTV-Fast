@@ -17,11 +17,15 @@ import com.nuvio.tv.domain.model.LibrarySyncKey
 import com.nuvio.tv.domain.model.LibrarySyncReducer
 import com.nuvio.tv.domain.model.LibrarySyncState
 import com.nuvio.tv.domain.model.SavedLibraryItem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -42,20 +46,37 @@ class LibraryPreferences @Inject constructor(
     private val pendingDeleteKeysKey = stringSetPreferencesKey("library_pending_deletes")
     private val mutationRevisionKey = longPreferencesKey("library_mutation_revision")
 
+    private val decodedItemsCache = ConcurrentHashMap<Int, Pair<Set<String>, List<SavedLibraryItem>>>()
+
     private fun store(profileId: Int = profileManager.activeProfileId.value) =
         factory.get(profileId, FEATURE)
 
-    val sortOption: Flow<String?> = profileManager.activeProfileId.flatMapLatest { profileId ->
-        factory.get(profileId, FEATURE).data.map { preferences ->
-            preferences[sortOptionKey]
+    private fun decodeItemsCached(profileId: Int, rawSet: Set<String>): List<SavedLibraryItem> {
+        decodedItemsCache[profileId]?.let { (cachedRaw, cachedItems) ->
+            if (cachedRaw === rawSet || cachedRaw == rawSet) return cachedItems
         }
+        val decoded = LibrarySyncReducer.sanitize(
+            LibrarySyncState(items = rawSet.mapNotNull { value ->
+                runCatching { gson.fromJson(value, SavedLibraryItem::class.java) }.getOrNull()
+            })
+        ).items
+        decodedItemsCache[profileId] = rawSet to decoded
+        return decoded
+    }
+
+    val sortOption: Flow<String?> = profileManager.activeProfileId.flatMapLatest { profileId ->
+        factory.get(profileId, FEATURE).data
+            .map { preferences -> preferences[sortOptionKey] }
+            .distinctUntilChanged()
     }
 
     val libraryItems: Flow<List<SavedLibraryItem>> =
         profileManager.activeProfileId.flatMapLatest { profileId ->
-            factory.get(profileId, FEATURE).data.map { preferences ->
-                preferences.toLibrarySyncState().items
-            }
+            factory.get(profileId, FEATURE).data
+                .map { preferences -> preferences[libraryItemsKey].orEmpty() }
+                .distinctUntilChanged()
+                .map { rawSet -> decodeItemsCached(profileId, rawSet) }
+                .flowOn(Dispatchers.Default)
         }
 
     suspend fun setSortOption(key: String) {
@@ -65,9 +86,9 @@ class LibraryPreferences @Inject constructor(
     }
 
     val lastSelectedList: Flow<String?> = profileManager.activeProfileId.flatMapLatest { profileId ->
-        factory.get(profileId, FEATURE).data.map { preferences ->
-            preferences[lastSelectedListKey]
-        }
+        factory.get(profileId, FEATURE).data
+            .map { preferences -> preferences[lastSelectedListKey] }
+            .distinctUntilChanged()
     }
 
     suspend fun setLastSelectedList(key: String) {
@@ -77,9 +98,9 @@ class LibraryPreferences @Inject constructor(
     }
 
     val lastSelectedType: Flow<String?> = profileManager.activeProfileId.flatMapLatest { profileId ->
-        factory.get(profileId, FEATURE).data.map { preferences ->
-            preferences[lastSelectedTypeKey]
-        }
+        factory.get(profileId, FEATURE).data
+            .map { preferences -> preferences[lastSelectedTypeKey] }
+            .distinctUntilChanged()
     }
 
     suspend fun setLastSelectedType(key: String) {
@@ -89,11 +110,13 @@ class LibraryPreferences @Inject constructor(
     }
 
     fun isInLibrary(itemId: String, itemType: String): Flow<Boolean> {
-        return libraryItems.map { items ->
-            items.any { item ->
-                item.id == itemId && item.type.equals(itemType, ignoreCase = true)
+        return libraryItems
+            .map { items ->
+                items.any { item ->
+                    item.id == itemId && item.type.equals(itemType, ignoreCase = true)
+                }
             }
-        }
+            .distinctUntilChanged()
     }
 
     suspend fun containsItem(
@@ -149,14 +172,18 @@ class LibraryPreferences @Inject constructor(
     ) {
         store(profileId).edit { preferences ->
             val state = preferences.toLibrarySyncState()
+            var changed = false
             val updatedItems = state.items.map { item ->
-                if (item.id == id && item.type.equals(type, ignoreCase = true)) {
+                if (item.id == id && item.type.equals(type, ignoreCase = true) && item.logo != logo) {
+                    changed = true
                     item.copy(logo = logo)
                 } else {
                     item
                 }
             }
-            preferences.writeLibrarySyncState(state.copy(items = updatedItems))
+            if (changed) {
+                preferences.writeLibrarySyncState(state.copy(items = updatedItems))
+            }
         }
     }
 
@@ -213,12 +240,12 @@ class LibraryPreferences @Inject constructor(
     ): Boolean {
         var acknowledged = false
         store(profileId).edit { preferences ->
-            val updated = LibrarySyncReducer.acknowledgePush(
-                state = preferences.toLibrarySyncState(),
-                expectedMutationRevision = expectedMutationRevision
-            )
-            if (updated != null) {
-                preferences.writeLibrarySyncState(updated)
+            val currentRevision = (preferences[mutationRevisionKey] ?: 0L).coerceAtLeast(0L)
+            if (currentRevision == expectedMutationRevision) {
+                // Only clear pending queues and bump revision — no need to deserialize/re-serialize all library items.
+                preferences[pendingUpsertKeysKey] = emptySet()
+                preferences[pendingDeleteKeysKey] = emptySet()
+                preferences[mutationRevisionKey] = currentRevision + 1L
                 acknowledged = true
             }
         }

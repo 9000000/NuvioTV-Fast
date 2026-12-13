@@ -33,7 +33,25 @@ import kotlin.coroutines.coroutineContext
 
 private const val TAG = "StartupSyncService"
 private const val FORCE_RESYNC_MIN_INTERVAL_MS = 30_000L
-private const val FULL_STARTUP_PULL_TTL_MS = 6 * 60 * 60 * 1000L
+internal const val FULL_STARTUP_PULL_TTL_MS = 6 * 60 * 60 * 1000L
+
+internal fun shouldUseWarmStartupSync(
+    force: Boolean,
+    userId: String,
+    includeProfileSettings: Boolean,
+    lastFullPullUserId: String?,
+    lastFullPullAtMs: Long,
+    lastFullPullIncludedProfileSettings: Boolean,
+    nowMs: Long,
+    ttlMs: Long = FULL_STARTUP_PULL_TTL_MS
+): Boolean {
+    if (force) return false
+    if (lastFullPullUserId != userId) return false
+    if (lastFullPullAtMs <= 0L) return false
+    if (nowMs - lastFullPullAtMs >= ttlMs) return false
+    if (includeProfileSettings && !lastFullPullIncludedProfileSettings) return false
+    return true
+}
 private const val FOREGROUND_ACTIVITY_PULL_DELAY_MS = 2_500L
 private const val FOREGROUND_ACTIVITY_PULL_MIN_INTERVAL_MS = 2 * 60_000L
 private const val FOREGROUND_PANEL_PULL_MIN_INTERVAL_MS = 15 * 60_000L
@@ -264,30 +282,49 @@ class StartupSyncService @Inject constructor(
     /** Emits after a manual addon refresh, so screens holding catalogs can re-request them. */
     val manualAddonRefreshes: SharedFlow<Unit> = _manualAddonRefreshes.asSharedFlow()
 
+    suspend fun syncAndRefreshAddonsNow(): Result<Int> {
+        val profileId = profileManager.activeProfileId.value
+        Log.d(TAG, "Manual addon sync starting for profile $profileId")
+
+        if (authManager.isAuthenticated) {
+            addonRepository.isSyncingFromRemote = true
+            try {
+                val remoteAddonUrls = addonSyncService.getRemoteAddonUrls().getOrNull()
+                if (remoteAddonUrls != null) {
+                    addonRepository.reconcileWithRemoteAddonUrls(
+                        remoteUrls = remoteAddonUrls,
+                        removeMissingLocal = true
+                    )
+                    Log.d(TAG, "Manual addon sync pulled ${remoteAddonUrls.size} addons for profile $profileId")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Remote addon sync failed for profile $profileId", e)
+            } finally {
+                addonRepository.isSyncingFromRemote = false
+            }
+        } else {
+            Log.d(TAG, "Skipping remote addon pull (not authenticated) for profile $profileId")
+        }
+
+        val refreshResult = try {
+            addonRepository.refreshAllAddonManifests()
+        } catch (e: Exception) {
+            Log.e(TAG, "Manual addon manifest refresh failed for profile $profileId", e)
+            Result.failure(e)
+        }
+
+        // The user asked for a refresh, so let screens holding catalogs re-request them
+        // even when the addon list itself came back unchanged.
+        _manualAddonRefreshes.tryEmit(Unit)
+
+        return refreshResult
+    }
+
     fun requestAddonSyncNow() {
         val profileId = profileManager.activeProfileId.value
         Log.d(TAG, "Manual addon sync enqueued for profile $profileId")
         scope.launch {
-            Log.d(TAG, "Manual addon sync starting for profile $profileId")
-
-            addonRepository.isSyncingFromRemote = true
-            try {
-                val remoteAddonUrls = addonSyncService.getRemoteAddonUrls().getOrElse { throw it }
-
-                addonRepository.reconcileWithRemoteAddonUrls(
-                    remoteUrls = remoteAddonUrls,
-                    removeMissingLocal = true
-                )
-
-                Log.d(TAG, "Manual addon sync pulled ${remoteAddonUrls.size} addons for profile $profileId")
-            } catch (e: Exception) {
-                Log.e(TAG, "Manual addon sync failed for profile $profileId", e)
-            } finally {
-                addonRepository.isSyncingFromRemote = false
-                // The user asked for a refresh, so let screens holding catalogs re-request them
-                // even when the addon list itself came back unchanged.
-                _manualAddonRefreshes.tryEmit(Unit)
-            }
+            syncAndRefreshAddonsNow()
         }
     }
 
@@ -537,13 +574,16 @@ class StartupSyncService @Inject constructor(
         try {
             val profileId = profileManager.activeProfileId.value
             val syncState = startupSyncPreferences.getState(profileId)
-            val canUseWarmSync = !force &&
-                lastPulledKey == pullKey(userId) &&
-                lastPulledAtMs > 0L &&
-                syncState.lastFullPullUserId == userId &&
-                syncState.lastFullPullAtMs > 0L &&
-                System.currentTimeMillis() - syncState.lastFullPullAtMs < FULL_STARTUP_PULL_TTL_MS &&
-                (!includeProfileSettings || syncState.lastFullPullIncludedProfileSettings)
+            val canUseWarmSync = shouldUseWarmStartupSync(
+                force = force,
+                userId = userId,
+                includeProfileSettings = includeProfileSettings,
+                lastFullPullUserId = syncState.lastFullPullUserId,
+                lastFullPullAtMs = syncState.lastFullPullAtMs,
+                lastFullPullIncludedProfileSettings = syncState.lastFullPullIncludedProfileSettings,
+                nowMs = System.currentTimeMillis(),
+                ttlMs = FULL_STARTUP_PULL_TTL_MS
+            )
 
             if (canUseWarmSync) {
                 return pullWarmRemoteData(

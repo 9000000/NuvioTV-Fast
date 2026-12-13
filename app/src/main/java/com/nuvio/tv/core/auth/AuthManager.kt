@@ -116,9 +116,17 @@ class AuthManager @Inject constructor(
                             }
                             if (user.email.isNullOrBlank()) {
                                 clearInvalidRemoteSession()
-                            } else if (validateAuthenticatedSession(force = false)) {
+                            } else {
+                                // Publish the restored session before validating it. validate() is a
+                                // network round trip and every screen is gated on AuthState.Loading,
+                                // so awaiting it first held cold start on a blank frame for the whole
+                                // request. A dead session still self-corrects: the failure path runs
+                                // clearInvalidRemoteSession -> handleUnexpectedSignedOut, which sets
+                                // AuthState.SignedOut.
                                 _authState.value = AuthState.FullAccount(userId = user.id, email = user.email!!)
-                                authSessionNoticeDataStore.markNuvioAuthenticated()
+                                if (validateAuthenticatedSession(force = false)) {
+                                    authSessionNoticeDataStore.markNuvioAuthenticated()
+                                }
                             }
                         } else {
                             clearInvalidRemoteSession()

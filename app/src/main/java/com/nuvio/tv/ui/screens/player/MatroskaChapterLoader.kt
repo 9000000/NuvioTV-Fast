@@ -245,7 +245,8 @@ internal object MatroskaChapterLoader {
                         response.use { res ->
                             when {
                                 res.code == 206 || (res.code == 200 && start == 0L) -> {
-                                    val bytes = res.body.byteStream().use { input -> input.readNBytesCompat(length) }
+                                    val responseBody: okhttp3.ResponseBody? = res.body
+                                    val bytes = responseBody?.byteStream()?.use { input -> input.readNBytesCompat(length) }
                                     if (bytes == null) {
                                         RangeFetchResult.TransientFailure("empty_body")
                                     } else {
