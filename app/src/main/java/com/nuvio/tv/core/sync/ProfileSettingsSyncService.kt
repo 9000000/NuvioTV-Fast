@@ -171,8 +171,8 @@ internal fun shouldExcludePreferenceFromProfileSettingsSync(feature: String, key
         feature == PLAYER_SETTINGS_FEATURE && keyName in localOnlyPlayerProfileSettingsKeys -> true
         feature == "trailer_settings" && keyName in localOnlyTrailerProfileSettingsKeys -> true
         feature == PluginDataStore.FEATURE && keyName != PluginDataStore.GROUP_STREAMS_BY_REPOSITORY -> true
-        // [CUSTOM-HOOK: M20-CloudSync] Keep internal one-time migration flags local
-        keyName.startsWith("migrated_from_") -> true
+        // [CUSTOM-HOOK: M20-CloudSync] Keep hardware-dependent custom keys & migration flags local
+        com.nuvio.tv.core.sync.custom.CustomCloudSyncBridge.isLocalOnlyCustomKey(feature, keyName) -> true
         keyName in credentialProfileSettingsKeys[feature].orEmpty() -> true
         else -> false
     }
@@ -217,9 +217,8 @@ class ProfileSettingsSyncService @Inject constructor(
         "animeskip_settings",
         "track_preference",
         AmbientModeDataStore.FEATURE,
-        // [CUSTOM-HOOK: M20-CloudSync] Sync all fork custom settings per profile
+        // [CUSTOM-HOOK: M20-CloudSync] Sync non-hardware fork custom settings per profile (Surround/IEC stays device-local)
         com.nuvio.tv.data.local.custom.TtsSettingsDataStore.FEATURE,
-        com.nuvio.tv.data.local.custom.SurroundForkDataStore.STORE_NAME,
         com.nuvio.tv.data.local.custom.CustomUiPreferencesDataStore.FEATURE,
         com.nuvio.tv.data.local.SearchSettingsDataStore.FEATURE,
         com.nuvio.tv.core.sync.custom.CustomCloudSyncBridge.FEATURE
@@ -710,7 +709,10 @@ class ProfileSettingsSyncService @Inject constructor(
             "layout_settings" -> catalogKeysExcludedFromProfileSettingsBlob + localOnlyLayoutProfileSettingsKeys
             PLAYER_SETTINGS_FEATURE -> localOnlyPlayerProfileSettingsKeys
             "trailer_settings" -> localOnlyTrailerProfileSettingsKeys
-            else -> credentialProfileSettingsKeys[feature].orEmpty()
+            else -> credentialProfileSettingsKeys[feature].orEmpty() +
+                // [CUSTOM-HOOK: M20-CloudSync] Preserve hardware-dependent custom keys & migration flags across cloud pull
+                com.nuvio.tv.core.sync.custom.CustomCloudSyncBridge.localOnlyKeysForFeature(feature) +
+                mutablePrefs.asMap().keys.mapNotNull { key -> key.name.takeIf { it.startsWith("migrated_from_") } }
         }
         if (keyNames.isEmpty()) return emptyMap()
         val entries = mutableMapOf<Preferences.Key<*>, Any>()

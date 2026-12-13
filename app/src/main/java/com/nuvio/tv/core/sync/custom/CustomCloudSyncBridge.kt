@@ -11,6 +11,8 @@ import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.core.torrent.TorrServerAddonConfig
 import com.nuvio.tv.core.torrent.TorrServerAddonConfigData
 import com.nuvio.tv.data.local.ProfileDataStoreFactory
+import com.nuvio.tv.data.local.custom.CustomUiPreferencesDataStore
+import com.nuvio.tv.data.local.custom.TtsSettingsDataStore
 import com.nuvio.tv.features.livetv.LiveTvRepository
 import com.nuvio.tv.features.livetv.LiveTvSettings
 import com.nuvio.tv.features.livetv.LiveTvStalkerSettings
@@ -33,6 +35,31 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object CustomCloudSyncBridge {
     const val FEATURE = "custom_extra_settings"
+
+    /**
+     * Hardware/device-dependent custom preference keys that stay strictly local
+     * and are never pushed to or overwritten by Supabase cloud sync.
+     * (SurroundForkDataStore is excluded entirely at the feature level.)
+     */
+    private val localOnlyCustomKeys: Map<String, Set<String>> = mapOf(
+        CustomUiPreferencesDataStore.FEATURE to setOf(
+            "gpu_offscreen_compositing_enabled"
+        ),
+        TtsSettingsDataStore.FEATURE to setOf(
+            "tts_auto_stereo_downmix",
+            "tts_surround_ac3_mix_enabled",
+            "tts_surround_duck_volume",
+            "tts_surround_lead_ms"
+        )
+    )
+
+    fun isLocalOnlyCustomKey(feature: String, keyName: String): Boolean {
+        if (keyName.startsWith("migrated_from_")) return true
+        return keyName in localOnlyCustomKeys[feature].orEmpty()
+    }
+
+    fun localOnlyKeysForFeature(feature: String): Set<String> =
+        localOnlyCustomKeys[feature].orEmpty()
 
     private val gson = Gson()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -235,17 +262,17 @@ object CustomCloudSyncBridge {
                 prefs[keyLiveTvFavoritesBlob]?.let { LiveTvStorage.saveFavoriteChannelIdsBlob(it) }
                 prefs[keyLiveTvSettings]?.let { json ->
                     runCatching { gson.fromJson(json, LiveTvSettings::class.java) }
-                        ?.getOrNull()
+                        .getOrNull()
                         ?.let { LiveTvStorage.saveLiveTvSettings(it) }
                 }
                 prefs[keyLiveTvStalker]?.let { json ->
                     runCatching { gson.fromJson(json, LiveTvStalkerSettings::class.java) }
-                        ?.getOrNull()
+                        .getOrNull()
                         ?.let { LiveTvStorage.saveStalkerSettings(it) }
                 }
                 prefs[keyLiveTvXtream]?.let { json ->
                     runCatching { gson.fromJson(json, LiveTvXtreamSettings::class.java) }
-                        ?.getOrNull()
+                        .getOrNull()
                         ?.let { LiveTvStorage.saveXtreamSettings(it) }
                 }
             }
