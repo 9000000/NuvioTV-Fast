@@ -1,6 +1,5 @@
 package com.nuvio.tv.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
@@ -31,11 +30,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
 import android.net.Uri
+import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import com.nuvio.tv.BuildConfig
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
@@ -60,7 +62,9 @@ import androidx.media3.ui.SubtitleView
 import android.view.LayoutInflater
 import android.view.TextureView
 import com.nuvio.tv.R
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private fun buildTrailerMediaItem(videoUrl: String, subtitle: TrailerSubtitleTrack?): MediaItem =
     MediaItem.Builder()
@@ -99,6 +103,9 @@ fun TrailerPlayer(
     overscanZoom: Float = 1f,
     autoCropLetterbox: Boolean = false,
     detectLetterbox: Boolean = false,
+    showSubtitles: Boolean = true,
+    useSurfaceView: Boolean = false,
+    trackProgress: Boolean = true,
     modifier: Modifier = Modifier,
     enter: EnterTransition = fadeIn(animationSpec = tween(800)),
     exit: ExitTransition = fadeOut(animationSpec = tween(500)),
@@ -126,17 +133,13 @@ fun TrailerPlayer(
     val hasRenderedFirstFrameState = remember(trailerUrl) { mutableStateOf(seamlessHandoff) }
     var hasRenderedFirstFrame by hasRenderedFirstFrameState
     val currentHasRenderedFirstFrameState by rememberUpdatedState(hasRenderedFirstFrameState)
+    val playerAlpha = if (isPlaying && hasRenderedFirstFrame) 1f else 0f
     var subtitleTrack by remember(trailerUrl) { mutableStateOf<TrailerSubtitleTrack?>(null) }
     val currentSubtitleTrack by rememberUpdatedState(subtitleTrack)
     val subtitleStyle by remember(resolvedPool) {
         resolvedPool?.subtitleStyle ?: MutableStateFlow(SubtitleStyleSettings())
     }.collectAsState()
     val subtitleTypeface = rememberSubtitleTypeface(subtitleStyle.fontId)
-    val playerAlphaState = animateFloatAsState(
-        targetValue = if (isPlaying && hasRenderedFirstFrame) 1f else 0f,
-        animationSpec = tween(durationMillis = 300),
-        label = "trailerFirstFrameAlpha"
-    )
     val playerViewRef = remember { mutableStateOf<PlayerView?>(null) }
     var letterboxZoom by remember(trailerUrl) { mutableFloatStateOf(incomingHandoff?.letterboxZoom ?: 1f) }
     var letterboxZoomLocked by remember(trailerUrl) { mutableStateOf(incomingHandoff?.letterboxZoom != null) }
@@ -169,7 +172,7 @@ fun TrailerPlayer(
         }
     }
 
-    LaunchedEffect(isPlaying, trailerUrl, trailerAudioUrl, trailerPlayer) {
+    LaunchedEffect(isPlaying, trailerUrl, trailerAudioUrl, trailerPlayer, showSubtitles) {
         val player = trailerPlayer ?: return@LaunchedEffect
         player.volume = if (muted) 0f else 1f
         if (isPlaying && trailerUrl != null) {
@@ -185,7 +188,7 @@ fun TrailerPlayer(
                 return@LaunchedEffect
             }
             hasRenderedFirstFrame = false
-            val subtitle = resolvedPool?.subtitleFor(trailerUrl)
+            val subtitle = if (showSubtitles) resolvedPool?.subtitleFor(trailerUrl) else null
             subtitleTrack = subtitle
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                 .setPreferredTextLanguage(subtitle?.languageCode)
@@ -226,21 +229,25 @@ fun TrailerPlayer(
         }
     }
 
-    val letterboxDetectionEnabled = autoCropLetterbox || detectLetterbox
+    val letterboxDetectionEnabled = !useSurfaceView && (autoCropLetterbox || detectLetterbox)
     LaunchedEffect(letterboxDetectionEnabled, hasRenderedFirstFrame, trailerPlayer) {
         if (letterboxZoomLocked) return@LaunchedEffect
         letterboxZoom = 1f
         if (!letterboxDetectionEnabled || !hasRenderedFirstFrame) return@LaunchedEffect
         val player = trailerPlayer ?: return@LaunchedEffect
+        // Skip synchronous GPU texture readbacks on >1080p streams to prevent 4K frame drops.
+        if (player.videoSize.height > LetterboxDetector.MAX_SAMPLE_VIDEO_HEIGHT) return@LaunchedEffect
         val tracker = LetterboxTracker()
         val sampler = LetterboxSampler()
         try {
             while (true) {
                 delay(LetterboxDetector.SAMPLE_INTERVAL_MS)
                 if (LetterboxDetector.isSampleWindowOver(player.currentPosition, player.duration)) break
+                if (player.videoSize.height > LetterboxDetector.MAX_SAMPLE_VIDEO_HEIGHT) break
                 if (!player.isPlaying) continue
                 val textureView = playerViewRef.value?.videoSurfaceView as? TextureView ?: continue
-                val bar = sampler.sample(textureView) ?: continue
+                if (!sampler.captureFrame(textureView)) continue
+                val bar = withContext(Dispatchers.Default) { sampler.analyzeCapturedFrame() } ?: continue
                 letterboxZoom = tracker.onSample(bar) ?: continue
                 resolvedPool?.onLetterboxZoomChanged(ownerToken, letterboxZoom)
                 break
@@ -265,7 +272,8 @@ fun TrailerPlayer(
         player.seekTo(target)
     }
 
-    LaunchedEffect(trailerPlayer, isPlaying) {
+    LaunchedEffect(trailerPlayer, isPlaying, trackProgress) {
+        if (!trackProgress) return@LaunchedEffect
         val player = trailerPlayer ?: return@LaunchedEffect
         while (isPlaying) {
             val position = player.currentPosition.coerceAtLeast(0L)
@@ -291,6 +299,12 @@ fun TrailerPlayer(
             override fun onRenderedFirstFrame() {
                 currentHasRenderedFirstFrameState.value = true
                 currentOnFirstFrameRendered()
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (BuildConfig.DEBUG && videoSize.width > 0 && videoSize.height > 0) {
+                    Log.d("TrailerPlayer", "Playing trailer video size: ${videoSize.width}x${videoSize.height}")
+                }
             }
 
             // A trailer that fails to load or decode never renders a frame, so without this the
@@ -345,69 +359,74 @@ fun TrailerPlayer(
         }
     }
 
-    if (trailerPlayer != null) {
-        AnimatedVisibility(
-            visible = isPlaying,
-            enter = enter,
-            exit = exit
-        ) {
-            AndroidView(
-                factory = { ctx ->
-                    (LayoutInflater.from(ctx).inflate(R.layout.trailer_player_view, null) as PlayerView).apply {
-                        playerViewRef.value = this
-                        player = trailerPlayer
-                        isFocusable = false
-                        isFocusableInTouchMode = false
-                        setOnKeyListener { _, keyCode, event ->
-                            currentOnRemoteKey(keyCode, event.action, event.repeatCount)
-                        }
-                        keepScreenOn = true
-                        // YouTube caption tracks ship their own colours and a black
-                        // window; dropping the embedded styles leaves a plain readable
-                        // caption instead of the source's own box.
-                        subtitleView?.apply {
-                            setApplyEmbeddedStyles(false)
-                            setApplyEmbeddedFontSizes(false)
-                            setBottomPaddingFraction(SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION)
-                        }
-                        resizeMode = if (cropToFill) {
-                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                        } else {
-                            AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        }
+    if (trailerPlayer != null && isPlaying) {
+        val playerLayoutRes = if (useSurfaceView) {
+            R.layout.trailer_player_surface_view
+        } else {
+            R.layout.trailer_player_view
+        }
+        AndroidView(
+            factory = { ctx ->
+                (LayoutInflater.from(ctx).inflate(playerLayoutRes, null) as PlayerView).apply {
+                    playerViewRef.value = this
+                    player = trailerPlayer
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    setOnKeyListener { _, keyCode, event ->
+                        currentOnRemoteKey(keyCode, event.action, event.repeatCount)
                     }
-                },
-                update = { view ->
-                    // Re-attach player in case it was reclaimed after yield
-                    if (view.player !== trailerPlayer) {
-                        view.player = trailerPlayer
+                    keepScreenOn = true
+                    // YouTube caption tracks ship their own colours and a black
+                    // window; dropping the embedded styles leaves a plain readable
+                    // caption instead of the source's own box.
+                    subtitleView?.apply {
+                        setApplyEmbeddedStyles(false)
+                        setApplyEmbeddedFontSizes(false)
+                        setBottomPaddingFraction(SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION)
                     }
-                    view.subtitleView?.applyTrailerSubtitleStyle(subtitleStyle, subtitleTypeface)
-                    view.resizeMode = if (cropToFill) {
+                    resizeMode = if (cropToFill) {
                         AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                     } else {
                         AspectRatioFrameLayout.RESIZE_MODE_FIT
                     }
-                },
-                onRelease = { view ->
-                    playerViewRef.value = null
-                    view.player = null
-                    view.keepScreenOn = false
-                },
-                modifier = modifier
-                    .onGloballyPositioned { coordinates ->
-                        val bounds = coordinates.boundsInWindow()
-                        lastBounds[0] = bounds
-                        resolvedPool?.onOwnerBounds(ownerToken, bounds)
+                }
+            },
+            update = { view ->
+                // Re-attach player in case it was reclaimed after yield
+                if (view.player !== trailerPlayer) {
+                    view.player = trailerPlayer
+                }
+                view.subtitleView?.applyTrailerSubtitleStyle(subtitleStyle, subtitleTypeface)
+                view.resizeMode = if (cropToFill) {
+                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                } else {
+                    AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }
+            },
+            onRelease = { view ->
+                playerViewRef.value = null
+                view.player = null
+                view.keepScreenOn = false
+            },
+            modifier = modifier
+                .onGloballyPositioned { coordinates ->
+                    val bounds = coordinates.boundsInWindow()
+                    lastBounds[0] = bounds
+                    resolvedPool?.onOwnerBounds(ownerToken, bounds)
+                }
+                .clipToBounds()
+                .then(
+                    if (useSurfaceView) {
+                        Modifier
+                    } else {
+                        Modifier.graphicsLayer {
+                            alpha = playerAlpha
+                            scaleX = zoomScale * letterboxZoomState.value
+                            scaleY = zoomScale * letterboxZoomState.value
+                        }
                     }
-                    .clipToBounds()
-                    .graphicsLayer {
-                        alpha = playerAlphaState.value
-                        scaleX = zoomScale * letterboxZoomState.value
-                        scaleY = zoomScale * letterboxZoomState.value
-                    }
-            )
-        }
+                )
+        )
     }
 }
 

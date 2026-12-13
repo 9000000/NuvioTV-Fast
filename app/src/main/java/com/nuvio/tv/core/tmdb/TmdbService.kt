@@ -35,6 +35,17 @@ class TmdbService @Inject constructor(
     
     // Mutex for thread-safe cache operations
     private val cacheMutex = Mutex()
+
+    /**
+     * Populates bidirectional TMDB <-> IMDB caches from external_ids already fetched
+     * via append_to_response, avoiding a redundant /external_ids round-trip.
+     */
+    fun seedIdMapping(tmdbId: Int, imdbId: String?, mediaType: String) {
+        val cleanImdb = imdbId?.trim()?.takeIf { it.startsWith("tt") } ?: return
+        val normalizedType = normalizeMediaType(mediaType)
+        tmdbToImdbCache["$tmdbId:$normalizedType"] = cleanImdb
+        imdbToTmdbCache["$cleanImdb:$normalizedType"] = tmdbId
+    }
     
     /**
      * Convert an IMDB ID to a TMDB ID.

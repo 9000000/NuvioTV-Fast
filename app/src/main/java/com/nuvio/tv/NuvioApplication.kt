@@ -60,6 +60,8 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
     @Inject lateinit var serverUserStateProjection: ServerUserStateProjection
     @Inject lateinit var plexArtworkSigner: PlexArtworkSigner
     @Inject lateinit var siloArtworkRefresher: SiloArtworkRefresher
+    // [CUSTOM-HOOK: M06-MEM-TRIM]
+    @Inject lateinit var tmdbMetadataService: dagger.Lazy<com.nuvio.tv.core.tmdb.TmdbMetadataService>
 
     companion object {
         /**
@@ -95,7 +97,10 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         // Before super.onCreate(): Hilt creates injected services there, and the budget is read once.
         MemoryBudget.init(this)
+        // [CUSTOM-HOOK: M06/M07-APP-INIT]
+        com.nuvio.tv.core.runtime.FastAppRuntimeHooks.onBeforeSuperCreate(this)
         super.onCreate()
+        com.nuvio.tv.core.runtime.FastAppRuntimeHooks.onAfterSuperCreate(this)
         registerActivityLifecycleCallbacks(com.nuvio.tv.core.usenet.UsenetAppLifecycle())
         SentryInitializer.start(this, sentrySettingsDataStore)
         PluginRuntimeHooks.onApplicationCreate(this)
@@ -108,8 +113,36 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         LocaleCache.localeTag = tag ?: ""
     }
 
+    // [CUSTOM-HOOK: M06-MEM-TRIM]
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        com.nuvio.tv.core.runtime.FastAppRuntimeHooks.onTrimMemory(
+            app = this,
+            level = level,
+            tmdbMetadataService = if (::tmdbMetadataService.isInitialized) tmdbMetadataService else null
+        )
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        com.nuvio.tv.core.runtime.FastAppRuntimeHooks.onLowMemory(
+            app = this,
+            tmdbMetadataService = if (::tmdbMetadataService.isInitialized) tmdbMetadataService else null
+        )
+    }
+
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun newImageLoader(context: android.content.Context): ImageLoader {
+        // [CUSTOM-HOOK: M06-IMAGE-LOADER]
+        com.nuvio.tv.core.runtime.FastAppRuntimeHooks.markImageLoaderCreated()
+        if (com.nuvio.tv.core.runtime.FastAppRuntimeHooks.useFastImageLoader) {
+            return com.nuvio.tv.core.image.FastImageLoaderFactory.create(
+                appContext = this,
+                imagePerformancePreferences = imagePerformancePreferences,
+                plexArtworkSignerProvider = { if (::plexArtworkSigner.isInitialized) plexArtworkSigner else null },
+                siloArtworkRefresherProvider = { if (::siloArtworkRefresher.isInitialized) siloArtworkRefresher else null }
+            )
+        }
         val imageOkHttpClient by lazy {
             val imageDispatcher = okhttp3.Dispatcher().apply {
                 maxRequests = 32

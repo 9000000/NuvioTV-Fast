@@ -1,0 +1,73 @@
+package com.nuvio.tv.core.runtime
+
+import android.app.Application
+import android.content.ComponentCallbacks2
+import coil3.SingletonImageLoader
+import com.nuvio.tv.core.network.ArcDns
+import com.nuvio.tv.core.tmdb.TmdbMetadataService
+import dagger.Lazy
+
+/**
+ * Minimal lifecycle hooks invoked from NuvioApplication so fork initialization
+ * (ArcDns, optional feature storage, memory trimming) stays outside upstream code.
+ */
+object FastAppRuntimeHooks {
+    @Volatile
+    var useFastImageLoader: Boolean = true
+
+    @Volatile
+    private var imageLoaderCreated: Boolean = false
+
+    @Volatile
+    var onFeatureAppCreate: ((Application) -> Unit)? = null
+
+    fun onBeforeSuperCreate(app: Application) {
+        ArcDns.init(app)
+    }
+
+    fun onAfterSuperCreate(app: Application) {
+        onFeatureAppCreate?.invoke(app)
+    }
+
+    fun markImageLoaderCreated() {
+        imageLoaderCreated = true
+    }
+
+    fun onTrimMemory(
+        app: Application,
+        level: Int,
+        tmdbMetadataService: Lazy<TmdbMetadataService>?
+    ) {
+        try {
+            if (imageLoaderCreated) {
+                val memoryCache = SingletonImageLoader.get(app).memoryCache
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+                    memoryCache?.clear()
+                } else if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+                    memoryCache?.trimToSize(memoryCache.size / 2)
+                }
+            }
+            if (tmdbMetadataService != null) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+                    tmdbMetadataService.get().clearCaches()
+                } else if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+                    tmdbMetadataService.get().trimCaches()
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun onLowMemory(
+        app: Application,
+        tmdbMetadataService: Lazy<TmdbMetadataService>?
+    ) {
+        try {
+            if (imageLoaderCreated) {
+                SingletonImageLoader.get(app).memoryCache?.clear()
+            }
+            tmdbMetadataService?.get()?.clearCaches()
+        } catch (_: Exception) {
+        }
+    }
+}
