@@ -14,6 +14,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -108,13 +109,20 @@ class ProfileDataStoreFactory @Inject constructor(
             cache.keys.filter { it.endsWith(suffix) }
         }
         for (key in keysToRemove) {
-            val scoped = synchronized(lock) { cache.remove(key) } ?: continue
+            val scoped = synchronized(lock) { cache[key] } ?: continue
             runCatching { scoped.store.edit { it.clear() } }
             // Cancel the scope so DataStore releases the file from its active-files
-            // registry. Wait for completion before any subsequent get() can create
-            // a fresh DataStore for the same path.
-            scoped.job.cancel()
-            scoped.job.join()
+            // registry. Keep the entry in `cache` until `job.join()` finishes so no
+            // concurrent `get()` can create a second DataStore for the same path.
+            withContext(NonCancellable) {
+                scoped.job.cancel()
+                scoped.job.join()
+                synchronized(lock) {
+                    if (cache[key] === scoped) {
+                        cache.remove(key)
+                    }
+                }
+            }
         }
     }
 
@@ -262,14 +270,16 @@ internal class ShadowCopyDataStore(
         factory: ProfileDataStoreFactory
     ) : this(delegate, fileName, scope, factory::writeShadowCopy)
 
-    private val initialShadowScheduled = AtomicBoolean(false)
+    @Volatile
+    private var shadowWritten = false
+    private val shadowCopyInFlight = AtomicBoolean(false)
     private val shadowMutex = Mutex()
     private val pendingLock = Any()
     private var pendingShadowJob: Job? = null
 
     override val data: kotlinx.coroutines.flow.Flow<Preferences>
         get() = delegate.data.also {
-            if (initialShadowScheduled.compareAndSet(false, true)) {
+            if (!shadowWritten && shadowCopyInFlight.compareAndSet(false, true)) {
                 scope.launch(ioDispatcher) {
                     try {
                         val prefs = delegate.data.first()
@@ -277,15 +287,21 @@ internal class ShadowCopyDataStore(
                             shadowMutex.withLock {
                                 shadowWriter(fileName, prefs)
                             }
+                            shadowWritten = true
                         }
-                    } catch (_: Exception) { }
+                    } catch (_: Exception) {
+                    } finally {
+                        if (!shadowWritten) {
+                            shadowCopyInFlight.set(false)
+                        }
+                    }
                 }
             }
         }
 
     override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
         val result = delegate.updateData(transform)
-        initialShadowScheduled.set(true)
+        shadowWritten = true
         synchronized(pendingLock) {
             pendingShadowJob?.cancel()
             pendingShadowJob = scope.launch(ioDispatcher) {

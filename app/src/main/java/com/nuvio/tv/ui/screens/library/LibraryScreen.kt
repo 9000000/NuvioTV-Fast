@@ -503,6 +503,7 @@ fun LibraryScreen(
                     item = previewForLongPress,
                     posterCardStyle = posterCardStyle,
                     isWatched = if (isSeries) item.id in watchedSeriesIds else item.id in watchedMovieIds,
+                    isInLibrary = false,
                     focusRequester = getPosterFocusRequester(focusKey),
                     showLabel = true,
                     modifier = Modifier.onPreviewKeyEvent { event ->

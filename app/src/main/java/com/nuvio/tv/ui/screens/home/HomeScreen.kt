@@ -6,6 +6,7 @@ import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import android.util.Log
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
@@ -21,6 +22,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,19 +77,8 @@ private const val HOME_STABLE_GATE_TIMEOUT_MS = 2_500L
 fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel(),
     onNavigateToDetail: (String, String, String) -> Unit,
-    onContinueWatchingClick: (ContinueWatchingItem) -> Unit = { item ->
-        onNavigateToDetail(
-            when (item) {
-                is ContinueWatchingItem.InProgress -> item.progress.contentId
-                is ContinueWatchingItem.NextUp -> item.info.contentId
-            },
-            when (item) {
-                is ContinueWatchingItem.InProgress -> item.progress.contentType
-                is ContinueWatchingItem.NextUp -> item.info.contentType
-            },
-            ""
-        )
-    },
+    onContinueWatchingDetails: (ContinueWatchingItem) -> Unit,
+    onContinueWatchingClick: (ContinueWatchingItem) -> Unit = onContinueWatchingDetails,
     onContinueWatchingStartFromBeginning: (ContinueWatchingItem) -> Unit = onContinueWatchingClick,
     onContinueWatchingPlayManually: (ContinueWatchingItem) -> Unit = onContinueWatchingClick,
     onNavigateToCatalogSeeAll: (String, String, String) -> Unit = { _, _, _ -> },
@@ -110,12 +101,8 @@ fun HomeScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val modernPresentation by viewModel.modernHomePresentation.collectAsStateWithLifecycle()
     val initialCwResolved by viewModel.initialCwResolved.collectAsStateWithLifecycle()
-    val scrollToTopTrigger by viewModel.scrollToTopTrigger.collectAsStateWithLifecycle()
-    val effectiveAutoplayEnabled by viewModel.effectiveAutoplayEnabled.collectAsStateWithLifecycle(
-        initialValue = false
-    )
+    val effectiveAutoplayEnabled by viewModel.effectiveAutoplayEnabled.collectAsStateWithLifecycle()
     val hasCatalogContent = uiState.catalogRows.any { it.items.isNotEmpty() }
     val hasCollectionContent = uiState.homeRows.any {
         it is HomeRow.CollectionRow && it.collection.folders.isNotEmpty()
@@ -123,17 +110,19 @@ fun HomeScreen(
     val hasHeroContent = uiState.heroItems.isNotEmpty()
     val hasVisibleHeroContent = uiState.heroSectionEnabled && hasHeroContent
     val hasContinueWatchingContent = uiState.continueWatchingEnabled && uiState.continueWatchingItems.isNotEmpty()
-    val modernPresentationReady =
-        uiState.homeLayout != HomeLayout.MODERN ||
-            modernPresentation.rows.list.isNotEmpty() ||
+    val modernPresentationReady = if (uiState.homeLayout != HomeLayout.MODERN) {
+        true
+    } else {
+        val hasModernPresentationRows by viewModel.hasModernPresentationRows.collectAsStateWithLifecycle()
+        hasModernPresentationRows ||
             (hasVisibleHeroContent && !hasCatalogContent && !hasCollectionContent)
-    
-    var showHomeContentWithAnimation by rememberSaveable { mutableStateOf(false) }
+    }
     var hasShownInitialHomeContent by rememberSaveable { mutableStateOf(false) }
     // Once we've shown stable home content, never go back to loading gate.
     var homeStableGateReleased by rememberSaveable { mutableStateOf(false) }
     // Track that catalog loading has started at least once (isLoading went true→false).
     var catalogLoadingStarted by rememberSaveable { mutableStateOf(false) }
+    val homeRevealState = remember { MutableTransitionState(hasShownInitialHomeContent) }
     var posterOptionsTarget by remember { mutableStateOf<HomePosterOptionsTarget?>(null) }
 
     LaunchedEffect(uiState.homeLayout) {
@@ -169,16 +158,19 @@ fun HomeScreen(
         }
     }
     val latestContinueWatchingClickAction = androidx.compose.runtime.rememberUpdatedState(uiState.continueWatchingClickAction)
-    val onContinueWatchingClickStable = remember(onContinueWatchingClick, onNavigateToDetail) {
+    val onContinueWatchingClickStable = remember(onContinueWatchingClick, onContinueWatchingDetails) {
         { item: ContinueWatchingItem ->
             if (latestContinueWatchingClickAction.value.opensDetails(item)) {
-                when (item) {
-                    is ContinueWatchingItem.InProgress -> onNavigateToDetail(item.progress.contentId, item.progress.contentType, "")
-                    is ContinueWatchingItem.NextUp -> onNavigateToDetail(item.info.contentId, item.info.contentType, "")
-                }
+                onContinueWatchingDetails(item)
             } else {
                 onContinueWatchingClick(item)
             }
+        }
+    }
+    val onContinueWatchingDetailsFromMenu = remember(onContinueWatchingDetails, viewModel) {
+        { item: ContinueWatchingItem ->
+            viewModel.beginTrailerHandoff(item.contentId())
+            onContinueWatchingDetails(item)
         }
     }
     val onContinueWatchingStartFromBeginningStable = remember(onContinueWatchingStartFromBeginning) { onContinueWatchingStartFromBeginning }
@@ -191,29 +183,19 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(
-        uiState.isLoading,
-        uiState.installedAddonsCount,
-        hasCatalogContent,
-        hasCollectionContent,
-        hasVisibleHeroContent,
-        initialCwResolved,
-        modernPresentationReady
-    ) {
-        // Track that addons are known (even if isLoading flipped too fast to catch).
-        if (uiState.installedAddonsCount > 0) {
-            catalogLoadingStarted = true
-        }
-        // Wait until catalog loading has completed with content AND the CW
-        // pipeline has completed its first emission.
-        if (!homeStableGateReleased &&
-            catalogLoadingStarted &&
+    val effectiveCatalogLoadingStarted = catalogLoadingStarted || uiState.installedAddonsCount > 0
+    val effectiveGateReleased = homeStableGateReleased || (
+        effectiveCatalogLoadingStarted &&
             !uiState.isLoading &&
             initialCwResolved &&
             modernPresentationReady &&
-            // When addons are installed, require at least one renderable catalog/collection/hero section.
             (hasCatalogContent || hasCollectionContent || hasVisibleHeroContent || uiState.installedAddonsCount == 0)
-        ) {
+        )
+    SideEffect {
+        if (effectiveCatalogLoadingStarted && !catalogLoadingStarted) {
+            catalogLoadingStarted = true
+        }
+        if (effectiveGateReleased && !homeStableGateReleased) {
             Log.d("HomeGate", "RELEASE: catalogs=$hasCatalogContent cwResolved=$initialCwResolved cwItems=${uiState.continueWatchingItems.size} addons=${uiState.installedAddonsCount}")
             homeStableGateReleased = true
         }
@@ -251,21 +233,20 @@ fun HomeScreen(
         hasContinueWatchingContent ||
         hasVisibleHeroContent ||
         hasCollectionContent
-    val isHomeContentRevealed = showHomeContentWithAnimation || hasShownInitialHomeContent
     val showModernUnavailableFallback =
         uiState.homeLayout == HomeLayout.MODERN &&
-            homeStableGateReleased &&
+            effectiveGateReleased &&
             !uiState.isLoading &&
             !modernPresentationReady
     val showStartupLoader = when {
         !uiState.layoutPreferencesReady -> true
         uiState.isLoading && !hasAnyContent -> true
-        uiState.error == noAddonsError && uiState.catalogRows.isEmpty() -> !homeStableGateReleased
-        uiState.error == noCatalogAddonsError && uiState.catalogRows.isEmpty() && !hasCollectionContent && !hasVisibleHeroContent -> !homeStableGateReleased
+        uiState.error == noAddonsError && uiState.catalogRows.isEmpty() -> !effectiveGateReleased
+        uiState.error == noCatalogAddonsError && uiState.catalogRows.isEmpty() && !hasCollectionContent && !hasVisibleHeroContent -> !effectiveGateReleased
         uiState.error != null && uiState.catalogRows.isEmpty() -> false
-        !uiState.isLoading && !hasAnyContent -> !homeStableGateReleased
+        !uiState.isLoading && !hasAnyContent -> !effectiveGateReleased
         showModernUnavailableFallback -> false
-        else -> !homeStableGateReleased || !modernPresentationReady || !isHomeContentRevealed
+        else -> !effectiveGateReleased || !modernPresentationReady || !homeRevealState.targetState
     }
 
     // Reports the home screen as fully drawn once it leaves the loading state so startup timing is measurable and post-launch work can be deferred.
@@ -296,7 +277,7 @@ fun HomeScreen(
             }
 
             uiState.error == noAddonsError && uiState.catalogRows.isEmpty() -> {
-                if (!homeStableGateReleased) {
+                if (!effectiveGateReleased) {
                     Unit
                 } else {
                     Box(
@@ -313,7 +294,7 @@ fun HomeScreen(
             }
 
             uiState.error == noCatalogAddonsError && uiState.catalogRows.isEmpty() && !hasCollectionContent && !hasVisibleHeroContent -> {
-                if (!homeStableGateReleased) {
+                if (!effectiveGateReleased) {
                     Unit
                 } else {
                     Box(
@@ -339,7 +320,7 @@ fun HomeScreen(
             !uiState.isLoading && !hasAnyContent -> {
                 // Don't show "no catalogs" until the stable gate has released —
                 // addons may still be loading from remote after a cache clear.
-                if (!homeStableGateReleased) {
+                if (!effectiveGateReleased) {
                     Unit
                 } else {
                     Box(
@@ -371,27 +352,23 @@ fun HomeScreen(
             else -> {
                 // On first launch, wait for stable content before revealing home.
                 // Once released, never go back to loading (homeStableGateReleased is rememberSaveable).
-                if (!homeStableGateReleased) {
+                if (!effectiveGateReleased) {
                     Unit
                 } else if (!modernPresentationReady) {
                     Unit
                 } else {
-                    // Flip showHomeContentWithAnimation on the next frame so
-                    // AnimatedVisibility can run its enter transition.
-                    LaunchedEffect(Unit) {
-                        if (!showHomeContentWithAnimation) {
-                            kotlinx.coroutines.yield()
-                            showHomeContentWithAnimation = true
+                    val useNoEnterTransition = remember { hasShownInitialHomeContent }
+                    SideEffect {
+                        if (!homeRevealState.targetState) {
+                            homeRevealState.targetState = true
                         }
-                    }
-                    LaunchedEffect(isHomeContentRevealed) {
-                        if (isHomeContentRevealed) {
+                        if (!hasShownInitialHomeContent) {
                             hasShownInitialHomeContent = true
                         }
                     }
                     AnimatedVisibility(
-                        visible = isHomeContentRevealed,
-                        enter = if (hasShownInitialHomeContent) {
+                        visibleState = homeRevealState,
+                        enter = if (useNoEnterTransition || !NuvioTheme.animationsEnabled) {
                             EnterTransition.None
                         } else {
                             fadeIn(animationSpec = tween(320)) +
@@ -408,6 +385,7 @@ fun HomeScreen(
                                 posterCardStyle = posterCardStyle,
                                 onNavigateToDetail = onNavigateToDetailStable,
                                 onContinueWatchingClick = onContinueWatchingClickStable,
+                                onContinueWatchingDetails = onContinueWatchingDetailsFromMenu,
                                 onContinueWatchingStartFromBeginning = onContinueWatchingStartFromBeginningStable,
                                 onContinueWatchingPlayManually = onContinueWatchingPlayManuallyStable,
                                 showContinueWatchingManualPlayOption = effectiveAutoplayEnabled,
@@ -423,6 +401,7 @@ fun HomeScreen(
                                 posterCardStyle = posterCardStyle,
                                 onNavigateToDetail = onNavigateToDetailStable,
                                 onContinueWatchingClick = onContinueWatchingClickStable,
+                                onContinueWatchingDetails = onContinueWatchingDetailsFromMenu,
                                 onContinueWatchingStartFromBeginning = onContinueWatchingStartFromBeginningStable,
                                 onContinueWatchingPlayManually = onContinueWatchingPlayManuallyStable,
                                 showContinueWatchingManualPlayOption = effectiveAutoplayEnabled,
@@ -432,19 +411,23 @@ fun HomeScreen(
                                 onCatalogItemLongPress = onCatalogItemLongPress
                             )
 
-                            HomeLayout.MODERN -> ModernHomeRoute(
-                                viewModel = viewModel,
-                                uiState = uiState,
-                                modernPresentation = modernPresentation,
-                                onNavigateToDetail = onNavigateToDetailStable,
-                                onContinueWatchingClick = onContinueWatchingClickStable,
-                                onContinueWatchingStartFromBeginning = onContinueWatchingStartFromBeginningStable,
-                                onContinueWatchingPlayManually = onContinueWatchingPlayManuallyStable,
-                                showContinueWatchingManualPlayOption = effectiveAutoplayEnabled,
-                                onNavigateToFolderDetail = onNavigateToFolderDetailStable,
-                                isCatalogItemWatched = isCatalogItemWatched,
-                                onCatalogItemLongPress = onCatalogItemLongPress
-                            )
+                            HomeLayout.MODERN -> {
+                                val modernPresentation by viewModel.modernHomePresentation.collectAsStateWithLifecycle()
+                                ModernHomeRoute(
+                                    viewModel = viewModel,
+                                    uiState = uiState,
+                                    modernPresentation = modernPresentation,
+                                    onNavigateToDetail = onNavigateToDetailStable,
+                                    onContinueWatchingClick = onContinueWatchingClickStable,
+                                    onContinueWatchingDetails = onContinueWatchingDetailsFromMenu,
+                                    onContinueWatchingStartFromBeginning = onContinueWatchingStartFromBeginningStable,
+                                    onContinueWatchingPlayManually = onContinueWatchingPlayManuallyStable,
+                                    showContinueWatchingManualPlayOption = effectiveAutoplayEnabled,
+                                    onNavigateToFolderDetail = onNavigateToFolderDetailStable,
+                                    isCatalogItemWatched = isCatalogItemWatched,
+                                    onCatalogItemLongPress = onCatalogItemLongPress
+                                )
+                            }
                         }
                     }
                 }
@@ -560,6 +543,7 @@ private fun ClassicHomeRoute(
     posterCardStyle: PosterCardStyle,
     onNavigateToDetail: (String, String, String) -> Unit,
     onContinueWatchingClick: (ContinueWatchingItem) -> Unit,
+    onContinueWatchingDetails: (ContinueWatchingItem) -> Unit,
     onContinueWatchingStartFromBeginning: (ContinueWatchingItem) -> Unit,
     onContinueWatchingPlayManually: (ContinueWatchingItem) -> Unit,
     showContinueWatchingManualPlayOption: Boolean,
@@ -579,6 +563,7 @@ private fun ClassicHomeRoute(
         trailerPreviewAudioUrls = viewModel.trailerPreviewAudioUrls,
         onNavigateToDetail = onNavigateToDetail,
         onContinueWatchingClick = onContinueWatchingClick,
+        onContinueWatchingDetails = onContinueWatchingDetails,
         onContinueWatchingStartFromBeginning = onContinueWatchingStartFromBeginning,
         onContinueWatchingPlayManually = onContinueWatchingPlayManually,
         showContinueWatchingManualPlayOption = showContinueWatchingManualPlayOption,
@@ -619,6 +604,7 @@ private fun GridHomeRoute(
     posterCardStyle: PosterCardStyle,
     onNavigateToDetail: (String, String, String) -> Unit,
     onContinueWatchingClick: (ContinueWatchingItem) -> Unit,
+    onContinueWatchingDetails: (ContinueWatchingItem) -> Unit,
     onContinueWatchingStartFromBeginning: (ContinueWatchingItem) -> Unit,
     onContinueWatchingPlayManually: (ContinueWatchingItem) -> Unit,
     showContinueWatchingManualPlayOption: Boolean,
@@ -639,6 +625,7 @@ private fun GridHomeRoute(
         scrollToTopTrigger = scrollToTopTrigger,
         onNavigateToDetail = onNavigateToDetail,
         onContinueWatchingClick = onContinueWatchingClick,
+        onContinueWatchingDetails = onContinueWatchingDetails,
         onContinueWatchingStartFromBeginning = onContinueWatchingStartFromBeginning,
         onContinueWatchingPlayManually = onContinueWatchingPlayManually,
         showContinueWatchingManualPlayOption = showContinueWatchingManualPlayOption,
@@ -674,6 +661,7 @@ private fun ModernHomeRoute(
     modernPresentation: ModernHomePresentationState,
     onNavigateToDetail: (String, String, String) -> Unit,
     onContinueWatchingClick: (ContinueWatchingItem) -> Unit,
+    onContinueWatchingDetails: (ContinueWatchingItem) -> Unit,
     onContinueWatchingStartFromBeginning: (ContinueWatchingItem) -> Unit,
     onContinueWatchingPlayManually: (ContinueWatchingItem) -> Unit,
     showContinueWatchingManualPlayOption: Boolean,
@@ -715,8 +703,77 @@ private fun ModernHomeRoute(
             viewModel.preloadAdjacentItem(item)
         }
     }
+    val hasModernRows = modernPresentation.rows.list.isNotEmpty()
+    val hasCollections = uiState.homeRows.any { it is HomeRow.CollectionRow }
+    val hasCatalogs = uiState.catalogRows.isNotEmpty()
+    val fallbackHeroItems = if (hasModernRows) emptyList() else uiState.heroItems
+    val cwCount = uiState.continueWatchingItems.size
+    // ModernHomeContent must only read continueWatchingItems for size/emptiness (rendered
+    // CW cards come from modernPresentation); keying on cwCount avoids recomposing it on
+    // content updates when the count is unchanged.
+    val projectedModernUiState = remember(
+        uiState.modernLandscapePostersEnabled,
+        uiState.alwaysShowLandscapeClearlogo,
+        uiState.modernHeroFullScreenBackdropEnabled,
+        uiState.focusedPosterBackdropTrailerPlaybackTarget,
+        uiState.focusedPosterBackdropTrailerEnabled,
+        uiState.focusedPosterBackdropExpandEnabled,
+        uiState.focusedPosterBackdropExpandDelaySeconds,
+        uiState.focusedPosterBackdropTrailerMuted,
+        uiState.heroSectionEnabled,
+        uiState.homeImdbRatingsVisibility,
+        uiState.heroDescriptionAutoScrollEnabled,
+        uiState.heroEnrichmentEnabled,
+        uiState.mdbListShowOnHero,
+        uiState.mdbListRatingOrder,
+        uiState.posterLabelsEnabled,
+        uiState.posterCardWidthDp,
+        uiState.posterCardHeightDp,
+        uiState.posterCardCornerRadiusDp,
+        uiState.continueWatchingCardStyle,
+        uiState.continueWatchingEnabled,
+        uiState.blurUnwatchedEpisodes,
+        uiState.useEpisodeThumbnailsInCw,
+        uiState.installedAddonsCount,
+        uiState.isLoading,
+        hasCollections,
+        hasCatalogs,
+        fallbackHeroItems,
+        cwCount
+    ) {
+        HomeUiState(
+            modernLandscapePostersEnabled = uiState.modernLandscapePostersEnabled,
+            alwaysShowLandscapeClearlogo = uiState.alwaysShowLandscapeClearlogo,
+            modernHeroFullScreenBackdropEnabled = uiState.modernHeroFullScreenBackdropEnabled,
+            focusedPosterBackdropTrailerPlaybackTarget = uiState.focusedPosterBackdropTrailerPlaybackTarget,
+            focusedPosterBackdropTrailerEnabled = uiState.focusedPosterBackdropTrailerEnabled,
+            focusedPosterBackdropExpandEnabled = uiState.focusedPosterBackdropExpandEnabled,
+            focusedPosterBackdropExpandDelaySeconds = uiState.focusedPosterBackdropExpandDelaySeconds,
+            focusedPosterBackdropTrailerMuted = uiState.focusedPosterBackdropTrailerMuted,
+            heroSectionEnabled = uiState.heroSectionEnabled,
+            homeImdbRatingsVisibility = uiState.homeImdbRatingsVisibility,
+            heroDescriptionAutoScrollEnabled = uiState.heroDescriptionAutoScrollEnabled,
+            heroEnrichmentEnabled = uiState.heroEnrichmentEnabled,
+            mdbListShowOnHero = uiState.mdbListShowOnHero,
+            mdbListRatingOrder = uiState.mdbListRatingOrder,
+            posterLabelsEnabled = uiState.posterLabelsEnabled,
+            posterCardWidthDp = uiState.posterCardWidthDp,
+            posterCardHeightDp = uiState.posterCardHeightDp,
+            posterCardCornerRadiusDp = uiState.posterCardCornerRadiusDp,
+            continueWatchingCardStyle = uiState.continueWatchingCardStyle,
+            continueWatchingEnabled = uiState.continueWatchingEnabled,
+            blurUnwatchedEpisodes = uiState.blurUnwatchedEpisodes,
+            useEpisodeThumbnailsInCw = uiState.useEpisodeThumbnailsInCw,
+            installedAddonsCount = uiState.installedAddonsCount,
+            isLoading = uiState.isLoading,
+            catalogRows = if (hasCatalogs) uiState.catalogRows.take(1) else emptyList(),
+            homeRows = if (hasCollections) uiState.homeRows.filterIsInstance<HomeRow.CollectionRow>().take(1) else emptyList(),
+            heroItems = fallbackHeroItems,
+            continueWatchingItems = uiState.continueWatchingItems
+        )
+    }
     ModernHomeContent(
-        uiState = uiState,
+        uiState = projectedModernUiState,
         modernPresentation = modernPresentation,
         focusState = focusState,
         scrollToTopTrigger = scrollToTopTrigger,
@@ -727,6 +784,7 @@ private fun ModernHomeRoute(
         trailerPreviewAudioUrls = viewModel.trailerPreviewAudioUrls,
         onNavigateToDetail = onNavigateToDetail,
         onContinueWatchingClick = onContinueWatchingClick,
+        onContinueWatchingDetails = onContinueWatchingDetails,
         onContinueWatchingStartFromBeginning = onContinueWatchingStartFromBeginning,
         onContinueWatchingPlayManually = onContinueWatchingPlayManually,
         showContinueWatchingManualPlayOption = showContinueWatchingManualPlayOption,

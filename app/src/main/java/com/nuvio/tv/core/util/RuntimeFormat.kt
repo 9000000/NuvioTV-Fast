@@ -21,13 +21,8 @@ fun formatRuntimeMinutes(totalMinutes: Int, locale: Locale = Locale.getDefault()
         if (hours > 0) add(Measure(hours, MeasureUnit.HOUR))
         if (minutes > 0) add(Measure(minutes, MeasureUnit.MINUTE))
     }
-    // [CUSTOM-HOOK: JVM-Test-Fallback] Guard against stubbed Android ICU in pure JVM unit tests
-    val formatter = MeasureFormat.getInstance(locale, MeasureFormat.FormatWidth.NARROW)
-    if (formatter != null) {
-        return formatter.formatMeasures(*parts.toTypedArray())
-    }
-    return buildList {
-        if (hours > 0) add("${hours}h")
-        if (minutes > 0) add("${minutes}m")
-    }.joinToString(" ")
+    val format: MeasureFormat? = MeasureFormat.getInstance(locale, MeasureFormat.FormatWidth.NARROW)
+    return format?.formatMeasures(*parts.toTypedArray())
+        ?: listOfNotNull(hours.takeIf { it > 0 }?.let { "${it}h" }, minutes.takeIf { it > 0 }?.let { "${it}m" })
+            .joinToString(" ")
 }

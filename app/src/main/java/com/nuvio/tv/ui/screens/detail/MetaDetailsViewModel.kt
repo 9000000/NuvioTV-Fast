@@ -97,6 +97,15 @@ internal fun shouldContinueTrailerInBackgroundOnBack(
     playInBackground: Boolean
 ): Boolean = isTrailerPlaying && autoplayEnabled && playInBackground
 
+internal enum class SeasonSelectionMode {
+    FOLLOW_PROGRESS,
+    MANUAL,
+    ENTRY_EPISODE;
+
+    fun afterEpisodeWatchedChange(): SeasonSelectionMode =
+        if (this == ENTRY_EPISODE) FOLLOW_PROGRESS else this
+}
+
 @HiltViewModel
 class MetaDetailsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -176,7 +185,7 @@ class MetaDetailsViewModel @Inject constructor(
     private var trailerHandoffActive = false
     private var trailerUrlIsExternal = false
     private var handoffTrailerYoutubeKey: String? = null
-    private var suppressSeasonAutoSwitch = false
+    private var seasonSelectionMode = SeasonSelectionMode.FOLLOW_PROGRESS
 
     private var isPlayButtonFocused = false
     private var hideUnreleasedContent = false
@@ -377,7 +386,7 @@ class MetaDetailsViewModel @Inject constructor(
             if (state.nextToWatch == nextToWatch) return@update state
             val nextSeason = nextToWatch.nextSeason
             val meta = state.meta
-            val shouldSwitchSeason = !suppressSeasonAutoSwitch &&
+            val shouldSwitchSeason = seasonSelectionMode == SeasonSelectionMode.FOLLOW_PROGRESS &&
                 nextSeason != null &&
                 nextSeason != state.selectedSeason &&
                 meta != null &&
@@ -1153,8 +1162,7 @@ class MetaDetailsViewModel @Inject constructor(
     }
 
     private fun NextToWatch.resolveForMeta(meta: Meta): NextToWatch? {
-        val isSeries = meta.apiType.equals("series", ignoreCase = true) ||
-            meta.apiType.equals("tv", ignoreCase = true)
+        val isSeries = isSeriesLikeType(meta.apiType)
         if (!isSeries) return copy(nextVideoId = meta.id)
 
         val matchingEpisode = if (nextSeason != null && nextEpisode != null) {
@@ -1554,7 +1562,7 @@ class MetaDetailsViewModel @Inject constructor(
     private fun loadEpisodeRatingsAsync(meta: Meta) {
         episodeRatingsJob?.cancel()
 
-        val isSeries = meta.type == ContentType.SERIES || meta.type == ContentType.TV || meta.apiType in listOf("series", "tv")
+        val isSeries = meta.type == ContentType.SERIES || meta.type == ContentType.TV || isSeriesLikeType(meta.apiType)
         if (!isSeries) {
             _uiState.update {
                 it.copy(
@@ -1672,7 +1680,7 @@ class MetaDetailsViewModel @Inject constructor(
             ?: tmdbService.ensureTmdbId(itemId, itemType, fallbackImdbId = meta.imdbId)
             ?: return meta
 
-        val isSeries = meta.apiType in listOf("series", "tv")
+        val isSeries = isSeriesLikeType(meta.apiType)
         val needsEpisodes = (settings.useEpisodes || settings.useSeasonPosters) && isSeries
 
         // Fetch main enrichment and episode enrichment in parallel.
@@ -1820,15 +1828,22 @@ class MetaDetailsViewModel @Inject constructor(
         val normalized = apiType?.trim()?.lowercase().orEmpty()
         return when (normalized) {
             "movie", "film" -> ContentType.MOVIE
-            "series", "tv", "show", "tvshow" -> ContentType.SERIES
+            "series", "tv", "show", "tvshow", "anime" -> ContentType.SERIES
             else -> null
         }
     }
 
-    private fun selectSeason(season: Int) {
+    internal fun selectEntryEpisodeSeason(season: Int) {
+        selectSeason(season, SeasonSelectionMode.ENTRY_EPISODE)
+    }
+
+    private fun selectSeason(season: Int, mode: SeasonSelectionMode = SeasonSelectionMode.MANUAL) {
         val meta = _uiState.value.meta ?: return
-        suppressSeasonAutoSwitch = true
-        if (_uiState.value.selectedSeason == season && _uiState.value.episodesForSeason.isNotEmpty()) {
+        seasonSelectionMode = mode
+        if (mode == SeasonSelectionMode.MANUAL &&
+            _uiState.value.selectedSeason == season &&
+            _uiState.value.episodesForSeason.isNotEmpty()
+        ) {
             return
         }
         val episodes = getEpisodesForSeason(meta, season)
@@ -1951,8 +1966,7 @@ class MetaDetailsViewModel @Inject constructor(
     private fun reevaluateSeriesWatchedBadge() {
         val contentId = _effectiveContentId.value
         val meta = _uiState.value.meta ?: return
-        val isSeries = meta.apiType.equals("series", ignoreCase = true) ||
-            meta.apiType.equals("tv", ignoreCase = true)
+        val isSeries = isSeriesLikeType(meta.apiType)
         if (!isSeries) return
 
         val episodes = meta.watchableEpisodes()
@@ -1986,8 +2000,7 @@ class MetaDetailsViewModel @Inject constructor(
         val meta = _uiState.value.meta ?: return
         val progressMap = _uiState.value.episodeProgressMap
         val watchedEpisodes = _uiState.value.watchedEpisodes
-        val isSeries = meta.apiType.equals("series", ignoreCase = true) ||
-            meta.apiType.equals("tv", ignoreCase = true)
+        val isSeries = isSeriesLikeType(meta.apiType)
 
         // Don't override an existing nextToWatch with a computation from empty progress data.
         // The inline computation in applyMetaWithEnrichment reads directly from the repo
@@ -2035,7 +2048,7 @@ class MetaDetailsViewModel @Inject constructor(
         progressMap: Map<Pair<Int, Int>, WatchProgress> = emptyMap(),
         watchedEpisodes: Set<Pair<Int, Int>> = emptySet()
     ): NextToWatch {
-        val isSeries = meta.apiType in listOf("series", "tv")
+        val isSeries = isSeriesLikeType(meta.apiType)
 
         if (!isSeries) {
             val progress = watchProgressRepository.getProgress(_effectiveContentId.value).first()
@@ -2734,6 +2747,7 @@ class MetaDetailsViewModel @Inject constructor(
         val pendingKey = episodePendingKey(video)
         if (_uiState.value.episodeWatchedPendingKeys.contains(pendingKey)) return
 
+        seasonSelectionMode = seasonSelectionMode.afterEpisodeWatchedChange()
         viewModelScope.launch {
             _uiState.update {
                 it.copy(episodeWatchedPendingKeys = it.episodeWatchedPendingKeys + pendingKey)
@@ -2780,6 +2794,7 @@ class MetaDetailsViewModel @Inject constructor(
         val pendingKey = episodePendingKey(video)
         if (_uiState.value.episodeWatchedPendingKeys.contains(pendingKey)) return
 
+        seasonSelectionMode = seasonSelectionMode.afterEpisodeWatchedChange()
         viewModelScope.launch {
             _uiState.update {
                 it.copy(episodeWatchedPendingKeys = it.episodeWatchedPendingKeys + pendingKey)
@@ -2852,6 +2867,7 @@ class MetaDetailsViewModel @Inject constructor(
         val pendingKey = episodePendingKey(video)
         if (_uiState.value.episodeWatchedPendingKeys.contains(pendingKey)) return
 
+        seasonSelectionMode = seasonSelectionMode.afterEpisodeWatchedChange()
         viewModelScope.launch {
             _uiState.update {
                 it.copy(episodeWatchedPendingKeys = it.episodeWatchedPendingKeys + pendingKey)
@@ -2919,7 +2935,7 @@ class MetaDetailsViewModel @Inject constructor(
 
     private fun markSeasonWatched(season: Int) {
         val meta = _uiState.value.meta ?: return
-        suppressSeasonAutoSwitch = true
+        seasonSelectionMode = SeasonSelectionMode.MANUAL
         viewModelScope.launch {
             val episodes = if (meta.apiType.equals("other", ignoreCase = true)) {
                 _uiState.value.episodesForSeason.filter { it.season == season && it.episode != null }
@@ -2964,7 +2980,7 @@ class MetaDetailsViewModel @Inject constructor(
 
     private fun markSeasonUnwatched(season: Int) {
         val meta = _uiState.value.meta ?: return
-        suppressSeasonAutoSwitch = true
+        seasonSelectionMode = SeasonSelectionMode.MANUAL
         viewModelScope.launch {
             val episodes = if (meta.apiType.equals("other", ignoreCase = true)) {
                 _uiState.value.episodesForSeason.filter { it.season == season && it.episode != null }
@@ -3037,6 +3053,7 @@ class MetaDetailsViewModel @Inject constructor(
                 return@launch
             }
 
+            seasonSelectionMode = seasonSelectionMode.afterEpisodeWatchedChange()
             val optimisticKeys = unwatched.map { it.season!! to it.episode!! }.toSet()
             _optimisticUnmarks -= optimisticKeys
             _optimisticMarks += optimisticKeys
@@ -3063,7 +3080,7 @@ class MetaDetailsViewModel @Inject constructor(
 
     private fun markPreviousSeasonsWatched(targetSeason: Int) {
         val meta = _uiState.value.meta ?: return
-        suppressSeasonAutoSwitch = true
+        seasonSelectionMode = SeasonSelectionMode.MANUAL
         viewModelScope.launch {
             val episodes = if (meta.apiType.equals("other", ignoreCase = true)) {
                 _uiState.value.episodesForSeason.filter { it.season != null && it.season < targetSeason && it.season > 0 && it.episode != null }

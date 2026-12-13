@@ -110,6 +110,7 @@ class StreamRepositoryImpl @Inject constructor(
 
     private sealed interface StreamChannelEvent {
         data class Group(val group: AddonStreams) : StreamChannelEvent
+        data class Usenet(val groups: List<AddonStreams>) : StreamChannelEvent
         data class Settled(val addonName: String) : StreamChannelEvent
     }
 
@@ -406,14 +407,16 @@ class StreamRepositoryImpl @Inject constructor(
                 }
             }
 
+            val usenetAddonName = usenetSources.customAddonName.ifBlank { BuiltInUsenetService.GROUP_NAME }
             val attemptedAddonNames = streamAddons.map { it.displayName } + serverSources.map { it.name } +
-                if (usenetSources.ready) listOf(BuiltInUsenetService.GROUP_NAME) else emptyList()
+                if (usenetSources.ready) listOf(usenetAddonName) else emptyList()
             val attemptedFailures = java.util.Collections.synchronizedList(
                 mutableListOf<StreamAttemptFailure>()
             )
 
             // Accumulate results as they arrive
             val accumulatedResults = mutableListOf<AddonStreams>()
+            var usenetResults = emptyList<AddonStreams>()
             val settledAddons = LinkedHashSet<String>()
 
             coroutineScope {
@@ -429,9 +432,9 @@ class StreamRepositoryImpl @Inject constructor(
                         if (!usenetSources.ready) return@launch
                         builtInUsenetService.search(usenetSources, type, videoId, season, episode, contentId,
                             debridSettings).collect { result ->
-                            result.group?.let { sendGroupWithDebridAvailability(it, resultChannel) }
+                            result.groups?.let { resultChannel.send(StreamChannelEvent.Usenet(it)) }
                             result.failure?.let {
-                                attemptedFailures += StreamAttemptFailure(BuiltInUsenetService.GROUP_NAME,
+                                attemptedFailures += StreamAttemptFailure(usenetAddonName,
                                     StreamFailureKind.REQUEST_FAILED, it)
                             }
                         }
@@ -439,7 +442,7 @@ class StreamRepositoryImpl @Inject constructor(
                         // Like addon jobs: a failure here must not cancel the sibling searches.
                         if (e is CancellationException) throw e
                         Log.e(TAG, "Built-in Usenet search failed: ${e.javaClass.simpleName}")
-                        attemptedFailures += StreamAttemptFailure(BuiltInUsenetService.GROUP_NAME,
+                        attemptedFailures += StreamAttemptFailure(usenetAddonName,
                             StreamFailureKind.REQUEST_FAILED,
                             context.getString(com.nuvio.tv.R.string.stream_error_detail_addon_request_failed))
                     } finally {
@@ -619,23 +622,47 @@ class StreamRepositoryImpl @Inject constructor(
                     }
                 }
 
+                fun combinedGroups(): List<AddonStreams> {
+                    if (usenetResults.isEmpty()) return accumulatedResults.toList()
+                    val groups = accumulatedResults.associateByTo(linkedMapOf()) { it.addonName }
+                    usenetResults.forEach { group ->
+                        val existing = groups[group.addonName]
+                        groups[group.addonName] = existing?.copy(streams = existing.streams + group.streams) ?: group
+                    }
+                    return groups.values.toList()
+                }
+
                 // Emit results immediately without blocking on sibling add-on network work
                 for (event in resultChannel) {
                     when (event) {
                         is StreamChannelEvent.Group -> {
                             mergePresentedResult(accumulatedResults, event.group, debridSettings)
+                            val merged = combinedGroups()
                             emit(
                                 StreamSearchProgress(
-                                    result = NetworkResult.Success(accumulatedResults.toList()),
+                                    result = NetworkResult.Success(merged),
                                     settledAddonNames = settledAddons.toSet()
                                 )
                             )
-                            Log.d(TAG, "Emitted ${accumulatedResults.size} addon(s), latest: ${event.group.addonName} with ${event.group.streams.size} streams")
+                            Log.d(TAG, "Emitted ${merged.size} addon(s), latest: ${event.group.addonName} with ${event.group.streams.size} streams")
+                        }
+                        is StreamChannelEvent.Usenet -> {
+                            // Each update replaces the entire snapshot: sorting, deduplication or the
+                            // result limit can remove releases from a previously emitted group.
+                            usenetResults = event.groups
+                            val merged = combinedGroups()
+                            emit(
+                                StreamSearchProgress(
+                                    result = NetworkResult.Success(merged),
+                                    settledAddonNames = settledAddons.toSet()
+                                )
+                            )
                         }
                         is StreamChannelEvent.Settled -> {
                             if (settledAddons.add(event.addonName)) {
-                                val currentResult = if (accumulatedResults.isNotEmpty()) {
-                                    NetworkResult.Success(accumulatedResults.toList())
+                                val merged = combinedGroups()
+                                val currentResult = if (merged.isNotEmpty()) {
+                                    NetworkResult.Success(merged)
                                 } else {
                                     NetworkResult.Loading
                                 }
@@ -652,7 +679,7 @@ class StreamRepositoryImpl @Inject constructor(
             }
 
             // Emit final result (even if empty)
-            if (accumulatedResults.isEmpty()) {
+            if (accumulatedResults.isEmpty() && usenetResults.isEmpty()) {
                 val errorMessage = buildAggregateFailureMessage(
                     type = type,
                     id = videoId,
@@ -762,7 +789,7 @@ class StreamRepositoryImpl @Inject constructor(
         }
     }
 
-    private suspend fun mergePresentedResult(
+    private fun mergePresentedResult(
         accumulatedResults: MutableList<AddonStreams>,
         result: AddonStreams,
         debridSettings: DebridSettings
@@ -771,8 +798,7 @@ class StreamRepositoryImpl @Inject constructor(
         if (existingIndex >= 0) {
             val existing = accumulatedResults[existingIndex]
             val merged = existing.copy(
-                streams = if (result.addonName == BuiltInUsenetService.GROUP_NAME && result.streams.all { it.isUsenet() }) result.streams
-                    else mergeStreams(existing.streams, result.streams)
+                streams = mergeStreams(existing.streams, result.streams)
             )
             accumulatedResults[existingIndex] = presentStreams(merged, debridSettings)
         } else {

@@ -33,8 +33,12 @@ object StreamAutoPlaySelector {
             it.streams.any { stream -> stream.isDirectDebrid() }
         }
         if (installedOrder.isEmpty()) return directDebridEntries + remainingEntries
-        val (addonEntries, pluginEntries) = remainingEntries.partition { it.addonName in addonRankByName }
-        val orderedAddons = addonEntries.sortedBy { addonRankByName.getValue(it.addonName) }
+        fun orderName(group: AddonStreams): String =
+            if (group.streams.isNotEmpty() && group.streams.all { it.builtInUsenetRank != null }) {
+                BuiltInUsenetService.GROUP_NAME
+            } else group.addonName
+        val (addonEntries, pluginEntries) = remainingEntries.partition { orderName(it) in addonRankByName }
+        val orderedAddons = addonEntries.sortedBy { addonRankByName.getValue(orderName(it)) }
         return directDebridEntries + orderedAddons + pluginEntries
     }
 
@@ -216,7 +220,55 @@ object StreamAutoPlaySelector {
         return when (mode) {
             StreamAutoPlayMode.MANUAL -> null
             StreamAutoPlayMode.FIRST_STREAM -> candidateStreams.firstOrNull { isPlayable(it) }
-            StreamAutoPlayMode.REGEX_MATCH -> filterRegexMatchingStreams(candidateStreams, regexPattern).firstOrNull()
+            StreamAutoPlayMode.REGEX_MATCH -> {
+                val pattern = regexPattern.trim()
+
+                // Try to compile the user regex
+                val userRegex = runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }.getOrNull()
+                if (userRegex == null) return null
+
+                // Auto-extract exclusion patterns from negative lookaheads
+                val exclusionMatches = Regex("\\(\\?![^)]*?\\(([^)]+)\\)").findAll(pattern)
+
+                val exclusionWords = exclusionMatches
+                    .flatMap { match -> match.groupValues[1].split("|") }
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .toList()
+
+                val excludeRegex = if (exclusionWords.isNotEmpty()) {
+                    runCatching {
+                        Regex("\\b(${exclusionWords.joinToString("|")})\\b", RegexOption.IGNORE_CASE)
+                    }.getOrNull()
+                } else null
+
+                // 1. Build list of ALL regex‑matching streams
+                val matchingStreams = candidateStreams.filter { stream ->
+                    if (!isPlayable(stream)) return@filter false
+
+                    val searchableText = buildString {
+                        append(stream.addonName).append(' ')
+                        append(stream.name.orEmpty()).append(' ')
+                        append(stream.title.orEmpty()).append(' ')
+                        append(stream.description.orEmpty()).append(' ')
+                        append(stream.getStreamUrl().orEmpty())
+                        if (stream.isTorrent()) append(' ').append(stream.infoHash.orEmpty())
+                    }
+
+                    // Must match include pattern
+                    if (!userRegex.containsMatchIn(searchableText)) return@filter false
+
+                    // Must NOT match exclusion pattern
+                    if (excludeRegex != null && excludeRegex.containsMatchIn(searchableText)) {
+                        return@filter false
+                    }
+
+                    true
+                }
+
+                if (matchingStreams.isEmpty()) return null
+                matchingStreams.firstOrNull { isPlayable(it) }
+            }
         }
     }
 }

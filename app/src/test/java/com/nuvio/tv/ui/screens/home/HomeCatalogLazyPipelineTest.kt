@@ -82,7 +82,8 @@ class HomeCatalogLazyPipelineTest {
                     skipStep = any(),
                     extraArgs = any(),
                     supportsSkip = any(),
-                    posterScreen = any()
+                    posterScreen = any(),
+                    bypassPrefetch = any()
                 )
             } returns flow {
                 emit(NetworkResult.Loading)
@@ -100,7 +101,8 @@ class HomeCatalogLazyPipelineTest {
                     skipStep = any(),
                     extraArgs = any(),
                     supportsSkip = any(),
-                    posterScreen = any()
+                    posterScreen = any(),
+                    bypassPrefetch = any()
                 )
             } returns flow {
                 emit(NetworkResult.Loading)
@@ -178,7 +180,8 @@ class HomeCatalogLazyPipelineTest {
                     skipStep = any(),
                     extraArgs = any(),
                     supportsSkip = any(),
-                    posterScreen = any()
+                    posterScreen = any(),
+                    bypassPrefetch = any()
                 )
             } answers {
                 val id = arg<String>(3)
@@ -193,10 +196,9 @@ class HomeCatalogLazyPipelineTest {
 
         val viewModel = newViewModel(catalogRepository)
         viewModel.uiState.value
-        viewModel.isOpenFilesHighCheck = { true }
         viewModel._uiState.update { it.copy(layoutPreferencesReady = true, homeLayout = HomeLayout.MODERN) }
 
-        viewModel.loadAllCatalogsPipeline(listOf(addon))
+        viewModel.loadAllCatalogsPipeline(listOf(addon), installedAddonsLoaded = true)
 
         // Wait for eager_0 (first catalog) to render so hasRenderedFirstCatalog becomes true.
         withTimeout(5_000) {
@@ -215,148 +217,6 @@ class HomeCatalogLazyPipelineTest {
         }
         assertTrue(slowGate.isActive)
         slowGate.complete(Unit)
-    }
-
-    @Test
-    fun `background drip-load triggers up to dripAheadRows in order after eager catalogs finish`() = runBlocking {
-        val catalogIds = (0 until 14).map { "cat_$it" }
-        val addon = testAddon(catalogIds)
-        val requestedCatalogIds = CopyOnWriteArrayList<String>()
-
-        val catalogRepository = mockk<CatalogRepository>(relaxed = true) {
-            every {
-                getCatalog(
-                    addonBaseUrl = any(),
-                    addonId = any(),
-                    addonName = any(),
-                    catalogId = any(),
-                    catalogName = any(),
-                    type = any(),
-                    skip = any(),
-                    skipStep = any(),
-                    extraArgs = any(),
-                    supportsSkip = any(),
-                    posterScreen = any()
-                )
-            } answers {
-                val catalogId = arg<String>(3)
-                requestedCatalogIds.add(catalogId)
-                flowOf(NetworkResult.Success(sampleRow(addon, catalogId, "Title $catalogId")))
-            }
-        }
-
-        val viewModel = newViewModel(catalogRepository)
-        viewModel.isOpenFilesHighCheck = { false }
-        viewModel._uiState.update { it.copy(layoutPreferencesReady = true, homeLayout = HomeLayout.MODERN) }
-
-        viewModel.loadAllCatalogsPipeline(listOf(addon))
-
-        val expectedTotal = viewModel.imageLoadingProfile.eagerCatalogRows + viewModel.imageLoadingProfile.dripAheadRows
-        withTimeout(5_000) {
-            while (requestedCatalogIds.size < expectedTotal) {
-                delay(25)
-            }
-        }
-        // Allow extra time to verify drip-load does not keep pulling past dripAheadRows.
-        delay(350)
-
-        val eagerCount = viewModel.imageLoadingProfile.eagerCatalogRows
-        val dripCount = viewModel.imageLoadingProfile.dripAheadRows
-        assertEquals(expectedTotal, requestedCatalogIds.size)
-        assertEquals(
-            catalogIds.take(eagerCount).toSet(),
-            requestedCatalogIds.take(eagerCount).toSet()
-        )
-        assertEquals(
-            catalogIds.drop(eagerCount).take(dripCount),
-            requestedCatalogIds.drop(eagerCount)
-        )
-        val remainingPendingKeys = synchronized(viewModel.catalogStateLock) {
-            viewModel.pendingLazyCatalogs.keys.toList()
-        }
-        assertEquals(
-            catalogIds.drop(expectedTotal).map { id ->
-                viewModel.catalogKey(addon.id, ContentType.MOVIE.toApiString(), id)
-            },
-            remainingPendingKeys
-        )
-    }
-
-    @Test
-    fun `scheduleBackgroundDripLazyCatalogs respects open-file pressure guard and dripAheadRows cap`() = runBlocking {
-        val catalogIds = (0 until 14).map { "cat_$it" }
-        val addon = testAddon(catalogIds)
-        val requestedCatalogIds = CopyOnWriteArrayList<String>()
-
-        val catalogRepository = mockk<CatalogRepository>(relaxed = true) {
-            every {
-                getCatalog(
-                    addonBaseUrl = any(),
-                    addonId = any(),
-                    addonName = any(),
-                    catalogId = any(),
-                    catalogName = any(),
-                    type = any(),
-                    skip = any(),
-                    skipStep = any(),
-                    extraArgs = any(),
-                    supportsSkip = any(),
-                    posterScreen = any()
-                )
-            } answers {
-                val catalogId = arg<String>(3)
-                requestedCatalogIds.add(catalogId)
-                flowOf(NetworkResult.Success(sampleRow(addon, catalogId, "Title $catalogId")))
-            }
-        }
-
-        val viewModel = newViewModel(catalogRepository)
-        val eagerCount = viewModel.imageLoadingProfile.eagerCatalogRows
-        val dripCount = viewModel.imageLoadingProfile.dripAheadRows
-
-        synchronized(viewModel.catalogStateLock) {
-            addon.catalogs.forEachIndexed { index, descriptor ->
-                val key = viewModel.catalogKey(addon.id, descriptor.apiType, descriptor.id)
-                viewModel.catalogOrder.add(key)
-                if (index < eagerCount) {
-                    viewModel.catalogsMap[key] = sampleRow(addon, descriptor.id, descriptor.name)
-                } else {
-                    viewModel.pendingLazyCatalogs[key] = addon to descriptor
-                }
-            }
-        }
-
-        viewModel.isOpenFilesHighCheck = { true }
-        viewModel.scheduleBackgroundDripLazyCatalogs(
-            generation = viewModel.catalogLoadGeneration,
-            initialDelayMs = 10L,
-            batchDelayMs = 10L
-        )
-        delay(120)
-
-        assertTrue(
-            "drip-load must skip when open-file guard reports high pressure",
-            requestedCatalogIds.isEmpty()
-        )
-
-        viewModel.isOpenFilesHighCheck = { false }
-        viewModel.scheduleBackgroundDripLazyCatalogs(
-            generation = viewModel.catalogLoadGeneration,
-            initialDelayMs = 10L,
-            batchDelayMs = 10L
-        )
-
-        withTimeout(5_000) {
-            while (requestedCatalogIds.size < dripCount) {
-                delay(20)
-            }
-        }
-        delay(120)
-
-        assertEquals(
-            catalogIds.drop(eagerCount).take(dripCount),
-            requestedCatalogIds.toList()
-        )
     }
 
     private fun testAddon(catalogIds: List<String>) = Addon(
@@ -454,6 +314,7 @@ class HomeCatalogLazyPipelineTest {
             episodeShuffle = com.nuvio.tv.domain.model.EpisodeShuffle(),
             collectionsDataStore = mockk(relaxed = true),
             layoutPreferenceDataStore = mockk(relaxed = true) {
+                every { heroCatalogSelections } returns flowOf(emptyList())
                 every { showUnairedNextUp } returns flowOf(false)
                 every { showPremieresInCw } returns flowOf(false)
             },
