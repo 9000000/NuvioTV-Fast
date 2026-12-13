@@ -24,6 +24,7 @@ class SettingsCatalogTest {
                 SettingsCategory.CONTENT_DISCOVERY,
                 SettingsCategory.PLAYBACK,
                 SettingsCategory.INTEGRATION,
+                SettingsCategory.EXTENSIONS,
                 SettingsCategory.TRACKING,
                 SettingsCategory.ADVANCED,
                 SettingsCategory.ABOUT,

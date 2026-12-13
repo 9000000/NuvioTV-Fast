@@ -286,6 +286,9 @@ internal object PlayerPlaybackNetworking {
         if (useLongReadTimeout) {
             builder.readTimeout(LOOPBACK_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         }
+        val proxyHeaders = defaultHeaders.filterKeys { key ->
+            !key.equals("Range", ignoreCase = true)
+        }
         // [CUSTOM-HOOK: M08-Redirects] Preserve headers across cross-host redirects & sanitize R2/S3 presigned URLs
         val authValue = defaultHeaders.entries.firstOrNull { it.key.equals("Authorization", ignoreCase = true) }?.value
         val refererValue = defaultHeaders.entries.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
@@ -340,7 +343,7 @@ internal object PlayerPlaybackNetworking {
         val http1Client = builder
             .let { NuvioExoPlayerPerformanceHelper.applyNetworkOptimizations(it) }
             .build()
-        if (defaultHeaders.isEmpty()) return http1Client
+        if (proxyHeaders.isEmpty()) return http1Client
 
         return withHttp2On403Fallback(http1Client)
     }

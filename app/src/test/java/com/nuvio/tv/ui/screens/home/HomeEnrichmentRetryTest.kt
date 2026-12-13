@@ -17,7 +17,9 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -71,7 +73,9 @@ class HomeEnrichmentRetryTest {
      */
     @After
     fun tearDown() {
-        created.forEach { it.viewModelScope.cancel() }
+        runBlocking {
+            created.forEach { it.viewModelScope.coroutineContext[Job]?.cancelAndJoin() }
+        }
         created.clear()
         Dispatchers.resetMain()
     }
@@ -230,10 +234,10 @@ class HomeEnrichmentRetryTest {
         )
 
         // One past the bound: the oldest entry is dropped, the newest is kept.
-        repeat(65) { viewModel.markEnrichmentFailed("id-$it") }
-        assertEquals(64, viewModel.failedEnrichmentIds.value.size)
+        repeat(97) { viewModel.markEnrichmentFailed("id-$it") }
+        assertEquals(96, viewModel.failedEnrichmentIds.value.size)
         assertTrue("the oldest entry should be evicted", "id-0" !in viewModel.failedEnrichmentIds.value)
-        assertTrue("the newest entry should be kept", "id-64" in viewModel.failedEnrichmentIds.value)
+        assertTrue("the newest entry should be kept", "id-96" in viewModel.failedEnrichmentIds.value)
 
         viewModel.clearEnrichmentFailures()
         assertTrue("a reset should empty the set", viewModel.failedEnrichmentIds.value.isEmpty())
@@ -453,6 +457,9 @@ class HomeEnrichmentRetryTest {
             collectionsDataStore = mockk(relaxed = true),
             layoutPreferenceDataStore = mockk(relaxed = true),
             playerSettingsDataStore = mockk(relaxed = true),
+            customUiPreferencesDataStore = mockk(relaxed = true) {
+                every { modernSingleRowEnabled } returns kotlinx.coroutines.flow.flowOf(false)
+            },
             tmdbSettingsDataStore = mockk(relaxed = true),
             mdbListSettingsDataStore = mockk(relaxed = true),
             traktSettingsDataStore = mockk(relaxed = true),

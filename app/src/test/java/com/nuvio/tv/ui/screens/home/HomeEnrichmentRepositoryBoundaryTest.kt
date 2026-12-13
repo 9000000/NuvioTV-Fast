@@ -17,7 +17,9 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -54,7 +56,9 @@ class HomeEnrichmentRepositoryBoundaryTest {
 
     @After
     fun tearDown() {
-        created.forEach { it.viewModelScope.cancel() }
+        runBlocking {
+            created.forEach { it.viewModelScope.coroutineContext[Job]?.cancelAndJoin() }
+        }
         created.clear()
         Dispatchers.resetMain()
     }
@@ -188,6 +192,9 @@ class HomeEnrichmentRepositoryBoundaryTest {
             collectionsDataStore = mockk(relaxed = true),
             layoutPreferenceDataStore = mockk(relaxed = true),
             playerSettingsDataStore = mockk(relaxed = true),
+            customUiPreferencesDataStore = mockk(relaxed = true) {
+                every { modernSingleRowEnabled } returns kotlinx.coroutines.flow.flowOf(false)
+            },
             tmdbSettingsDataStore = mockk(relaxed = true),
             mdbListSettingsDataStore = mockk(relaxed = true),
             traktSettingsDataStore = mockk(relaxed = true),

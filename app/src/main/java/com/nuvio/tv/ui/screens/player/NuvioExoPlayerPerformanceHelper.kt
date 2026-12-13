@@ -326,7 +326,9 @@ object NuvioExoPlayerPerformanceHelper {
             }
             val allocator = DefaultAllocator(true, DEFAULT_NUVIO_ALLOCATOR_SEGMENT_SIZE, 0, enabled)
             liveAllocator = allocator
-            val resolvedBackBufferMs = backBufferMs.coerceAtLeast(0)
+            // [CUSTOM-HOOK: M08-BufferSizing] Fit back buffer to target so low-RAM boxes retain 5s ahead
+            val resolvedBackBufferMs = com.nuvio.tv.core.player.BufferSizing
+                .backBufferMsForTarget(backBufferMs.coerceAtLeast(0), targetBufferBytes.toLong())
             builtBackBufferMs = resolvedBackBufferMs
             android.util.Log.i(
                 "ExoPerformance",

@@ -6,8 +6,11 @@ import org.junit.Test
 class PlayerSettingsTimeoutMigrationTest {
 
     @Test
-    fun `null stored value returns default of 3 seconds`() {
-        assertEquals(3, PlayerSettings.applyLegacyTimeoutSentinelMigration(null))
+    fun `null stored value returns default timeout`() {
+        assertEquals(
+            PlayerSettings.DEFAULT_STREAM_AUTOPLAY_TIMEOUT_SECONDS,
+            PlayerSettings.applyLegacyTimeoutSentinelMigration(null)
+        )
     }
 
     @Test

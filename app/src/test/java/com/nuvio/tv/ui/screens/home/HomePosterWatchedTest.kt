@@ -12,9 +12,12 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -33,7 +36,9 @@ class HomePosterWatchedTest {
 
     @After
     fun tearDown() {
-        created.forEach { it.viewModelScope.cancel() }
+        runBlocking {
+            created.forEach { it.viewModelScope.coroutineContext[Job]?.cancelAndJoin() }
+        }
         created.clear()
         Dispatchers.resetMain()
     }
@@ -123,6 +128,9 @@ class HomePosterWatchedTest {
             playerSettingsDataStore = mockk(relaxed = true),
             tmdbSettingsDataStore = mockk(relaxed = true),
             mdbListSettingsDataStore = mockk(relaxed = true),
+            customUiPreferencesDataStore = mockk(relaxed = true) {
+                every { modernSingleRowEnabled } returns kotlinx.coroutines.flow.flowOf(false)
+            },
             traktSettingsDataStore = mockk(relaxed = true),
             authSessionNoticeDataStore = mockk(relaxed = true),
             tmdbService = mockk(relaxed = true),

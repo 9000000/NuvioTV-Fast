@@ -37,10 +37,11 @@ class StartupLoadingPolicyTest {
     }
 
     @Test
-    fun `direct launches do not wait for home`() {
+    fun `direct launches show splash until complete then release`() {
         listOf(Screen.Detail.route, Screen.Stream.route, Screen.Player.route, Screen.Settings.route).forEach { route ->
             assertEquals(StartupDestination.Content, startupDestinationForRoute(route))
-            assertFalse(show(startupDestinationForRoute(route)))
+            assertTrue(show(startupDestinationForRoute(route), complete = false))
+            assertFalse(show(startupDestinationForRoute(route), complete = true))
         }
     }
 

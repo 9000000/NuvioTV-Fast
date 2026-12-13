@@ -344,14 +344,15 @@ object NextEpisodeSourceMatcher {
         if (sameAddonPlayable.isEmpty()) return emptyList()
 
         val regexConfigured = StreamAutoPlayPolicy.isRegexSelectionConfigured(regexPattern)
-        val candidates = if (regexConfigured) {
-            StreamAutoPlaySelector.filterRegexMatchingStreams(sameAddonPlayable, regexPattern)
-        } else {
-            sameAddonPlayable
+        if (regexConfigured) {
+            val matching = StreamAutoPlaySelector.filterRegexMatchingStreams(sameAddonPlayable, regexPattern)
+            val matchingSet = matching.toHashSet()
+            val nonMatching = sameAddonPlayable.filterNot { it in matchingSet }
+            return rankBySimilarity(matching, reference, referenceFingerprint) +
+                rankBySimilarity(nonMatching, reference, referenceFingerprint)
         }
-        if (candidates.isEmpty()) return emptyList()
 
-        return rankBySimilarity(candidates, reference, referenceFingerprint)
+        return rankBySimilarity(sameAddonPlayable, reference, referenceFingerprint)
     }
 
     /**
@@ -511,7 +512,8 @@ object NextEpisodeSourceMatcher {
         val candidateHash = stream.getEffectiveInfoHash()?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         if (candidateHash != referenceHash) return true
 
-        val expectedNextFilename = referenceFingerprint.expectedNextFilename ?: return false
+        val expectedNextFilename = referenceFingerprint.expectedNextFilename
+            ?: return !stream.url.isNullOrBlank()
         return FilenameEpisodeMatcher.matches(
             candidateFilename = resolveEffectiveFilename(stream),
             expectedFilename = expectedNextFilename

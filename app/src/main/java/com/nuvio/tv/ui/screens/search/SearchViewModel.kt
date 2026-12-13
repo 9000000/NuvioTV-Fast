@@ -353,7 +353,13 @@ class SearchViewModel @Inject constructor(
             val narrowed = rankedSuggestions(it.suggestions, trimmedInput.lowercase())
             it.copy(
                 query = query,
-                suggestions = if (narrowed.isEmpty()) it.suggestions else narrowed,
+                // [CUSTOM-HOOK: M01-FastUI] Retire suggestions & submittedQuery when field is cleared
+                submittedQuery = if (trimmedInput.isEmpty()) "" else it.submittedQuery,
+                suggestions = when {
+                    trimmedInput.length < MIN_SEARCH_QUERY_LENGTH -> emptyList()
+                    narrowed.isEmpty() -> it.suggestions
+                    else -> narrowed
+                },
                 error = null,
                 isSearching = false,
                 // Keep whatever is on screen while a keystroke waits to run. Clearing here flashed
@@ -370,6 +376,7 @@ class SearchViewModel @Inject constructor(
 
         // Skip fetches for recomposition artifacts to avoid unnecessary network calls
         if (isRecompositionArtifact) {
+            suggestionJob?.cancel()
             return
         }
 
@@ -544,6 +551,8 @@ class SearchViewModel @Inject constructor(
         if (currentQuery.length < MIN_SEARCH_QUERY_LENGTH) return
         val hasRealResults = _uiState.value.catalogRows.any { row -> row.items.isNotEmpty() }
         if (activeSearchQuery == currentQuery && hasRealResults) {
+            suggestionJob?.cancel()
+            _uiState.update { it.copy(suggestions = emptyList(), submittedQuery = currentQuery) }
             viewModelScope.launch {
                 searchHistoryDataStore.saveRecentSearch(currentQuery, MAX_RECENT_SEARCHES)
             }
@@ -878,7 +887,8 @@ class SearchViewModel @Inject constructor(
                     pendingCatalogResponses = (pendingCatalogResponses - 1).coerceAtLeast(0)
                     // Ignore per-catalog errors unless we have nothing to show.
                     if (catalogsMap.isEmpty()) {
-                        _uiState.update { it.copy(error = result.message ?: context.getString(com.nuvio.tv.R.string.search_error_failed)) }
+                        val errorMessage = result.message.ifBlank { context.getString(com.nuvio.tv.R.string.search_error_failed) }
+                        _uiState.update { it.copy(error = errorMessage) }
                     }
                     scheduleCatalogRowsUpdate()
                 }
