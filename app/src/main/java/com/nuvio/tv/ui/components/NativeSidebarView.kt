@@ -78,8 +78,6 @@ class NativeSidebarView @JvmOverloads constructor(
         clearFocus()
         if (isRight) {
             onNavigateRight?.invoke()
-        } else {
-            onNavigateBack?.invoke()
         }
     }
 
