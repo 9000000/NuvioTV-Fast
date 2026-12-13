@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_torrserver_subtitle">Configure TorrServer URL and streaming options</string>
+    <string name="settings_torrserver_title">TorrServer</string>
+    <string name="torrent_file_matched_badge">Matched</string>
+    <string name="torrent_file_picker_empty">No playable files found in torrent</string>
+    <string name="torrent_file_picker_hint">%1$d files found. Select a file to play:</string>
+    <string name="torrent_file_picker_loading">Loading files from TorrServer...</string>
+    <string name="torrent_file_picker_title">Select Torrent File</string>
+    <string name="torrserver_auth_title">HTTP Basic Auth (Optional)</string>
+    <string name="torrserver_embedded_server_subtitle">Run TorrServer directly on this device. Turn off to stop local background engine and use an external server (PC, NAS, Docker)</string>
+    <string name="torrserver_embedded_server_title">Embedded Server (Local)</string>
+    <string name="torrserver_enable_subtitle">Stream torrents via TorrServer</string>
+    <string name="torrserver_enable_title">Enable TorrServer</string>
+    <string name="torrserver_error_not_configured">TorrServer is not configured. Please enable and set Server URL in Settings > TorrServer.</string>
+    <string name="torrserver_gst_subtitle">Stream via GStreamer HLS transcoding (requires -gst TorrServer build)</string>
+    <string name="torrserver_gst_title">GStreamer transcoding (GST)</string>
+    <string name="torrserver_local_server_url_desc">http://127.0.0.1:8091 (Internal embedded engine)</string>
+    <string name="torrserver_password_hint">Password</string>
+    <string name="torrserver_preload_subtitle">Pre-buffer torrent stream data before playback starts</string>
+    <string name="torrserver_preload_title">Preload buffer</string>
+    <string name="torrserver_prompt_cancel">Cancel</string>
+    <string name="torrserver_prompt_enable">Enable TorrServer</string>
+    <string name="torrserver_prompt_message">This stream is a Torrent and requires TorrServer for playback. Would you like to enable TorrServer now?</string>
+    <string name="torrserver_prompt_title">Enable TorrServer for Torrent Playback</string>
+    <string name="torrserver_save_subtitle">Save downloaded torrents to TorrServer database</string>
+    <string name="torrserver_save_title">Save torrent to server</string>
+    <string name="torrserver_server_url_hint">http://192.168.1.100:8090</string>
+    <string name="torrserver_server_url_title">TorrServer URL</string>
+    <string name="torrserver_test_connection">Test Connection</string>
+    <string name="torrserver_username_hint">Username</string>
+</resources>

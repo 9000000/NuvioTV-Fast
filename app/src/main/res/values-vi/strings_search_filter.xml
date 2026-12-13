@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cd_search_settings">Cài đặt tìm kiếm</string>
+    <string name="search_error_all_addons_disabled">Tất cả tiện ích tìm kiếm đều đang tắt trong Cài đặt tìm kiếm</string>
+    <string name="settings_search_addon_all_catalogs">Tất cả danh mục tìm kiếm</string>
+    <string name="settings_search_addon_all_catalogs_subtitle">Bật hoặc tắt mọi mục tìm kiếm của %1$s</string>
+    <string name="settings_search_addon_catalog_ratio">%1$d/%2$d</string>
+    <string name="settings_search_addon_default_subtitle">Danh mục tìm kiếm</string>
+    <string name="settings_search_addons_section">Tiện ích hỗ trợ tìm kiếm</string>
+    <string name="settings_search_all_addons">Tìm trên tất cả tiện ích</string>
+    <string name="settings_search_empty_subtitle">Hãy cài đặt hoặc bật tiện ích có danh mục tìm kiếm để tùy chỉnh nguồn tìm kiếm.</string>
+    <string name="settings_search_empty_title">Chưa có tiện ích nào hỗ trợ tìm kiếm</string>
+    <string name="settings_search_enabled_catalogs_count">Đang bật %1$d / %2$d danh mục tìm kiếm</string>
+    <string name="settings_search_enabled_count">Đang bật %1$d / %2$d tiện ích</string>
+    <string name="settings_search_hub_subtitle">Chọn tiện ích được phép dùng khi tìm kiếm từ khóa</string>
+    <string name="settings_search_loading">Đang tải danh sách tiện ích tìm kiếm\u2026</string>
+    <string name="settings_search_open_addons">Quản lý Tiện ích</string>
+    <string name="settings_search_subtitle">Bật hoặc tắt từng tiện ích hỗ trợ tìm kiếm từ khóa. Trang chủ, Khám phá, Chi tiết và Luồng phát không bị ảnh hưởng.</string>
+    <string name="settings_search_title">Tìm kiếm</string>
+</resources>

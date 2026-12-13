@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_torrserver_subtitle">Cấu hình máy chủ TorrServer và tùy chọn phát luồng</string>
+    <string name="settings_torrserver_title">TorrServer</string>
+    <string name="torrent_file_matched_badge">Khớp</string>
+    <string name="torrent_file_picker_empty">Không tìm thấy tệp video có thể phát</string>
+    <string name="torrent_file_picker_hint">Tìm thấy %1$d tệp. Chọn một tệp để phát:</string>
+    <string name="torrent_file_picker_loading">Đang tải danh sách tệp từ TorrServer...</string>
+    <string name="torrent_file_picker_title">Chọn tệp phát trong Torrent</string>
+    <string name="torrserver_auth_title">Xác thực HTTP Basic (Tùy chọn)</string>
+    <string name="torrserver_embedded_server_subtitle">Chạy TorrServer trực tiếp trên TV. Tắt mục này để dừng hoàn toàn tiến trình ngầm và dùng máy chủ ngoài (PC, NAS, Docker)</string>
+    <string name="torrserver_embedded_server_title">Máy chủ tích hợp (Local)</string>
+    <string name="torrserver_enable_subtitle">Phát trực tuyến torrent qua máy chủ TorrServer</string>
+    <string name="torrserver_enable_title">Bật TorrServer</string>
+    <string name="torrserver_error_not_configured">TorrServer chưa được cấu hình. Vui lòng bật và cài đặt URL máy chủ trong Cài đặt > TorrServer.</string>
+    <string name="torrserver_gst_subtitle">Phát qua chuyển mã HLS của GStreamer (yêu cầu bản build TorrServer-gst)</string>
+    <string name="torrserver_gst_title">Chuyển mã GStreamer (GST)</string>
+    <string name="torrserver_local_server_url_desc">http://127.0.0.1:8091 (Máy chủ tích hợp nội bộ)</string>
+    <string name="torrserver_password_hint">Mật khẩu</string>
+    <string name="torrserver_preload_subtitle">Tải trước đệm dữ liệu torrent trước khi bắt đầu phát video</string>
+    <string name="torrserver_preload_title">Tải trước bộ đệm (Preload)</string>
+    <string name="torrserver_prompt_cancel">Hủy</string>
+    <string name="torrserver_prompt_enable">Bật TorrServer</string>
+    <string name="torrserver_prompt_message">Luồng phát này là Torrent và cần TorrServer để phát trực tuyến. Bạn có muốn bật TorrServer ngay bây giờ không?</string>
+    <string name="torrserver_prompt_title">Bật TorrServer để phát Torrent</string>
+    <string name="torrserver_save_subtitle">Lưu torrent vào cơ sở dữ liệu của TorrServer</string>
+    <string name="torrserver_save_title">Lưu torrent vào máy chủ (Save)</string>
+    <string name="torrserver_server_url_hint">http://192.168.1.100:8090</string>
+    <string name="torrserver_server_url_title">Địa chỉ máy chủ TorrServer</string>
+    <string name="torrserver_test_connection">Kiểm tra kết nối</string>
+    <string name="torrserver_username_hint">Tên đăng nhập</string>
+</resources>

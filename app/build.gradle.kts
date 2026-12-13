@@ -651,3 +651,5 @@ dependencies {
 extra["usenetSdkDirectory"] = android.sdkDirectory.absolutePath
 extra["usenetNdkVersion"] = android.ndkVersion
 apply(from = rootProject.file("native/usenet/android.gradle.kts"))
+// [CUSTOM-HOOK: M22-BUILD]
+apply(from = file("fork-custom.gradle"))

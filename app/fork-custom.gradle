@@ -1,0 +1,211 @@
+// Isolated fork build customization for NuvioTV-Fast (Groovy script plugin for full AGP/Kotlin DSL access)
+def loadProps = { File f ->
+    def p = new Properties()
+    if (f.exists()) {
+        f.withInputStream { p.load(it) }
+    }
+    return p
+}
+
+def resolveProp = { List<List> pairs, String fallback = "" ->
+    for (pair in pairs) {
+        Properties props = pair[0]
+        String key = pair[1]
+        String v = props.getProperty(key)?.trim()
+        if (v != null && !v.isEmpty()) return v
+    }
+    return fallback
+}
+
+def quoteConfig = { String value ->
+    return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+}
+
+def forkEnv = { String name ->
+    def v = providers.environmentVariable(name).orNull?.trim()
+    return (v != null && !v.isEmpty()) ? v : null
+}
+
+def forkDefaults = loadProps(rootProject.file("fork-defaults.properties"))
+def forkLocalProps = loadProps(rootProject.file("local.properties"))
+def forkDevProps = loadProps(rootProject.file("local.dev.properties"))
+
+def officialSupabaseUrl = forkDefaults.getProperty("OFFICIAL_SUPABASE_URL", "https://api.nuvio.tv")
+def officialSupabaseAnonKey = forkDefaults.getProperty("OFFICIAL_SUPABASE_ANON_KEY", "")
+def officialSupabaseFallbackUrl = forkDefaults.getProperty("OFFICIAL_SUPABASE_FALLBACK_URL", "https://api-two.nuvioapp.space")
+def officialAvatarPublicBaseUrl = forkDefaults.getProperty("OFFICIAL_AVATAR_PUBLIC_BASE_URL", "https://api.nuvio.tv/storage/v1/object/public/avatars")
+def officialTrailerApiUrl = forkDefaults.getProperty("OFFICIAL_TRAILER_API_URL", "https://trailer2.nuvioapp.space/")
+def officialTvLoginWebBaseUrl = forkDefaults.getProperty("OFFICIAL_TV_LOGIN_WEB_BASE_URL", "https://nuvio.tv/tv-login")
+def officialDeviceLoginWebBaseUrl = forkDefaults.getProperty("OFFICIAL_DEVICE_LOGIN_WEB_BASE_URL", "https://nuvio.tv/link")
+def officialSupportersApiBaseUrl = forkDefaults.getProperty("OFFICIAL_SUPPORTERS_API_BASE_URL", "https://nuvio.tv/")
+def officialSupportUrl = forkDefaults.getProperty("OFFICIAL_SUPPORT_URL", "https://nuvio.tv/support")
+def officialPlaybackReportsBaseUrl = forkDefaults.getProperty("OFFICIAL_PLAYBACK_REPORTS_BASE_URL", "https://nuvio.tv/")
+
+def forkAppId = forkDefaults.getProperty("FORK_APP_ID", "com.nuvio.tv.fast")
+def forkAppName = forkDefaults.getProperty("FORK_APP_NAME", "Nuvio TV")
+def forkVersionCode = forkDefaults.getProperty("FORK_VERSION_CODE", "1242").toInteger()
+def forkVersionName = forkDefaults.getProperty("FORK_VERSION_NAME", "1.9.7")
+
+def forkUseDebugReleaseSigning = "true".equalsIgnoreCase(forkEnv("CI_USE_DEBUG_SIGNING"))
+def forkReleaseStorePath = forkEnv("NUVIO_RELEASE_STORE_FILE") ?: forkLocalProps.getProperty("NUVIO_RELEASE_STORE_FILE")
+def forkReleaseKeyAlias = forkEnv("NUVIO_RELEASE_KEY_ALIAS") ?: forkLocalProps.getProperty("NUVIO_RELEASE_KEY_ALIAS", "nuviotv")
+def forkReleaseKeyPassword = forkEnv("NUVIO_RELEASE_KEY_PASSWORD") ?: forkLocalProps.getProperty("NUVIO_RELEASE_KEY_PASSWORD", "")
+def forkReleaseStorePassword = forkEnv("NUVIO_RELEASE_STORE_PASSWORD") ?: forkLocalProps.getProperty("NUVIO_RELEASE_STORE_PASSWORD", "")
+
+File forkReleaseKeystore
+if (forkReleaseStorePath != null && !forkReleaseStorePath.trim().isEmpty()) {
+    def direct = file(forkReleaseStorePath)
+    forkReleaseKeystore = direct.exists() ? direct : rootProject.file(forkReleaseStorePath)
+} else {
+    forkReleaseKeystore = rootProject.file("keystore/release.jks")
+}
+def hasValidForkReleaseKeystore = forkReleaseKeystore.exists() && forkReleaseStorePassword != null && !forkReleaseStorePassword.trim().isEmpty()
+
+android {
+    defaultConfig {
+        applicationId = forkAppId
+        versionCode = forkVersionCode
+        versionName = forkVersionName
+
+        buildConfigField("String", "TRAILER_API_URL", quoteConfig(resolveProp([[forkLocalProps, "TRAILER_API_URL"]], officialTrailerApiUrl)))
+        buildConfigField("String", "TV_LOGIN_WEB_BASE_URL", quoteConfig(resolveProp([[forkLocalProps, "TV_LOGIN_WEB_BASE_URL"]], officialTvLoginWebBaseUrl)))
+        buildConfigField("String", "DEVICE_LOGIN_WEB_BASE_URL", quoteConfig(resolveProp([[forkLocalProps, "DEVICE_LOGIN_WEB_BASE_URL"]], officialDeviceLoginWebBaseUrl)))
+        buildConfigField("String", "SUPPORTERS_API_BASE_URL", quoteConfig(resolveProp([[forkLocalProps, "SUPPORTERS_API_BASE_URL"]], officialSupportersApiBaseUrl)))
+        buildConfigField("String", "SUPPORT_URL", quoteConfig(resolveProp([[forkLocalProps, "SUPPORT_URL"]], officialSupportUrl)))
+        buildConfigField("String", "AVATAR_PUBLIC_BASE_URL", quoteConfig(resolveProp([[forkLocalProps, "AVATAR_PUBLIC_BASE_URL"]], officialAvatarPublicBaseUrl)))
+        buildConfigField("String", "PLAYBACK_REPORTS_BASE_URL", quoteConfig(resolveProp([[forkLocalProps, "PLAYBACK_REPORTS_BASE_URL"]], officialPlaybackReportsBaseUrl)))
+
+        def updaterOwner = resolveProp([[forkDevProps, "GITHUB_OWNER"], [forkLocalProps, "GITHUB_OWNER"]], forkDefaults.getProperty("FORK_GITHUB_OWNER", "9000000"))
+        def updaterRepo = resolveProp([[forkDevProps, "GITHUB_REPO"], [forkLocalProps, "GITHUB_REPO"]], forkDefaults.getProperty("FORK_GITHUB_REPO", "NuvioTV-Fast"))
+        buildConfigField("String", "GITHUB_OWNER", quoteConfig(updaterOwner))
+        buildConfigField("String", "GITHUB_REPO", quoteConfig(updaterRepo))
+    }
+
+    productFlavors {
+        playstore {
+            buildConfigField("boolean", "FEATURE_IN_APP_TRAILERS_ENABLED", "true")
+        }
+    }
+
+    signingConfigs {
+        release {
+            keyAlias = forkReleaseKeyAlias
+            keyPassword = forkReleaseKeyPassword
+            storeFile = forkReleaseKeystore
+            storePassword = forkReleaseStorePassword
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig = hasValidForkReleaseKeystore ? signingConfigs.release : signingConfigs.debug
+            debuggable = true
+            resValue("string", "app_name", "Nuvio Debug")
+
+            def devSupabaseUrl = resolveProp([
+                [forkDevProps, "NUVIO_SUPABASE_URL"],
+                [forkLocalProps, "NUVIO_SUPABASE_URL"],
+                [forkDevProps, "SUPABASE_URL"],
+                [forkLocalProps, "SUPABASE_URL"]
+            ], officialSupabaseUrl)
+            def devSupabaseKey = resolveProp([
+                [forkDevProps, "NUVIO_SUPABASE_ANON_KEY"],
+                [forkLocalProps, "NUVIO_SUPABASE_ANON_KEY"],
+                [forkDevProps, "SUPABASE_ANON_KEY"],
+                [forkLocalProps, "SUPABASE_ANON_KEY"]
+            ], officialSupabaseAnonKey)
+            def devSupabaseFallback = resolveProp([
+                [forkDevProps, "NUVIO_SUPABASE_FALLBACK_URL"],
+                [forkLocalProps, "NUVIO_SUPABASE_FALLBACK_URL"],
+                [forkDevProps, "SUPABASE_FALLBACK_URL"],
+                [forkLocalProps, "SUPABASE_FALLBACK_URL"]
+            ], officialSupabaseFallbackUrl)
+
+            buildConfigField("String", "SUPABASE_URL", quoteConfig(devSupabaseUrl))
+            buildConfigField("String", "SUPABASE_ANON_KEY", quoteConfig(devSupabaseKey))
+            buildConfigField("String", "SUPABASE_FALLBACK_URL", quoteConfig(devSupabaseFallback))
+            buildConfigField("String", "TV_LOGIN_WEB_BASE_URL", quoteConfig(resolveProp([[forkDevProps, "TV_LOGIN_WEB_BASE_URL"], [forkLocalProps, "TV_LOGIN_WEB_BASE_URL"]], officialTvLoginWebBaseUrl)))
+            buildConfigField("String", "DEVICE_LOGIN_WEB_BASE_URL", quoteConfig(resolveProp([[forkDevProps, "DEVICE_LOGIN_WEB_BASE_URL"], [forkLocalProps, "DEVICE_LOGIN_WEB_BASE_URL"]], officialDeviceLoginWebBaseUrl)))
+            buildConfigField("String", "PARENTAL_GUIDE_API_URL", quoteConfig(resolveProp([[forkDevProps, "PARENTAL_GUIDE_API_URL"], [forkLocalProps, "PARENTAL_GUIDE_API_URL"]], "")))
+            buildConfigField("String", "INTRODB_API_URL", quoteConfig(resolveProp([[forkDevProps, "INTRODB_API_URL"], [forkLocalProps, "INTRODB_API_URL"]], "")))
+            buildConfigField("String", "TRAILER_API_URL", quoteConfig(resolveProp([[forkDevProps, "TRAILER_API_URL"], [forkLocalProps, "TRAILER_API_URL"]], officialTrailerApiUrl)))
+            buildConfigField("String", "IMDB_RATINGS_API_BASE_URL", quoteConfig(resolveProp([[forkDevProps, "IMDB_RATINGS_API_BASE_URL"], [forkLocalProps, "IMDB_RATINGS_API_BASE_URL"]], "")))
+            buildConfigField("String", "SUPPORTERS_API_BASE_URL", quoteConfig(resolveProp([[forkDevProps, "SUPPORTERS_API_BASE_URL"], [forkLocalProps, "SUPPORTERS_API_BASE_URL"]], officialSupportersApiBaseUrl)))
+            buildConfigField("String", "SUPPORT_URL", quoteConfig(resolveProp([[forkDevProps, "SUPPORT_URL"], [forkLocalProps, "SUPPORT_URL"]], officialSupportUrl)))
+            buildConfigField("String", "AVATAR_PUBLIC_BASE_URL", quoteConfig(resolveProp([[forkDevProps, "AVATAR_PUBLIC_BASE_URL"], [forkLocalProps, "AVATAR_PUBLIC_BASE_URL"]], officialAvatarPublicBaseUrl)))
+            buildConfigField("String", "PLAYBACK_REPORTS_BASE_URL", quoteConfig(resolveProp([[forkDevProps, "PLAYBACK_REPORTS_BASE_URL"], [forkLocalProps, "PLAYBACK_REPORTS_BASE_URL"]], officialPlaybackReportsBaseUrl)))
+        }
+
+        release {
+            // Override app_name cleanly across all locales without touching upstream strings.xml
+            resValue("string", "app_name", forkAppName)
+            proguardFile("proguard-rules-custom.pro")
+            signingConfig = (forkUseDebugReleaseSigning || !hasValidForkReleaseKeystore) ? signingConfigs.debug : signingConfigs.release
+
+            def relSupabaseUrl = resolveProp([
+                [forkDevProps, "NUVIO_SUPABASE_URL"],
+                [forkLocalProps, "NUVIO_SUPABASE_URL"],
+                [forkDevProps, "SUPABASE_URL"],
+                [forkLocalProps, "SUPABASE_URL"]
+            ], officialSupabaseUrl)
+            def relSupabaseKey = resolveProp([
+                [forkDevProps, "NUVIO_SUPABASE_ANON_KEY"],
+                [forkLocalProps, "NUVIO_SUPABASE_ANON_KEY"],
+                [forkDevProps, "SUPABASE_ANON_KEY"],
+                [forkLocalProps, "SUPABASE_ANON_KEY"]
+            ], officialSupabaseAnonKey)
+            def relSupabaseFallback = resolveProp([
+                [forkDevProps, "NUVIO_SUPABASE_FALLBACK_URL"],
+                [forkLocalProps, "NUVIO_SUPABASE_FALLBACK_URL"],
+                [forkDevProps, "SUPABASE_FALLBACK_URL"],
+                [forkLocalProps, "SUPABASE_FALLBACK_URL"]
+            ], officialSupabaseFallbackUrl)
+
+            buildConfigField("String", "SUPABASE_URL", quoteConfig(relSupabaseUrl))
+            buildConfigField("String", "SUPABASE_ANON_KEY", quoteConfig(relSupabaseKey))
+            buildConfigField("String", "SUPABASE_FALLBACK_URL", quoteConfig(relSupabaseFallback))
+            buildConfigField("String", "TV_LOGIN_WEB_BASE_URL", quoteConfig(resolveProp([[forkLocalProps, "TV_LOGIN_WEB_BASE_URL"]], officialTvLoginWebBaseUrl)))
+            buildConfigField("String", "DEVICE_LOGIN_WEB_BASE_URL", quoteConfig(resolveProp([[forkLocalProps, "DEVICE_LOGIN_WEB_BASE_URL"]], officialDeviceLoginWebBaseUrl)))
+            buildConfigField("String", "TRAILER_API_URL", quoteConfig(resolveProp([[forkLocalProps, "TRAILER_API_URL"]], officialTrailerApiUrl)))
+            buildConfigField("String", "SUPPORTERS_API_BASE_URL", quoteConfig(resolveProp([[forkLocalProps, "SUPPORTERS_API_BASE_URL"]], officialSupportersApiBaseUrl)))
+            buildConfigField("String", "SUPPORT_URL", quoteConfig(resolveProp([[forkLocalProps, "SUPPORT_URL"]], officialSupportUrl)))
+            buildConfigField("String", "AVATAR_PUBLIC_BASE_URL", quoteConfig(resolveProp([[forkLocalProps, "AVATAR_PUBLIC_BASE_URL"]], officialAvatarPublicBaseUrl)))
+            buildConfigField("String", "PLAYBACK_REPORTS_BASE_URL", quoteConfig(resolveProp([[forkLocalProps, "PLAYBACK_REPORTS_BASE_URL"]], officialPlaybackReportsBaseUrl)))
+        }
+
+        benchmark {
+            resValue("string", "app_name", forkAppName)
+            proguardFile("proguard-rules-custom.pro")
+        }
+    }
+
+    applicationVariants.all { variant ->
+        variant.outputs.all { output ->
+            def abi = output.getFilter("ABI") ?: "universal"
+            output.outputFileName = "NuvioTV-${variant.versionName}-${abi}.apk"
+        }
+    }
+
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+        disable += ["MissingTranslation", "ExtraTranslation"]
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        def isPlaystore = variant.productFlavors.any { it.second == "playstore" }
+        variant.applicationId.set(isPlaystore ? "com.nuvio.app.debug" : "com.nuvio.tv.debug")
+    }
+}
+
+composeCompiler {
+    stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("compose_stability_config_custom.conf"))
+}
+
+dependencies {
+    implementation(libs.androidx.leanback)
+    implementation(libs.okhttp.dnsoverhttps)
+    implementation(libs.coil.core)
+}

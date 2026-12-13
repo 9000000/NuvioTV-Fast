@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cd_search_settings">Search settings</string>
+    <string name="search_error_all_addons_disabled">All searchable add-ons are disabled in Search Settings</string>
+    <string name="settings_search_addon_all_catalogs">All search catalogs</string>
+    <string name="settings_search_addon_all_catalogs_subtitle">Enable or disable every search catalog in %1$s</string>
+    <string name="settings_search_addon_catalog_ratio">%1$d/%2$d</string>
+    <string name="settings_search_addon_default_subtitle">Search catalog</string>
+    <string name="settings_search_addons_section">Searchable Add-ons</string>
+    <string name="settings_search_all_addons">Search all add-ons</string>
+    <string name="settings_search_empty_subtitle">Install or enable an add-on with search catalogs to customize keyword search sources.</string>
+    <string name="settings_search_empty_title">No searchable add-ons available</string>
+    <string name="settings_search_enabled_catalogs_count">%1$d of %2$d search catalogs enabled</string>
+    <string name="settings_search_enabled_count">%1$d of %2$d add-ons enabled</string>
+    <string name="settings_search_hub_subtitle">Choose which add-ons are queried during keyword search</string>
+    <string name="settings_search_loading">Loading searchable add-ons\u2026</string>
+    <string name="settings_search_open_addons">Manage Add-ons</string>
+    <string name="settings_search_subtitle">Choose which searchable add-ons participate in keyword search. Home, Discover, Details, and Streams stay unaffected.</string>
+    <string name="settings_search_title">Search</string>
+</resources>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="player_view_subtitle_typography_tag" type="id" />
+    <item name="player_view_subtitle_position_tag" type="id" />
+    <item name="player_view_libass_font_scale_tag" type="id" />
+</resources>

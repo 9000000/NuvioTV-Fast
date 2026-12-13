@@ -21,6 +21,10 @@ __pycache__/
 local.properties
 libass-android
 Stremio addons refer
+# [CUSTOM-HOOK: M22-GITIGNORE] Keystores and signing files
+*.jks
+*.keystore
+/keystore/
 nuviotv.jks
 CLAUDE.md
 build_and_install.sh
@@ -42,12 +46,15 @@ db/
 backups/
 .supabase_db.env
 scripts/*
+!scripts/adb-optimize.sh
 !scripts/generate-release-notes.sh
 !scripts/generate_release_notes.py
 !scripts/release_notes/
 !scripts/release_notes/*.py
 !scripts/release-metadata.sh
 !scripts/release_beta.py
+!scripts/release.py
+!scripts/check-upstream-diff-budget.ps1
 !scripts/tests/
 !scripts/tests/*.py
 /supabase
@@ -63,3 +70,6 @@ AGENTS.md
 /PR.md
 docs/
 status-page/
+log.txt
+.agent/
+PLAN-reapply-all-customs-*.md
