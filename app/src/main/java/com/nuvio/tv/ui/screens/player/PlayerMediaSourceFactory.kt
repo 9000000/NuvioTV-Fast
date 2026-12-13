@@ -190,7 +190,10 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
         mediaMetadata: androidx.media3.common.MediaMetadata? = null,
         cacheKey: String? = null,
         bluray: BlurayPlaylistResolver.RemoteLayout? = null,
-        clearKeys: String? = null
+        clearKeys: String? = null,
+        // [CUSTOM-HOOK: M03-LiveTv]
+        drmType: String? = null,
+        drmKey: String? = null
     ): MediaSource {
         val sanitizedHeaders = sanitizeHeaders(headers)
         // A Blu-ray folder plays its feature playlist, clip by clip.
