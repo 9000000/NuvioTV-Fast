@@ -92,15 +92,21 @@ internal fun PlayerRuntimeController.registerAudioDelayRouteCallback() {
     val audioManager = context.getSystemService(android.content.Context.AUDIO_SERVICE) as? AudioManager ?: return
     val callback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+            // [CUSTOM-HOOK: surround-fork]
+            if (handleSurroundForkKnownDevicesAddedEcho(addedDevices)) {
+                return
+            }
             onAudioOutputRouteMaybeChanged("added", addedDevices)
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+            handleSurroundForkDevicesRemoved(removedDevices)
             onAudioOutputRouteMaybeChanged("removed", removedDevices)
         }
     }
 
     runCatching {
+        knownAudioOutputDeviceIds = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.id }.toSet()
         audioManager.registerAudioDeviceCallback(callback, null)
         audioOutputRouteCallback = callback
         Log.d(PlayerRuntimeController.TAG, "Registered audio output route callback")
@@ -127,6 +133,15 @@ private fun PlayerRuntimeController.onAudioOutputRouteMaybeChanged(
 ) {
     if (isReleasingPlayer) return
     if (_exoPlayer == null && !isUsingMpvEngine()) return
+    // [CUSTOM-HOOK: surround-fork]
+    if (!SurroundRecheckGuard.eventHasOutput(devices.map { it.isSink })) {
+        Log.d(
+            PlayerRuntimeController.TAG,
+            "Audio device $reason ignored (count=${devices.size}, no output device)"
+        )
+        return
+    }
+    noteOutputChangeForTunnelWatch()
 
     Log.d(
         PlayerRuntimeController.TAG,
@@ -143,6 +158,8 @@ private fun PlayerRuntimeController.onAudioOutputRouteMaybeChanged(
         if (newRoute != null) {
             currentAudioOutputRoute = newRoute
         }
+
+        onSurroundForkAudioRouteChanged(reason)
 
         if (rememberAudioDelayPerDeviceEnabled) {
             applyStoredAudioDelayForCurrentRouteIfEnabled()
@@ -164,6 +181,9 @@ private fun PlayerRuntimeController.onAudioOutputRouteMaybeChanged(
                     PlayerRuntimeController.TAG,
                     "Audio route after device $reason: bluetooth=$isBluetooth (was=$wasBluetooth); player stays running"
                 )
+                if (!onTtsAudioRouteChanged(reason = "route_$reason", isBluetooth = isBluetooth)) {
+                    onSurroundForkNonBluetoothRouteSettled(reason = reason, isBluetooth = isBluetooth)
+                }
             }
             BluetoothRoutePlaybackAction.UPDATE_SINK_IN_PLACE -> {
                 if (_exoPlayer == null) return@launch
@@ -187,6 +207,11 @@ private fun PlayerRuntimeController.onAudioOutputRouteMaybeChanged(
 }
 
 internal fun PlayerRuntimeController.applyBluetoothAudioRouteInPlace(isBluetooth: Boolean) {
+    // [CUSTOM-HOOK: tts]
+    if (isTtsAudioRouteOverrideActive()) {
+        applyEffectiveAudioStereoModeInPlace("bluetooth_route")
+        return
+    }
     val wasPlaying = hasActivePlayIntent() && !userPausedManually
     val sink = playbackSpeedAwareAudioSink
     if (sink != null && sink.isBluetoothForcePcm() == isBluetooth) {
@@ -208,29 +233,34 @@ internal fun PlayerRuntimeController.applyBluetoothAudioRouteInPlace(isBluetooth
 
     val settings = currentPlayerSettingsForReport
     val forceOptical = !isBluetooth &&
-        settings.forceOpticalPassthrough &&
-        settings.decoderPriority != 0
-    val downmixEnabled = settings.effectiveDownmixEnabled || isBluetooth
-    val outputChannels = if (isBluetooth) {
-        AudioOutputChannels.CHANNELS_2_0
-    } else {
-        settings.audioOutputChannels
+        settings.isForceOpticalActive &&
+        _uiState.value.playbackSpeed == 1f
+    val lastSurround = lastAppliedSurroundResolve
+    val downmixEnabled = when {
+        isBluetooth -> true
+        lastSurround != null -> lastSurround.downmixEnabled
+        else -> settings.effectiveDownmixEnabled
     }
-    ffmpegAudioRenderer?.setForceOpticalPassthrough(forceOptical)
-    if (downmixEnabled) {
-        ffmpegAudioRenderer?.setAudioOutputChannels(
-            outputChannels.ffmpegLayoutName,
-            outputChannels.channelCount
-        )
-        ffmpegAudioRenderer?.setDownmixNormalizationEnabled(!settings.maintainOriginalAudioOnDownmix)
-        ffmpegAudioRenderer?.setLfeMixLevel(settings.downmixLfeLevel.level)
-    } else {
-        ffmpegAudioRenderer?.setAudioOutputChannels(null, 0)
-        ffmpegAudioRenderer?.setDownmixNormalizationEnabled(false)
-        ffmpegAudioRenderer?.setLfeMixLevel(0f)
+    val outputChannels = when {
+        isBluetooth -> AudioOutputChannels.CHANNELS_2_0
+        lastSurround != null -> lastSurround.audioOutputChannels
+        else -> settings.audioOutputChannels
     }
+    val deniedTranscodeMimes = if (isBluetooth) {
+        emptySet()
+    } else {
+        lastSurround?.deniedTranscodeMimes ?: emptySet()
+    }
+    ffmpegAudioRenderer?.applyDownmixSettings(
+        downmixEnabled = downmixEnabled,
+        audioOutputChannels = outputChannels,
+        downmixNormalizationEnabled = !settings.maintainOriginalAudioOnDownmix,
+        lfeMixLevel = settings.downmixLfeLevel.level,
+        forceOpticalPassthrough = forceOptical,
+        deniedTranscodeMimes = deniedTranscodeMimes
+    )
 
-    sink?.notifyAudioProcessingRequirementChanged()
+    notifyActiveAudioSinkCapabilitiesChanged()
     _exoPlayer?.let { player ->
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().build()
         if (!wasPlaying || userPausedManually) {
@@ -238,9 +268,15 @@ internal fun PlayerRuntimeController.applyBluetoothAudioRouteInPlace(isBluetooth
             player.pause()
         }
     }
+    updateAudioControlAvailability()
 }
 
 internal fun PlayerRuntimeController.applyMpvBluetoothAudioRouteInPlace(isBluetooth: Boolean) {
+    // [CUSTOM-HOOK: tts]
+    if (_uiState.value.ttsConfig.enabled) {
+        applyEffectiveMpvAudioStereoModeInPlace("bluetooth_route")
+        return
+    }
     val view = mpvView ?: return
     val wasPlaying = hasActivePlayIntent() && !userPausedManually
     view.applyBluetoothAudioRoute(isBluetooth, reloadOutput = true)

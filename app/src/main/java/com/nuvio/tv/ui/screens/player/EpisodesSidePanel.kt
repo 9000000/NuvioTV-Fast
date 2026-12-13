@@ -520,7 +520,6 @@ private fun EpisodesListView(
     onEpisodeManualPlay: (Video) -> Unit
 ) {
     val seasonTabFocusRequester = remember { FocusRequester() }
-    val episodesListState = rememberLazyListState()
     var seasonTabsFocused by remember { mutableStateOf(false) }
     var detailsEpisode by remember { mutableStateOf<Video?>(null) }
     val isEpisodeWatched: (Video) -> Boolean = { episode ->
@@ -539,10 +538,28 @@ private fun EpisodesListView(
         else uiState.episodes.indexOfFirst { it.id == targetId }
     }
     val currentEpisodeIndex = remember(uiState.episodes, uiState.currentSeason, uiState.currentEpisode) {
-        uiState.episodes.indexOfFirst { episode ->
-            episode.season == uiState.currentSeason && episode.episode == uiState.currentEpisode
+        val targetEpisode = uiState.currentEpisode
+        if (targetEpisode == null) -1
+        else {
+            val targetSeason = uiState.currentSeason
+            val exact = uiState.episodes.indexOfFirst { episode ->
+                episode.episode == targetEpisode &&
+                    (targetSeason == null || episode.season == targetSeason)
+            }
+            if (exact >= 0) exact
+            else {
+                uiState.episodes.indexOfFirst { it.episode == targetEpisode }
+            }
         }
     }
+    val initialTargetIndex = remember(lastOpenedEpisodeIndex, currentEpisodeIndex) {
+        when {
+            lastOpenedEpisodeIndex >= 0 -> lastOpenedEpisodeIndex
+            currentEpisodeIndex >= 0 -> currentEpisodeIndex
+            else -> 0
+        }
+    }
+    val episodesListState = rememberLazyListState(initialFirstVisibleItemIndex = initialTargetIndex)
 
     LaunchedEffect(uiState.showEpisodeStreams, uiState.episodes, currentEpisodeIndex) {
         if (uiState.showEpisodeStreams || uiState.episodes.isEmpty()) return@LaunchedEffect
@@ -619,7 +636,10 @@ private fun EpisodesListView(
                         .fillMaxHeight()
                         .focusProperties { up = seasonTabFocusRequester }
                 ) {
-                    itemsIndexed(uiState.episodes) { index, episode ->
+                    itemsIndexed(
+                        items = uiState.episodes,
+                        key = { index, episode -> "${episode.season}_${episode.episode}_${episode.id ?: index}" }
+                    ) { index, episode ->
                         val isCurrent = episode.season == uiState.currentSeason &&
                             episode.episode == uiState.currentEpisode
                         val requestInitialFocus = when {

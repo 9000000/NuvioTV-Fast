@@ -22,7 +22,7 @@ internal fun PlayerRuntimeController.maybeAutoSwitchInternalPlayerOnStartupError
         InternalPlayerEngine.MVP_PLAYER -> InternalPlayerEngine.EXOPLAYER
         InternalPlayerEngine.AUTO -> if (mpvView != null) InternalPlayerEngine.EXOPLAYER else InternalPlayerEngine.MVP_PLAYER
     }
-    if (targetEngine == InternalPlayerEngine.MVP_PLAYER && clearKeysNeedExoPlayer) return false
+    if (targetEngine == InternalPlayerEngine.MVP_PLAYER && drmNeedsExoPlayer) return false
     beginSwitchTraceSession(reason = "startup-failover", targetEngine = targetEngine)
     logSwitchTrace(
         stage = "startup-failover-trigger",
@@ -72,8 +72,8 @@ internal fun PlayerRuntimeController.switchToInternalPlayerEngine(
     reason: String = "manual-switch"
 ) {
     if (currentStreamUrl.isBlank()) return
-    if (targetEngine == InternalPlayerEngine.MVP_PLAYER && clearKeysNeedExoPlayer) {
-        Log.i(PlayerRuntimeController.TAG, "Engine switch to libmpv skipped: ClearKey HLS stream")
+    if (targetEngine == InternalPlayerEngine.MVP_PLAYER && drmNeedsExoPlayer) {
+        Log.i(PlayerRuntimeController.TAG, "Engine switch to libmpv skipped: DRM stream requires ExoPlayer")
         return
     }
 
@@ -109,6 +109,7 @@ internal fun PlayerRuntimeController.switchToInternalPlayerEngine(
             showControls = false,
             showAudioOverlay = false,
             showSubtitleOverlay = false,
+            showTtsOverlay = false,
             showSubtitleStylePanel = false,
             showSubtitleDelayOverlay = false,
             showSpeedDialog = false,

@@ -40,6 +40,9 @@ import androidx.media3.exoplayer.audio.AudioRendererEventListener;
 import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.DecoderAudioRenderer;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 
 /** Decodes and renders audio using FFmpeg. */
 @UnstableApi
@@ -49,6 +52,9 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
 
   /** The number of input and output buffers. */
   private static final int NUM_BUFFERS = 16;
+
+  private static final int TTS_AC3_NUM_INPUT_BUFFERS = 4;
+  private static final int TTS_AC3_NUM_OUTPUT_BUFFERS = 2;
 
   /** The default input buffer size. */
   private static final int DEFAULT_INPUT_BUFFER_SIZE = 960 * 6;
@@ -62,6 +68,11 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
   private volatile boolean rendererEnabled;
   private volatile boolean downmixActive;
   private volatile boolean forceOpticalPassthrough;
+  private volatile Set<String> deniedTranscodeMimes = Collections.emptySet();
+  private volatile boolean ttsAc3MixEnabled;
+  private volatile float ttsVoiceGain = 1.0f;
+  private volatile float ttsCenterDuckGain = 0.25f;
+  private volatile float ttsSurroundDuckGain = 0.65f;
 
   public FfmpegAudioRenderer() {
     this(/* eventHandler= */ null, /* eventListener= */ null);
@@ -132,15 +143,13 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
     if (!FfmpegLibrary.supportsFormat(mimeType)) {
       return C.FORMAT_UNSUPPORTED_SUBTYPE;
     }
-    if (forceOpticalPassthrough && MimeTypes.AUDIO_AC3.equals(mimeType)) {
+    if (forceOpticalPassthrough
+        && !ttsAc3MixEnabled
+        && MimeTypes.AUDIO_AC3.equals(mimeType)
+        && sinkSupportsFormat(ac3OutputFormat(format))) {
       return C.FORMAT_UNSUPPORTED_SUBTYPE;
     }
-    boolean isDtsOrTrueHd = MimeTypes.AUDIO_DTS.equals(mimeType)
-        || MimeTypes.AUDIO_DTS_HD.equals(mimeType)
-        || MimeTypes.AUDIO_TRUEHD.equals(mimeType);
-    boolean transcodeToAc3 = forceOpticalPassthrough &&
-        !MimeTypes.AUDIO_AC3.equals(mimeType) &&
-        (format.channelCount > 2 || format.channelCount <= 0 || isDtsOrTrueHd);
+    boolean transcodeToAc3 = shouldTranscodeToAc3(format, mimeType);
 
     if (!transcodeToAc3 && (format.channelCount <= 0 || format.sampleRate <= 0)) {
       return format.cryptoType == C.CRYPTO_TYPE_NONE
@@ -149,13 +158,7 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
     }
     boolean supportsConfiguredOutput;
     if (transcodeToAc3) {
-      int sampleRate = format.sampleRate > 0 ? format.sampleRate : 48000;
-      supportsConfiguredOutput = sinkSupportsFormat(
-          new Format.Builder()
-              .setSampleMimeType(MimeTypes.AUDIO_AC3)
-              .setChannelCount(6)
-              .setSampleRate(sampleRate)
-              .build());
+      supportsConfiguredOutput = sinkSupportsFormat(ac3OutputFormat(format));
     } else {
       int outputChannelCount = resolveOutputChannelCount(format.channelCount);
       boolean shouldRequestDownmix = shouldRequestDownmix(format.channelCount, outputChannelCount);
@@ -182,12 +185,7 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
       throws FfmpegDecoderException {
     TraceUtil.beginSection("createFfmpegAudioDecoder");
     String mimeType = checkNotNull(format.sampleMimeType);
-    boolean isDtsOrTrueHd = MimeTypes.AUDIO_DTS.equals(mimeType)
-        || MimeTypes.AUDIO_DTS_HD.equals(mimeType)
-        || MimeTypes.AUDIO_TRUEHD.equals(mimeType);
-    boolean transcodeToAc3 = forceOpticalPassthrough &&
-        !MimeTypes.AUDIO_AC3.equals(mimeType) &&
-        (format.channelCount > 2 || format.channelCount <= 0 || isDtsOrTrueHd);
+    boolean transcodeToAc3 = shouldTranscodeToAc3(format, mimeType);
     int initialInputBufferSize =
         format.maxInputSize != Format.NO_VALUE ? format.maxInputSize : DEFAULT_INPUT_BUFFER_SIZE;
     @C.PcmEncoding int outputEncoding;
@@ -206,11 +204,15 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
       nativeOutputChannelCount = shouldRequestDownmix ? outputChannelCount : 0;
       downmixActive = shouldRequestDownmix;
     }
+    int numInputBuffers =
+        (transcodeToAc3 && ttsAc3MixEnabled) ? TTS_AC3_NUM_INPUT_BUFFERS : NUM_BUFFERS;
+    int numOutputBuffers =
+        (transcodeToAc3 && ttsAc3MixEnabled) ? TTS_AC3_NUM_OUTPUT_BUFFERS : NUM_BUFFERS;
     FfmpegAudioDecoder decoder =
         new FfmpegAudioDecoder(
             format,
-            NUM_BUFFERS,
-            NUM_BUFFERS,
+            numInputBuffers,
+            numOutputBuffers,
             initialInputBufferSize,
             nativeOutputChannelCount,
             outputLayoutName,
@@ -218,6 +220,10 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
     decoder.setUserCenterMixLevelDb(userCenterMixLevelDb);
     decoder.setDownmixNormalizationEnabled(downmixNormalizationEnabled);
     decoder.setLfeMixLevel(lfeMixLevel);
+    if (transcodeToAc3) {
+      decoder.setTtsMixConfig(
+          ttsAc3MixEnabled, ttsVoiceGain, ttsCenterDuckGain, ttsSurroundDuckGain);
+    }
     activeDecoder = decoder;
     TraceUtil.endSection();
     return decoder;
@@ -279,6 +285,62 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
     this.forceOpticalPassthrough = enabled;
   }
 
+  public void setDeniedTranscodeMimes(@Nullable Set<String> mimeTypes) {
+    deniedTranscodeMimes =
+        mimeTypes == null || mimeTypes.isEmpty()
+            ? Collections.<String>emptySet()
+            : Collections.unmodifiableSet(new HashSet<>(mimeTypes));
+  }
+
+  public void setTtsAc3MixEnabled(boolean enabled) {
+    ttsAc3MixEnabled = enabled;
+    @Nullable FfmpegAudioDecoder decoder = activeDecoder;
+    if (decoder != null) {
+      decoder.setTtsMixConfig(enabled, ttsVoiceGain, ttsCenterDuckGain, ttsSurroundDuckGain);
+    }
+  }
+
+  public void setTtsMixConfig(
+      boolean enabled, float voiceGain, float centerDuckGain, float surroundDuckGain) {
+    ttsAc3MixEnabled = enabled;
+    ttsVoiceGain = voiceGain;
+    ttsCenterDuckGain = centerDuckGain;
+    ttsSurroundDuckGain = surroundDuckGain;
+    @Nullable FfmpegAudioDecoder decoder = activeDecoder;
+    if (decoder != null) {
+      decoder.setTtsMixConfig(enabled, voiceGain, centerDuckGain, surroundDuckGain);
+    }
+  }
+
+  public void pushTtsPcm(
+      byte[] pcmData,
+      int offsetBytes,
+      int lengthBytes,
+      int sampleRate,
+      int channelCount,
+      boolean isFloat) {
+    @Nullable FfmpegAudioDecoder decoder = activeDecoder;
+    if (decoder != null) {
+      decoder.pushTtsPcm(pcmData, offsetBytes, lengthBytes, sampleRate, channelCount, isFloat);
+    }
+  }
+
+  public void clearTtsPcm() {
+    @Nullable FfmpegAudioDecoder decoder = activeDecoder;
+    if (decoder != null) {
+      decoder.clearTtsPcm();
+    }
+  }
+
+  public int getTtsBufferedMs() {
+    @Nullable FfmpegAudioDecoder decoder = activeDecoder;
+    return decoder != null ? decoder.getTtsBufferedMs() : 0;
+  }
+
+  public boolean isTtsAc3MixActive() {
+    return ttsAc3MixEnabled && isTranscodingToAc3();
+  }
+
   /** Returns whether this renderer is the active playback path for FFmpeg downmix + center mix. */
   public boolean isCenterMixActive() {
     return rendererEnabled && activeDecoder != null && downmixActive;
@@ -287,6 +349,10 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
   /** Returns whether this renderer is the active playback path for FFmpeg audio decoding. */
   public boolean isAudioPathActive() {
     return rendererEnabled && activeDecoder != null;
+  }
+
+  public boolean isTranscodingToAc3() {
+    return rendererEnabled && activeDecoder != null && activeDecoder.getEncoding() == C.ENCODING_AC3;
   }
 
   /**
@@ -299,6 +365,51 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
       return false;
     }
     return sinkSupportsFormat(Util.getPcmFormat(pcmEncoding, channelCount, inputFormat.sampleRate));
+  }
+
+  private boolean shouldTranscodeToAc3(Format format, String mimeType) {
+    boolean isDtsOrTrueHd = MimeTypes.AUDIO_DTS.equals(mimeType)
+        || MimeTypes.AUDIO_DTS_HD.equals(mimeType)
+        || MimeTypes.AUDIO_TRUEHD.equals(mimeType);
+    boolean isDolbySurround = MimeTypes.AUDIO_AC3.equals(mimeType)
+        || MimeTypes.AUDIO_E_AC3.equals(mimeType)
+        || MimeTypes.AUDIO_E_AC3_JOC.equals(mimeType);
+    boolean eligible = format.channelCount > 2 || format.channelCount <= 0 || isDtsOrTrueHd;
+    if (ttsAc3MixEnabled) {
+      if (!eligible && !isDolbySurround) {
+        return false;
+      }
+      if (format.channelCount > 0 && format.channelCount <= 2) {
+        return false;
+      }
+      return sinkSupportsFormat(ac3OutputFormat(format));
+    }
+    if (MimeTypes.AUDIO_AC3.equals(mimeType)) {
+      return false;
+    }
+    if (!eligible) {
+      return false;
+    }
+    if (forceOpticalPassthrough) {
+      return sinkSupportsFormat(ac3OutputFormat(format));
+    }
+    return deniedTranscodeMimes.contains(mimeType) && sinkSupportsFormat(ac3OutputFormat(format));
+  }
+
+  // Must stay in step with ac3TargetSampleRate in ffmpeg_tts_mixer.cc.
+  public static int ac3SampleRate(int inputSampleRate) {
+    if (inputSampleRate == 32000 || inputSampleRate == 44100 || inputSampleRate == 48000) {
+      return inputSampleRate;
+    }
+    return inputSampleRate > 0 && inputSampleRate % 44100 == 0 ? 44100 : 48000;
+  }
+
+  private static Format ac3OutputFormat(Format inputFormat) {
+    return new Format.Builder()
+        .setSampleMimeType(MimeTypes.AUDIO_AC3)
+        .setChannelCount(6)
+        .setSampleRate(ac3SampleRate(inputFormat.sampleRate))
+        .build();
   }
 
   private int resolveOutputChannelCount(int inputChannelCount) {

@@ -50,6 +50,11 @@ object FrameRateUtils {
 
     private var originalModeId: Int? = null
 
+    // [CUSTOM-HOOK: M02-Surround] Track AFR switch timestamp for HDMI audio gap recovery
+    @Volatile
+    var lastSwitchRequestedAtElapsed: Long = 0L
+        private set
+
     private const val FRAME_RATE_CACHE_SIZE = 64
     private val frameRateCache = object : LinkedHashMap<String, FrameRateDetection>(FRAME_RATE_CACHE_SIZE, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, FrameRateDetection>?): Boolean {
@@ -395,6 +400,7 @@ object FrameRateUtils {
             val layoutParams = window.attributes
             layoutParams.preferredDisplayModeId = modeBest.modeId
             window.attributes = layoutParams
+            lastSwitchRequestedAtElapsed = android.os.SystemClock.elapsedRealtime()
             Pair(modeBest, null)
         } ?: return null
 
@@ -1331,9 +1337,11 @@ object FrameRateUtils {
         isCancelled: () -> Boolean = NEVER_CANCELLED
     ): Long {
         if (isCancelled()) return -1L
+        // [CUSTOM-HOOK: M08-HttpProbe] R2/S3-safe GET Range: bytes=0-0 instead of HEAD
         val requestBuilder = okhttp3.Request.Builder()
             .url(url)
-            .head()
+            .get()
+            .header("Range", "bytes=0-0")
 
         if (headers.none { it.key.equals("User-Agent", ignoreCase = true) }) {
             requestBuilder.header("User-Agent", com.nuvio.tv.ui.screens.player.PlayerMediaSourceFactory.DEFAULT_USER_AGENT)
@@ -1349,7 +1357,11 @@ object FrameRateUtils {
         return try {
             call.execute().use { response ->
                 if (!response.isSuccessful) return -1L
-                response.header("Content-Length")?.toLongOrNull() ?: -1L
+                com.nuvio.tv.core.network.HttpContentLengthProbe.extractTotalLength(
+                    contentRange = response.header("Content-Range"),
+                    contentLengthHeader = response.header("Content-Length"),
+                    bodyContentLength = response.body.contentLength()
+                ) ?: -1L
             }
         } catch (_: Exception) {
             call.cancel()

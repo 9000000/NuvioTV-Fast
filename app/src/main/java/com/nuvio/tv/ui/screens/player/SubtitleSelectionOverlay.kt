@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,7 +85,9 @@ import com.nuvio.tv.data.local.SubtitleStyleSettings
 import com.nuvio.tv.domain.model.Subtitle
 import com.nuvio.tv.ui.components.LoadingIndicator
 import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
+import com.nuvio.tv.ui.screens.player.autosync.AutoSyncState
 import com.nuvio.tv.ui.screens.player.autosync.AutoSyncStatusIndicator
+import com.nuvio.tv.ui.screens.player.autosync.AutoSyncSyncedSubtitle
 import com.nuvio.tv.ui.screens.player.autosync.AutoSyncedChip
 
 private const val SubtitleOffLanguageKey = "__off__"
@@ -344,7 +347,9 @@ internal fun SubtitleSelectionOverlay(
             isStyleDisabledByLibass && !requestedKey.isAssAlwaysEnabledFocusKey(supportsAssStyleCustomization) -> {
                 if (supportsAssStyleCustomization) StyleFocusKey.CustomizeAss else StyleFocusKey.FontSizeDecrease
             }
-            requestedKey.startsWith("${StyleFocusKey.OutlineColorPrefix}:") && !subtitleStyle.outlineEnabled -> {
+            (requestedKey.startsWith("${StyleFocusKey.OutlineColorPrefix}:") ||
+                requestedKey == StyleFocusKey.OutlineWidthDecrease ||
+                requestedKey == StyleFocusKey.OutlineWidthIncrease) && !subtitleStyle.outlineEnabled -> {
                 StyleFocusKey.OutlineToggle
             }
             requestedKey.isHdrBrightnessFocusKey() && !isEditingHdrStyle -> StyleFocusKey.OpacityDecrease
@@ -600,6 +605,7 @@ internal fun SubtitleSelectionOverlay(
                         subtitleStyle = subtitleStyle,
                         isEditingHdrStyle = isEditingHdrStyle,
                         subtitleDelayMs = subtitleDelayMs,
+                        selectedAddonSubtitleUrl = selectedAddonSubtitle?.url,
                         listState = styleListState,
                         onMoveLeft = ::moveFocusBackToOptionRail,
                         focusRequesters = styleRequesters,
@@ -826,6 +832,7 @@ private fun SubtitleStyleRail(
     subtitleStyle: SubtitleStyleSettings,
     isEditingHdrStyle: Boolean,
     subtitleDelayMs: Int,
+    selectedAddonSubtitleUrl: String?,
     listState: LazyListState,
     onMoveLeft: () -> Unit,
     focusRequesters: Map<String, FocusRequester>,
@@ -864,50 +871,99 @@ private fun SubtitleStyleRail(
                 .heightIn(max = 720.dp)
         ) {
             item {
-                Card(
-                    onClick = { onEvent(PlayerEvent.OnShowSubtitleDelayOverlay) },
-                    colors = overlayCardColors(selected = false),
-                    shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(requireNotNull(focusRequesters[StyleFocusKey.DelaySet]))
-                        .onPreviewKeyEvent { event ->
-                            when (event.nativeKeyEvent.keyCode) {
-                                moveLeftKey -> {
-                                    when (event.nativeKeyEvent.action) {
-                                        android.view.KeyEvent.ACTION_DOWN -> {
-                                            onMoveLeft()
-                                            true
-                                        }
+                val autoSyncStatus by AutoSyncSyncedSubtitle.status.collectAsState()
+                val canRevertAutoSync = selectedAddonSubtitleUrl != null &&
+                    autoSyncStatus?.url == selectedAddonSubtitleUrl &&
+                    autoSyncStatus?.state == AutoSyncState.SYNCED
 
-                                        android.view.KeyEvent.ACTION_UP -> true
-                                        else -> false
-                                    }
-                                }
-
-                                else -> false
-                            }
-                        }
-                        .onFocusChanged { if (it.isFocused) onStyleFocused(StyleFocusKey.DelaySet) },
-                    scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
-                ) {
-                    Row(
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Card(
+                        onClick = { onEvent(PlayerEvent.OnShowSubtitleDelayOverlay) },
+                        colors = overlayCardColors(selected = false),
+                        shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = NuvioTheme.spacing.md, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .focusRequester(requireNotNull(focusRequesters[StyleFocusKey.DelaySet]))
+                            .onPreviewKeyEvent { event ->
+                                when (event.nativeKeyEvent.keyCode) {
+                                    moveLeftKey -> {
+                                        when (event.nativeKeyEvent.action) {
+                                            android.view.KeyEvent.ACTION_DOWN -> {
+                                                onMoveLeft()
+                                                true
+                                            }
+
+                                            android.view.KeyEvent.ACTION_UP -> true
+                                            else -> false
+                                        }
+                                    }
+
+                                    else -> false
+                                }
+                            }
+                            .onFocusChanged { if (it.isFocused) onStyleFocused(StyleFocusKey.DelaySet) },
+                        scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
                     ) {
-                        Text(
-                            text = stringResource(R.string.subtitle_tab_delay),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White
-                        )
-                        Text(
-                            text = formatSubtitleDelay(subtitleDelayMs).keepLtr(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.7f)
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = NuvioTheme.spacing.md, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.subtitle_tab_delay),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White
+                            )
+                            Text(
+                                text = formatSubtitleDelay(subtitleDelayMs).keepLtr(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White.copy(alpha = 0.7f)
+                            )
+                        }
+                    }
+
+                    if (canRevertAutoSync) {
+                        Card(
+                            onClick = { onEvent(PlayerEvent.OnRevertAutoSyncSubtitle) },
+                            colors = overlayCardColors(selected = false),
+                            shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onPreviewKeyEvent { event ->
+                                    when (event.nativeKeyEvent.keyCode) {
+                                        moveLeftKey -> {
+                                            when (event.nativeKeyEvent.action) {
+                                                android.view.KeyEvent.ACTION_DOWN -> {
+                                                    onMoveLeft()
+                                                    true
+                                                }
+
+                                                android.view.KeyEvent.ACTION_UP -> true
+                                                else -> false
+                                            }
+                                        }
+
+                                        else -> false
+                                    }
+                                },
+                            scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = NuvioTheme.spacing.md, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.autosync_revert_original),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1085,6 +1141,36 @@ private fun SubtitleStyleRail(
                                 dispatchStyleEvent(PlayerEvent.OnSetSubtitleOutlineColor(color))
                             }
                         )
+                        if (subtitleStyle.outlineEnabled) {
+                            Text(
+                                text = stringResource(R.string.subtitle_style_outline_width),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.7f)
+                            )
+                            StepperRow(
+                                value = subtitleStyle.outlineWidth.toString(),
+                                onDecrease = {
+                                    dispatchStyleEvent(
+                                        PlayerEvent.OnSetSubtitleOutlineWidth(
+                                            (subtitleStyle.outlineWidth - 1).coerceAtLeast(SubtitleStyleSettings.OUTLINE_WIDTH_MIN)
+                                        )
+                                    )
+                                },
+                                onIncrease = {
+                                    dispatchStyleEvent(
+                                        PlayerEvent.OnSetSubtitleOutlineWidth(
+                                            (subtitleStyle.outlineWidth + 1).coerceAtMost(SubtitleStyleSettings.OUTLINE_WIDTH_MAX)
+                                        )
+                                    )
+                                },
+                                onMoveLeft = onMoveLeft,
+                                decrementFocusRequester = focusRequesters[StyleFocusKey.OutlineWidthDecrease],
+                                incrementFocusRequester = focusRequesters[StyleFocusKey.OutlineWidthIncrease],
+                                decrementFocusKey = StyleFocusKey.OutlineWidthDecrease,
+                                incrementFocusKey = StyleFocusKey.OutlineWidthIncrease,
+                                onFocusChanged = onStyleFocused
+                            )
+                        }
                     }
                 }
             }
@@ -1554,7 +1640,7 @@ internal fun StepperRow(
             modifier = Modifier
                 .width(valueWidth)
                 .background(Color.White.copy(alpha = 0.06f), RoundedCornerShape(NuvioTheme.radii.md))
-                .padding(horizontal = NuvioTheme.spacing.md, vertical = NuvioTheme.spacing.sm),
+                .padding(horizontal = 8.dp, vertical = NuvioTheme.spacing.sm),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -1563,6 +1649,7 @@ internal fun StepperRow(
                 color = Color.White,
                 fontFamily = valueFontFamily,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -1848,8 +1935,12 @@ internal object StyleFocusKey {
     const val CustomizeAss = "customize_ass"
     const val FontSizeDecrease = "font_size_decrease"
     const val FontSizeIncrease = "font_size_increase"
+    const val FontDecrease = "font_decrease"
+    const val FontIncrease = "font_increase"
     const val Bold = "bold"
     const val OutlineToggle = "outline_toggle"
+    const val OutlineWidthDecrease = "outline_width_decrease"
+    const val OutlineWidthIncrease = "outline_width_increase"
     const val OffsetDecrease = "offset_decrease"
     const val OffsetIncrease = "offset_increase"
     const val DelaySet = "delay_set"
@@ -1860,8 +1951,6 @@ internal object StyleFocusKey {
     const val HdrBrightnessDecrease = "hdr_brightness_decrease"
     const val HdrBrightnessIncrease = "hdr_brightness_increase"
     const val OutlineColorPrefix = "outline_color"
-    const val FontDecrease = "font_decrease"
-    const val FontIncrease = "font_increase"
     const val BackgroundColorPrefix = "background_color"
     const val BackgroundOpacityDecrease = "background_opacity_decrease"
     const val BackgroundOpacityIncrease = "background_opacity_increase"
@@ -1915,7 +2004,8 @@ private fun styleListIndexForFocusKey(focusKey: String): Int {
         focusKey.startsWith("${StyleFocusKey.BackgroundColorPrefix}:") ||
             focusKey == StyleFocusKey.BackgroundOpacityDecrease || focusKey == StyleFocusKey.BackgroundOpacityIncrease ||
             focusKey == StyleFocusKey.RoundnessDecrease || focusKey == StyleFocusKey.RoundnessIncrease -> 6
-        focusKey == StyleFocusKey.OutlineToggle || focusKey.startsWith("${StyleFocusKey.OutlineColorPrefix}:") -> 7
+        focusKey == StyleFocusKey.OutlineToggle || focusKey.startsWith("${StyleFocusKey.OutlineColorPrefix}:") ||
+            focusKey == StyleFocusKey.OutlineWidthDecrease || focusKey == StyleFocusKey.OutlineWidthIncrease -> 7
         focusKey == StyleFocusKey.ShadowToggle ||
             focusKey == StyleFocusKey.ShadowOpacityDecrease || focusKey == StyleFocusKey.ShadowOpacityIncrease ||
             focusKey == StyleFocusKey.ShadowSizeDecrease || focusKey == StyleFocusKey.ShadowSizeIncrease -> 8
@@ -1937,18 +2027,20 @@ private fun rememberStyleFocusRequesters(): Map<String, FocusRequester> {
             StyleFocusKey.CustomizeAss,
             StyleFocusKey.FontSizeDecrease,
             StyleFocusKey.FontSizeIncrease,
+            StyleFocusKey.FontDecrease,
+            StyleFocusKey.FontIncrease,
             StyleFocusKey.Bold,
             StyleFocusKey.OpacityDecrease,
             StyleFocusKey.OpacityIncrease,
             StyleFocusKey.HdrBrightnessDecrease,
             StyleFocusKey.HdrBrightnessIncrease,
             StyleFocusKey.OutlineToggle,
+            StyleFocusKey.OutlineWidthDecrease,
+            StyleFocusKey.OutlineWidthIncrease,
             StyleFocusKey.OffsetDecrease,
             StyleFocusKey.OffsetIncrease,
             StyleFocusKey.DelaySet,
             StyleFocusKey.Reset,
-            StyleFocusKey.FontDecrease,
-            StyleFocusKey.FontIncrease,
             StyleFocusKey.BackgroundOpacityDecrease,
             StyleFocusKey.BackgroundOpacityIncrease,
             StyleFocusKey.RoundnessDecrease,

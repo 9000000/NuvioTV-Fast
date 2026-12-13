@@ -203,17 +203,12 @@ object StreamSpeedTester {
                 }
             }
 
-            val getRequest = Request.Builder().url(url).apply {
-                headers.forEach { (k, v) -> header(k, v) }
-            }.build()
-            PlayerPlaybackNetworking.playbackHttpClient.newCall(getRequest).execute().use { response ->
-                if (response.isSuccessful) {
-                    val body = response.body
-                    if (body != null) {
-                        return@withContext body.contentLength().coerceAtLeast(0L)
-                    }
-                }
-            }
+            // [CUSTOM-HOOK: M08-HttpProbe] R2/S3-safe Range: bytes=0-0 content-length probe
+            HttpContentLengthProbe.probeContentLength(
+                client = PlayerPlaybackNetworking.playbackHttpClient,
+                url = url,
+                headers = headers
+            )?.let { return@withContext it }
         } catch (e: Exception) {
             e.printStackTrace()
         }

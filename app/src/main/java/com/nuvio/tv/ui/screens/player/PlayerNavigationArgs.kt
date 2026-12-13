@@ -38,6 +38,9 @@ internal data class PlayerNavigationArgs(
     val rememberedAudioName: String?,
     val launchStartedAtMs: Long?,
     val profileId: Int?,
+    // [CUSTOM-HOOK: M03-LiveTv]
+    val drmType: String? = null,
+    val drmKey: String? = null,
     val audioDelayMs: Int? = null,
     val audioDelayLanguage: String? = null,
     val fromLinkCache: Boolean = false,
@@ -69,6 +72,18 @@ internal data class PlayerNavigationArgs(
                 // Fall back to the raw value rather
                 // than crashing the player on launch.
                 return runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
+            }
+
+            // [CUSTOM-HOOK: M03-LiveTv] Preserve Base64 '+' in ClearKey/DRM strings
+            fun safeDrmKeyOrNull(key: String): String? {
+                val value = savedStateHandle.get<String>(key) ?: return null
+                if (value.isEmpty()) return null
+                if (value.startsWith("{") || value.startsWith("[")) return value
+                return if (value.contains('%')) {
+                    runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
+                } else {
+                    value
+                }
             }
 
             return PlayerNavigationArgs(
@@ -105,6 +120,8 @@ internal data class PlayerNavigationArgs(
                 rememberedAudioName = decodedOrNull("rememberedAudioName"),
                 launchStartedAtMs = savedStateHandle.get<String>("launchStartedAtMs")?.toLongOrNull(),
                 profileId = savedStateHandle.get<String>("profileId")?.toIntOrNull(),
+                drmType = decodedOrNull("drmType"),
+                drmKey = safeDrmKeyOrNull("drmKey"),
                 audioDelayMs = savedStateHandle.get<String>("audioDelayMs")?.toIntOrNull(),
                 audioDelayLanguage = decodedOrNull("audioDelayLanguage"),
                 fromLinkCache = savedStateHandle.get<String>("fromLinkCache")?.toBooleanStrictOrNull() == true,

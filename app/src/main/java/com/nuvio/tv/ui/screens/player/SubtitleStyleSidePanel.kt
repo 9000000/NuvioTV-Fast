@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import kotlin.math.roundToInt
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -175,6 +176,37 @@ internal fun SubtitleStyleSidePanel(
                     }
                 }
                 SubtitleStyleSection(
+                    title = stringResource(R.string.subtitle_style_font),
+                    modifier = Modifier
+                        .width(StyleCardWidth)
+                        .height(StyleCardHeight)
+                ) {
+                    val fonts = rememberSubtitleFonts()
+                    val fontIds = subtitleFontIds(fonts)
+                    val currentFontIndex = fontIds.indexOf(subtitleStyle.fontId).coerceAtLeast(0)
+                    val currentFontLabel = subtitleFontLabel(subtitleStyle.fontId, fonts)
+                    SubtitleStyleSettingRow {
+                        SubtitleStyleStepperButton(
+                            icon = Icons.Default.Remove,
+                            onClick = {
+                                val prevIndex = if (currentFontIndex > 0) currentFontIndex - 1 else fontIds.size - 1
+                                onEvent(PlayerEvent.OnSetSubtitleFont(fontIds[prevIndex]))
+                            }
+                        )
+                        SubtitleStyleValueDisplay(
+                            text = currentFontLabel,
+                            modifier = Modifier.widthIn(min = 90.dp, max = 150.dp)
+                        )
+                        SubtitleStyleStepperButton(
+                            icon = Icons.Default.Add,
+                            onClick = {
+                                val nextIndex = if (currentFontIndex < fontIds.size - 1) currentFontIndex + 1 else 0
+                                onEvent(PlayerEvent.OnSetSubtitleFont(fontIds[nextIndex]))
+                            }
+                        )
+                    }
+                }
+                SubtitleStyleSection(
                     title = stringResource(R.string.subtitle_style_bold),
                     modifier = Modifier
                         .width(StyleCardWidth)
@@ -275,7 +307,7 @@ internal fun SubtitleStyleSidePanel(
                     centerContent = false,
                     modifier = Modifier
                         .width(StyleCardWidth)
-                        .height(StyleCardHeight)
+                        .height(if (subtitleStyle.outlineEnabled) 140.dp else StyleCardHeight)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
@@ -286,22 +318,45 @@ internal fun SubtitleStyleSidePanel(
                                 isEnabled = subtitleStyle.outlineEnabled,
                                 onClick = { dispatchStyleEvent(PlayerEvent.OnSetSubtitleOutlineEnabled(!subtitleStyle.outlineEnabled)) }
                             )
-                            Text(
-                                text = stringResource(R.string.subtitle_style_color),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.7f)
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)) {
-                            SubtitleOutlineColorPresets.forEach { color ->
-                                SubtitleStyleColorChip(
-                                    color = color.copy(alpha = if (subtitleStyle.outlineEnabled) 1f else 0.35f),
-                                    isSelected = subtitleStyle.outlineColor == color.toArgb(),
-                                    onClick = {
-                                        if (!subtitleStyle.outlineEnabled) {
-                                            dispatchStyleEvent(PlayerEvent.OnSetSubtitleOutlineEnabled(true))
+                            Row(horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)) {
+                                SubtitleOutlineColorPresets.forEach { color ->
+                                    SubtitleStyleColorChip(
+                                        color = color.copy(alpha = if (subtitleStyle.outlineEnabled) 1f else 0.35f),
+                                        isSelected = subtitleStyle.outlineColor == color.toArgb(),
+                                        onClick = {
+                                            if (!subtitleStyle.outlineEnabled) {
+                                                dispatchStyleEvent(PlayerEvent.OnSetSubtitleOutlineEnabled(true))
+                                            }
+                                            dispatchStyleEvent(PlayerEvent.OnSetSubtitleOutlineColor(color.toArgb()))
                                         }
-                                        dispatchStyleEvent(PlayerEvent.OnSetSubtitleOutlineColor(color.toArgb()))
+                                    )
+                                }
+                            }
+                        }
+                        if (subtitleStyle.outlineEnabled) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                SubtitleStyleStepperButton(
+                                    icon = Icons.Default.Remove,
+                                    onClick = {
+                                        dispatchStyleEvent(
+                                            PlayerEvent.OnSetSubtitleOutlineWidth(
+                                                (subtitleStyle.outlineWidth - 1).coerceAtLeast(SubtitleStyleSettings.OUTLINE_WIDTH_MIN)
+                                            )
+                                        )
+                                    }
+                                )
+                                SubtitleStyleValueDisplay(text = subtitleStyle.outlineWidth.toString())
+                                SubtitleStyleStepperButton(
+                                    icon = Icons.Default.Add,
+                                    onClick = {
+                                        dispatchStyleEvent(
+                                            PlayerEvent.OnSetSubtitleOutlineWidth(
+                                                (subtitleStyle.outlineWidth + 1).coerceAtMost(SubtitleStyleSettings.OUTLINE_WIDTH_MAX)
+                                            )
+                                        )
                                     }
                                 )
                             }
@@ -447,13 +502,13 @@ private fun SubtitleStyleStepperButton(
 }
 
 @Composable
-private fun SubtitleStyleValueDisplay(text: String) {
+private fun SubtitleStyleValueDisplay(text: String, modifier: Modifier = Modifier) {
     Box(
-        modifier = Modifier
-            .widthIn(min = 52.dp)
+        modifier = modifier
+            .widthIn(min = 52.dp, max = 130.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(Color.White.copy(alpha = 0.12f))
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .padding(horizontal = 8.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -461,6 +516,7 @@ private fun SubtitleStyleValueDisplay(text: String) {
             style = MaterialTheme.typography.bodySmall,
             color = Color.White,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             softWrap = false
         )
     }

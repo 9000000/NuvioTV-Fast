@@ -115,6 +115,7 @@ internal fun PlayerRuntimeController.showEpisodesPanel() {
             showControls = true,
             showAudioOverlay = false,
             showSubtitleOverlay = false,
+            showTtsOverlay = false,
             showSubtitleStylePanel = false,
             showSubtitleTimingDialog = false,
             showSpeedDialog = false,
@@ -141,6 +142,7 @@ internal fun PlayerRuntimeController.showSourcesPanel() {
             showControls = true,
             showAudioOverlay = false,
             showSubtitleOverlay = false,
+            showTtsOverlay = false,
             showSubtitleStylePanel = false,
             showSubtitleTimingDialog = false,
             showSpeedDialog = false,
@@ -681,7 +683,9 @@ internal fun PlayerRuntimeController.recordDistinctPluginPlay(
     pluginManager.recordPluginProviderPlay(group)
 }
 
-private fun PlayerRuntimeController.applyStreamMetadata(stream: Stream) {
+internal fun PlayerRuntimeController.applyStreamMetadata(stream: Stream) {
+    // [CUSTOM-HOOK: M09-NextEpisode]
+    currentPlayingStream = stream
     currentStreamBingeGroup = stream.behaviorHints?.bingeGroup
     applyStreamAudioDelay(stream.behaviorHints?.audioDelayMs, stream.behaviorHints?.audioDelayLanguage)
     currentVideoHash = stream.behaviorHints?.videoHash
@@ -745,6 +749,7 @@ internal fun PlayerRuntimeController.handleStreamRedirect(requestedUrl: String, 
         currentVideoHash = target.behaviorHints?.videoHash
         currentVideoSize = target.behaviorHints?.videoSize
         currentStreamBingeGroup = target.behaviorHints?.bingeGroup
+        currentPlayingStream = target
         currentAddonName = target.addonName
         currentAddonLogo = target.addonLogo
         currentStreamDescription = target.description
@@ -765,7 +770,7 @@ internal fun PlayerRuntimeController.handleStreamRedirect(requestedUrl: String, 
     }
 }
 
-private fun PlayerRuntimeController.persistSelectedStreamForReuse(
+internal fun PlayerRuntimeController.persistSelectedStreamForReuse(
     stream: Stream,
     url: String,
     headers: Map<String, String>
@@ -905,6 +910,12 @@ internal fun PlayerRuntimeController.switchToSourceStream(
         return
     }
 
+    // [CUSTOM-HOOK: M04-TorrServer]
+    if (isTorrServerStream(stream)) {
+        prepareTorrServerFilePicker(stream, currentSeason, currentEpisode)
+        return
+    }
+
     if (stream.serverTarget != null && stream.getStreamUrl().isNullOrBlank()) {
         debridResolveJob?.cancel()
         _uiState.update { it.copy(isLoadingSourceStreams = true, sourceStreamsError = null) }
@@ -949,7 +960,11 @@ internal fun PlayerRuntimeController.switchToSourceStream(
             if (resolved != null && !resolved.getStreamUrl().isNullOrBlank()) {
                 switchToSourceStream(resolved)
             } else if (resolved != null) {
-                switchToTorrentSourceStream(resolved)
+                if (isTorrServerStream(resolved)) {
+                    prepareTorrServerFilePicker(resolved, currentSeason, currentEpisode)
+                } else {
+                    switchToTorrentSourceStream(resolved)
+                }
             } else {
                 _uiState.update {
                     it.copy(
@@ -994,6 +1009,7 @@ internal fun PlayerRuntimeController.switchToSourceStream(
 
     nextEpisodeAutoPlayJob?.cancel()
     nextEpisodeAutoPlayJob = null
+    cancelNextEpisodePreload()
 
     val resumePositionMs = currentPlaybackPositionMs()?.coerceAtLeast(0L) ?: 0L
     flushPlaybackSnapshotForSwitchOrExit()
@@ -1619,6 +1635,19 @@ internal fun PlayerRuntimeController.switchToEpisodeStream(
         return
     }
 
+    val resolveSeason = forcedTargetVideo?.season ?: _uiState.value.episodeStreamsSeason ?: currentSeason
+    val resolveEpisode = forcedTargetVideo?.episode ?: _uiState.value.episodeStreamsEpisode ?: currentEpisode
+
+    // [CUSTOM-HOOK: M04-TorrServer]
+    if (isTorrServerStream(stream)) {
+        if (isAutoPlay) {
+            autoPlayTorrServerEpisode(stream, resolveSeason, resolveEpisode, forcedTargetVideo)
+        } else {
+            prepareTorrServerFilePicker(stream, resolveSeason, resolveEpisode)
+        }
+        return
+    }
+
     if (stream.serverTarget != null && stream.getStreamUrl().isNullOrBlank()) {
         debridResolveJob?.cancel()
         _uiState.update { it.copy(isLoadingEpisodeStreams = true, episodeStreamsError = null) }
@@ -1657,8 +1686,6 @@ internal fun PlayerRuntimeController.switchToEpisodeStream(
     }
 
     if (stream.isTorrent()) {
-        val resolveSeason = forcedTargetVideo?.season ?: _uiState.value.episodeStreamsSeason ?: currentSeason
-        val resolveEpisode = forcedTargetVideo?.episode ?: _uiState.value.episodeStreamsEpisode ?: currentEpisode
         debridResolveJob?.cancel()
         _uiState.update { it.copy(isLoadingEpisodeStreams = true, episodeStreamsError = null) }
         debridResolveJob = scope.launch {
@@ -1667,7 +1694,15 @@ internal fun PlayerRuntimeController.switchToEpisodeStream(
             if (resolved != null && !resolved.getStreamUrl().isNullOrBlank()) {
                 switchToEpisodeStream(resolved, forcedTargetVideo, isAutoPlay, continuingSelection = true, autoSelection = autoSelection)
             } else if (resolved != null) {
-                switchToTorrentEpisodeStream(resolved, forcedTargetVideo, isAutoPlay)
+                if (isTorrServerStream(resolved)) {
+                    if (isAutoPlay) {
+                        autoPlayTorrServerEpisode(resolved, resolveSeason, resolveEpisode, forcedTargetVideo)
+                    } else {
+                        prepareTorrServerFilePicker(resolved, resolveSeason, resolveEpisode)
+                    }
+                } else {
+                    switchToTorrentEpisodeStream(resolved, forcedTargetVideo, isAutoPlay)
+                }
             } else {
                 _uiState.update {
                     it.finishEpisodeAutoPlaySearch(showStreamPicker = true).copy(
@@ -1862,10 +1897,10 @@ private fun String.safeStreamTraceHost(): String {
 /**
  * Shared episode stream setup used by both torrent and HTTP episode switching.
  */
-private fun PlayerRuntimeController.switchToEpisodeStreamCommon(
+internal fun PlayerRuntimeController.switchToEpisodeStreamCommon(
     stream: Stream,
     forcedTargetVideo: Video? = null,
-    showSourceIndicator: Boolean
+    showSourceIndicator: Boolean = true
 ) {
     episodeStreamsScope?.cancel()
     episodeStreamsScope = null
@@ -1968,6 +2003,7 @@ internal fun PlayerRuntimeController.showEpisodeStreamPicker(video: Video, force
             showControls = true,
             showAudioOverlay = false,
             showSubtitleOverlay = false,
+            showTtsOverlay = false,
             showSubtitleStylePanel = false,
             showSubtitleTimingDialog = false,
             showSpeedDialog = false,
@@ -2033,6 +2069,9 @@ internal suspend fun PlayerRuntimeController.resolveDirectDebridStreamIfNeeded(
  * [playNextEpisode] call hits the cache and plays instantly.
  */
 internal fun PlayerRuntimeController.preloadNextEpisodeSources() {
+    // [CUSTOM-HOOK: M09-NextEpisode] Delegated to isolated NextEpisodeMatcher controller
+    fastPreloadNextEpisodeSources()
+    return
     if (nextEpisodePreloadTriggered) return
     val nextVideo = nextEpisodeVideo ?: return
     val type = contentType ?: return
@@ -2060,12 +2099,18 @@ internal fun PlayerRuntimeController.preloadNextEpisodeSources() {
 }
 
 internal fun PlayerRuntimeController.cancelNextEpisodePreload() {
+    // [CUSTOM-HOOK: M09-NextEpisode]
+    fastCancelNextEpisodePreload()
+    return
     nextEpisodePreloadJob?.cancel()
     nextEpisodePreloadJob = null
     nextEpisodePreloadTriggered = false
 }
 
 internal fun PlayerRuntimeController.playNextEpisode(userInitiated: Boolean = false) {
+    // [CUSTOM-HOOK: M09-NextEpisode]
+    fastPlayNextEpisode(userInitiated = userInitiated)
+    return
     if (isPartyControlLocked) {
         if (userInitiated) partyBlocksControl()
         return

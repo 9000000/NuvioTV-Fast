@@ -311,8 +311,8 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
             val chaptersJustEnabled = !currentState.chaptersEnabled && settings.exoChaptersEnabled
             val wasRememberingAudioDelayPerDevice = rememberAudioDelayPerDeviceEnabled
             rememberAudioDelayPerDeviceEnabled = settings.rememberAudioDelayPerDevice
-            // A ClearKey HLS stream plays on ExoPlayer whatever the setting: see initializePlayer.
-            val resolvedInternalPlayerEngine = if (clearKeysNeedExoPlayer) {
+            // [CUSTOM-HOOK: livetv-drm] Live TV DRM and ClearKey HLS streams play on ExoPlayer whatever the setting.
+            val resolvedInternalPlayerEngine = if (drmNeedsExoPlayer) {
                 InternalPlayerEngine.EXOPLAYER
             } else {
                 runtimeInternalPlayerEngineOverride ?: resolvedAutoPlayerEngine ?: settings.internalPlayerEngine
@@ -376,6 +376,9 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
                     frameRateMatchingMode = settings.frameRateMatchingMode,
                     tunnelingEnabled = settings.effectiveTunnelingEnabled &&
                             !tunnelingBlockedByUsbAudio &&
+                            !isSafeAudioModeActiveForCurrentPlayback &&
+                            !isTtsAudioRouteOverrideActive() &&
+                            !tunnelingDisabledStreamUrls.contains(currentStreamUrl) &&
                             resolvedInternalPlayerEngine != InternalPlayerEngine.MVP_PLAYER,
                     persistAudioAmplification = settings.persistAudioAmplification,
                     audioAmplificationDb = resolvedAudioAmplificationDb,
@@ -401,6 +404,15 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
             }
             if (settings.nightMode != currentState.nightMode) {
                 applyNightMode(settings.nightMode)
+            }
+            // [CUSTOM-HOOK: tts]
+            if (!isUsingMpvEngine()) {
+                _exoPlayer?.let { player ->
+                    val desiredSkipSilence = settings.skipSilence && !_uiState.value.ttsConfig.enabled
+                    if (player.skipSilenceEnabled != desiredSkipSilence) {
+                        player.skipSilenceEnabled = desiredSkipSilence
+                    }
+                }
             }
 
             if (settings.rememberAudioDelayPerDevice && !wasRememberingAudioDelayPerDevice) {
@@ -756,10 +768,13 @@ internal fun PlayerRuntimeController.tryApplyPendingResumeProgress(player: Playe
     }
 
     if (target > 0L) {
+        subtitleCueTracker.reset()
+        subtitleTtsCoordinator.clearBufferedCue()
         player.seekTo(target)
     }
     _uiState.update { it.copy(pendingSeekPosition = null) }
     pendingResumeProgress = null
+    syncTtsPlaybackActive()
 }
 
 internal fun PlayerRuntimeController.resolvePendingInitialResumePosition(): Long {
@@ -990,6 +1005,7 @@ internal fun PlayerRuntimeController.handleVc1PlaybackFailure(errorMessage: Stri
     if (returnToFeatureAfterExtraFailure(displayMessage)) return
     if (tryNextStream(displayMessage)) return
     cancelFirstFrameWatchdog()
+    cancelTunnelAvSyncWatchdog()
     cancelStallWatchdog()
     cancelStableProgressReset()
     errorRetryJob?.cancel()
@@ -1001,7 +1017,7 @@ internal fun PlayerRuntimeController.handleVc1PlaybackFailure(errorMessage: Stri
     _uiState.update {
         it.copy(
             error = displayMessage,
-            showSwitchToMpvErrorAction = !clearKeysNeedExoPlayer,
+            showSwitchToMpvErrorAction = !drmNeedsExoPlayer,
             isPlaying = false,
             showControls = false,
             isBuffering = false,
@@ -1020,6 +1036,7 @@ internal fun PlayerRuntimeController.scheduleDeferredPlayerReinitialize(
     clearResumeProgress: Boolean = false
 ) {
     cancelFirstFrameWatchdog()
+    cancelTunnelAvSyncWatchdog()
     cancelStallWatchdog()
     if (clearResumeProgress) {
         pendingResumeProgress = null

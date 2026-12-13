@@ -164,9 +164,9 @@ internal fun PlayerRuntimeController.buildPlaybackIssueLoadingInput(reportReason
         addonSubtitlesCount = state.addonSubtitles.size,
         isLoadingSourceStreams = state.isLoadingSourceStreams,
         isLoadingEpisodeStreams = state.isLoadingEpisodeStreams,
-        torrentDownloadSpeed = state.torrentDownloadSpeed,
-        torrentPeers = state.torrentPeers,
-        torrentSeeds = state.torrentSeeds,
+        torrentDownloadSpeed = _streamingStats.value.torrentDownloadSpeed,
+        torrentPeers = _streamingStats.value.torrentPeers,
+        torrentSeeds = _streamingStats.value.torrentSeeds,
         rawEventLines = loadingDiagnosticRawEventLines.toList(),
         events = loadingDiagnosticEvents.map {
             PlaybackIssueLoadingEventInput(

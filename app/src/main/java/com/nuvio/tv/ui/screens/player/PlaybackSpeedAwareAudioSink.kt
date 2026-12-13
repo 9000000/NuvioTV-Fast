@@ -39,6 +39,12 @@ internal class PlaybackSpeedAwareAudioSink(
     @Volatile
     private var listener: AudioSink.Listener? = null
 
+    val isStartedWithForcedPcm: Boolean
+        get() = startedWithForcedPcm
+
+    val currentPlaybackSpeed: Float
+        get() = playbackSpeed
+
     fun setInitialPlaybackSpeed(speed: Float) {
         playbackSpeed = normalizeSpeed(speed)
         markPcmFallbackIfNeeded(currentInputFormat, playbackSpeed)
@@ -81,8 +87,12 @@ internal class PlaybackSpeedAwareAudioSink(
         playbackSpeed = normalizeSpeed(playbackParameters.speed)
         var shouldNotify = markPcmFallbackIfNeeded(currentInputFormat, playbackSpeed)
         // Going above 1x latches forcePcm for the session. Clear it when back at 1.0x
-        // so passthrough can recover (unless recovery built us with forcePcm).
-        if (playbackSpeed == 1f && forcePcmForCurrentSession && !startedWithForcedPcm) {
+        // so passthrough can recover (unless recovery or Bluetooth requires PCM).
+        if (playbackSpeed == 1f &&
+            forcePcmForCurrentSession &&
+            !startedWithForcedPcm &&
+            !bluetoothForcePcm
+        ) {
             forcePcmForCurrentSession = false
             shouldNotify = true
         }
@@ -147,35 +157,39 @@ internal class PlaybackSpeedAwareAudioSink(
         return speed.takeIf { it > 0f } ?: 1f
     }
 
-    /**
-     * Formats that devices may try to play via passthrough/offload and that Bluetooth cannot carry.
-     * Matches Media3 surround encodings that need decode-to-PCM on A2DP/LE Audio.
-     */
-    private fun isEncodedPassthroughCandidate(format: Format): Boolean {
-        val mimeType = format.sampleMimeType
-        if (mimeType != null && (
-                mimeType == MimeTypes.AUDIO_E_AC3 ||
-                    mimeType == MimeTypes.AUDIO_E_AC3_JOC ||
-                    mimeType == MimeTypes.AUDIO_AC3 ||
-                    mimeType == MimeTypes.AUDIO_AC4 ||
-                    mimeType == MimeTypes.AUDIO_TRUEHD ||
-                    mimeType == MimeTypes.AUDIO_DTS ||
-                    mimeType == MimeTypes.AUDIO_DTS_HD ||
-                    mimeType == MimeTypes.AUDIO_DTS_EXPRESS ||
-                    mimeType.startsWith("audio/vnd.dts")
-                )
-        ) {
-            return true
+    companion object {
+        const val TUNNEL_AUDIO_CLASS_PCM = "pcm"
+
+        /**
+         * Formats that devices may try to play via passthrough/offload and that Bluetooth cannot carry.
+         * Matches Media3 surround encodings that need decode-to-PCM on A2DP/LE Audio.
+         */
+        fun isEncodedPassthroughCandidate(format: Format): Boolean {
+            val mimeType = format.sampleMimeType
+            if (mimeType != null && (
+                    mimeType == MimeTypes.AUDIO_E_AC3 ||
+                        mimeType == MimeTypes.AUDIO_E_AC3_JOC ||
+                        mimeType == MimeTypes.AUDIO_AC3 ||
+                        mimeType == MimeTypes.AUDIO_AC4 ||
+                        mimeType == MimeTypes.AUDIO_TRUEHD ||
+                        mimeType == MimeTypes.AUDIO_DTS ||
+                        mimeType == MimeTypes.AUDIO_DTS_HD ||
+                        mimeType == MimeTypes.AUDIO_DTS_EXPRESS ||
+                        mimeType.startsWith("audio/vnd.dts")
+                    )
+            ) {
+                return true
+            }
+            val codecs = format.codecs
+            if (codecs != null) {
+                return codecs.contains("ac-3", ignoreCase = true) ||
+                    codecs.contains("ac-4", ignoreCase = true) ||
+                    codecs.contains("ec-3", ignoreCase = true) ||
+                    codecs.contains("dts", ignoreCase = true) ||
+                    codecs.contains("truehd", ignoreCase = true) ||
+                    codecs.contains("dtshd", ignoreCase = true)
+            }
+            return false
         }
-        val codecs = format.codecs
-        if (codecs != null) {
-            return codecs.contains("ac-3", ignoreCase = true) ||
-                codecs.contains("ac-4", ignoreCase = true) ||
-                codecs.contains("ec-3", ignoreCase = true) ||
-                codecs.contains("dts", ignoreCase = true) ||
-                codecs.contains("truehd", ignoreCase = true) ||
-                codecs.contains("dtshd", ignoreCase = true)
-        }
-        return false
     }
 }

@@ -234,6 +234,7 @@ private fun SubtitleAppearanceControls(
                 item(key = "outline_width") {
                     SliderSettingsItem(
                         title = stringResource(R.string.sub_outline_width),
+                        subtitle = stringResource(R.string.sub_outline_width_sub),
                         value = style.outlineWidth,
                         valueText = style.outlineWidth.toString(),
                         minValue = SubtitleStyleSettings.OUTLINE_WIDTH_MIN,

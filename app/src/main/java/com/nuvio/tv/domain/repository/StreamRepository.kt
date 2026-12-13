@@ -5,6 +5,12 @@ import com.nuvio.tv.domain.model.Addon
 import com.nuvio.tv.domain.model.AddonStreams
 import com.nuvio.tv.domain.model.Stream
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+data class StreamSearchProgress(
+    val result: NetworkResult<List<AddonStreams>>,
+    val settledAddonNames: Set<String> = emptySet()
+)
 
 interface StreamRepository {
     /** Suspends local plugin work while playback owns the device, then resumes the same search. */
@@ -31,6 +37,34 @@ interface StreamRepository {
         continuePluginOnly: Boolean = false,
         contentId: String? = null
     ): Flow<NetworkResult<List<AddonStreams>>>
+
+    /**
+     * Same shared search session as [getStreamsFromAllAddons], but also reports which add-ons
+     * have already settled (including empty/failed responses) so callers such as next-episode
+     * auto-play do not wait for a timeout after the target add-on has already finished.
+     */
+    fun getStreamsWithProgressFromAllAddons(
+        type: String,
+        videoId: String,
+        season: Int? = null,
+        episode: Int? = null,
+        forceRefresh: Boolean = false,
+        priorityBingeGroup: String? = null,
+        preferredPluginOnly: Boolean = false,
+        continuePluginOnly: Boolean = false,
+        contentId: String? = null,
+        priorityAddonName: String? = null
+    ): Flow<StreamSearchProgress> = getStreamsFromAllAddons(
+        type = type,
+        videoId = videoId,
+        season = season,
+        episode = episode,
+        forceRefresh = forceRefresh,
+        priorityBingeGroup = priorityBingeGroup,
+        preferredPluginOnly = preferredPluginOnly,
+        continuePluginOnly = continuePluginOnly,
+        contentId = contentId
+    ).map { StreamSearchProgress(result = it) }
 
     /**
      * Returns streams a recent search already holds for this video, including a plugin

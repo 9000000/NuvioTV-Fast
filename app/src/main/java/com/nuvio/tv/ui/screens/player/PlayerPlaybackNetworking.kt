@@ -286,25 +286,61 @@ internal object PlayerPlaybackNetworking {
         if (useLongReadTimeout) {
             builder.readTimeout(LOOPBACK_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         }
-        val proxyHeaders = defaultHeaders.filterKeys { key ->
-            !key.equals("Range", ignoreCase = true)
+        // [CUSTOM-HOOK: M08-Redirects] Preserve headers across cross-host redirects & sanitize R2/S3 presigned URLs
+        val authValue = defaultHeaders.entries.firstOrNull { it.key.equals("Authorization", ignoreCase = true) }?.value
+        val refererValue = defaultHeaders.entries.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
+        val userAgentValue = defaultHeaders.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
+        val originValue = defaultHeaders.entries.firstOrNull { it.key.equals("Origin", ignoreCase = true) }?.value
+        val customHeaders = defaultHeaders.filterKeys { key ->
+            !key.equals("Authorization", ignoreCase = true) &&
+                !key.equals("Referer", ignoreCase = true) &&
+                !key.equals("User-Agent", ignoreCase = true) &&
+                !key.equals("Origin", ignoreCase = true) &&
+                !key.equals("Range", ignoreCase = true) &&
+                !key.equals("Host", ignoreCase = true)
         }
-        if (proxyHeaders.isNotEmpty()) {
+        if (authValue != null || refererValue != null || userAgentValue != null || originValue != null || customHeaders.isNotEmpty()) {
             builder.addNetworkInterceptor { chain ->
                 val request = chain.request()
-                val next = request.newBuilder()
+                val isPresigned = PlayerStreamUrlPolicy.isPresignedOrR2Url(request.url.toString())
                 val usingFallbackUa = request.tag(FallbackUserAgentTag::class.java) != null
-                for ((key, value) in proxyHeaders) {
-                    if (usingFallbackUa && key.equals("User-Agent", ignoreCase = true)) continue
-                    next.header(key, value)
+                var modified = false
+                val reqBuilder = request.newBuilder()
+
+                if (isPresigned) {
+                    if (request.header("Authorization") != null) {
+                        reqBuilder.removeHeader("Authorization")
+                        modified = true
+                    }
+                } else if (authValue != null && request.header("Authorization") == null) {
+                    reqBuilder.header("Authorization", authValue)
+                    modified = true
                 }
-                chain.proceed(next.build())
+                if (refererValue != null && request.header("Referer") == null) {
+                    reqBuilder.header("Referer", refererValue)
+                    modified = true
+                }
+                if (!usingFallbackUa && userAgentValue != null && request.header("User-Agent") == null) {
+                    reqBuilder.header("User-Agent", userAgentValue)
+                    modified = true
+                }
+                if (originValue != null && request.header("Origin") == null) {
+                    reqBuilder.header("Origin", originValue)
+                    modified = true
+                }
+                customHeaders.forEach { (k, v) ->
+                    if (request.header(k) == null) {
+                        reqBuilder.header(k, v)
+                        modified = true
+                    }
+                }
+                chain.proceed(if (modified) reqBuilder.build() else request)
             }
         }
         val http1Client = builder
             .let { NuvioExoPlayerPerformanceHelper.applyNetworkOptimizations(it) }
             .build()
-        if (proxyHeaders.isEmpty()) return http1Client
+        if (defaultHeaders.isEmpty()) return http1Client
 
         return withHttp2On403Fallback(http1Client)
     }
@@ -312,6 +348,7 @@ internal object PlayerPlaybackNetworking {
     @UnstableApi
     fun createHttpDataSourceFactory(
         defaultHeaders: Map<String, String> = emptyMap(),
+        streamUrl: String = "",
         useLongReadTimeout: Boolean = false
     ): DataSource.Factory {
         val requestHeaders = defaultHeaders.mapNotNull { (rawKey, rawValue) ->
@@ -323,10 +360,12 @@ internal object PlayerPlaybackNetworking {
                 key to value
             }
         }.toMap()
-        val client = createHttpClient(requestHeaders, useLongReadTimeout)
+        // [CUSTOM-HOOK: M03-LiveTv] Merge IPTV headers automatically when needed
+        val effectiveHeaders = IptvHeaderProvider.mergeWithDefaults(streamUrl, requestHeaders)
+        val client = createHttpClient(effectiveHeaders, useLongReadTimeout)
         val httpFactory = OkHttpDataSource.Factory(client).apply {
-            setDefaultRequestProperties(requestHeaders)
-            if (requestHeaders.none { it.key.equals("User-Agent", ignoreCase = true) }) {
+            setDefaultRequestProperties(effectiveHeaders)
+            if (effectiveHeaders.none { it.key.equals("User-Agent", ignoreCase = true) }) {
                 setUserAgent(PlayerMediaSourceFactory.DEFAULT_USER_AGENT)
             }
         }
@@ -336,9 +375,11 @@ internal object PlayerPlaybackNetworking {
     @UnstableApi
     fun createDataSourceFactory(
         context: android.content.Context,
-        defaultHeaders: Map<String, String> = emptyMap()
+        defaultHeaders: Map<String, String> = emptyMap(),
+        streamUrl: String = "",
+        useLongReadTimeout: Boolean = false
     ): DataSource.Factory {
-        return DefaultDataSource.Factory(context, createHttpDataSourceFactory(defaultHeaders))
+        return DefaultDataSource.Factory(context, createHttpDataSourceFactory(defaultHeaders, streamUrl, useLongReadTimeout))
     }
 
     fun openConnection(
@@ -349,13 +390,14 @@ internal object PlayerPlaybackNetworking {
         readTimeoutMs: Int,
         range: String? = null
     ): HttpURLConnection {
+        val effectiveHeaders = IptvHeaderProvider.mergeWithDefaults(url, headers)
         return (URL(url).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true
             connectTimeout = connectTimeoutMs
             readTimeout = readTimeoutMs
             requestMethod = method
-            setRequestProperty("User-Agent", headers["User-Agent"] ?: PlayerMediaSourceFactory.DEFAULT_USER_AGENT)
-            headers.forEach { (key, value) ->
+            setRequestProperty("User-Agent", effectiveHeaders["User-Agent"] ?: PlayerMediaSourceFactory.DEFAULT_USER_AGENT)
+            effectiveHeaders.forEach { (key, value) ->
                 if (key.equals("Range", ignoreCase = true)) return@forEach
                 if (key.equals("User-Agent", ignoreCase = true)) return@forEach
                 setRequestProperty(key, value)
@@ -363,4 +405,11 @@ internal object PlayerPlaybackNetworking {
             range?.let { setRequestProperty("Range", it) }
         }
     }
+
+    // [CUSTOM-HOOK: M08-Prewarm] Guard prewarm reuse against mutable extension cookies
+    internal fun canReusePrewarmFor(url: String, resolvedUrl: String = url): Boolean =
+        listOf(url, resolvedUrl).all { value ->
+            val parsed = value.toHttpUrlOrNull()
+            parsed != null && com.nuvio.tv.NuvioApplication.extensionCookieJar.loadForRequest(parsed).isEmpty()
+        }
 }

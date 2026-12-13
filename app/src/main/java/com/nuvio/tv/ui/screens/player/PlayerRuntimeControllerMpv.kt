@@ -25,6 +25,7 @@ internal fun PlayerRuntimeController.attachMpvView(view: NuvioMpvSurfaceView?) {
         performPendingMpvHardRestartIfNeeded(view)
         view.applyHi10pGnextSoftwareFallback(shouldUseMpvHi10pGnextSoftwareFallback())
         view.applyHardwareDecodeMode(mpvHardwareDecodeModeSetting)
+        view.setTtsHideSubtitles(_uiState.value.shouldHideVisualSubtitles)
         registerMpvEventRelay(view)
         view.applyClearKeys(currentClearKeys)
         val effectiveHeaders = PlayerPlaybackNetworking.resolvePlaybackHeadersForUrl(currentStreamUrl, currentHeaders)
@@ -40,7 +41,15 @@ internal fun PlayerRuntimeController.attachMpvView(view: NuvioMpvSurfaceView?) {
         )
         view.applySubtitleStyle(_uiState.value.effectiveSubtitleStyle, _uiState.value.effectiveAssSubtitleStyle)
         view.setSubtitleDelayMs(mpvSubtitleDelayMs(_uiState.value.subtitleDelayMs))
-        view.applyBluetoothAudioRoute(currentAudioOutputRoute?.isBluetooth == true)
+        view.applyStereoPcmOverride(
+            forceStereo = TtsAudioStereoPolicy.shouldForceStereoPcmForMpv(
+                isBluetooth = currentAudioOutputRoute?.isBluetooth == true,
+                ttsEnabled = _uiState.value.ttsConfig.enabled,
+                ttsAutoStereoDownmix = _uiState.value.ttsConfig.autoStereoDownmix,
+                ttsSurroundAc3MixEnabled = _uiState.value.ttsConfig.surroundAc3MixEnabled
+            ),
+            reloadOutput = false
+        )
         view.setAudioDelayMs(_uiState.value.audioDelayMs)
         view.applyAspectMode(_uiState.value.aspectMode)
         view.setPaused(isInBackground || userPausedManually)
@@ -133,6 +142,7 @@ internal fun PlayerRuntimeController.initializeMpvPlayer(
         performPendingMpvHardRestartIfNeeded(view)
         view.applyHi10pGnextSoftwareFallback(shouldUseMpvHi10pGnextSoftwareFallback())
         view.applyHardwareDecodeMode(mpvHardwareDecodeModeSetting)
+        view.setTtsHideSubtitles(_uiState.value.shouldHideVisualSubtitles)
         registerMpvEventRelay(view)
         val initialResumePosition = resolvePendingInitialResumePosition()
             .takeIf { it > 0L }
@@ -161,7 +171,15 @@ internal fun PlayerRuntimeController.initializeMpvPlayer(
         )
         view.applySubtitleStyle(_uiState.value.effectiveSubtitleStyle, _uiState.value.effectiveAssSubtitleStyle)
         view.setSubtitleDelayMs(mpvSubtitleDelayMs(_uiState.value.subtitleDelayMs))
-        view.applyBluetoothAudioRoute(currentAudioOutputRoute?.isBluetooth == true)
+        view.applyStereoPcmOverride(
+            forceStereo = TtsAudioStereoPolicy.shouldForceStereoPcmForMpv(
+                isBluetooth = currentAudioOutputRoute?.isBluetooth == true,
+                ttsEnabled = _uiState.value.ttsConfig.enabled,
+                ttsAutoStereoDownmix = _uiState.value.ttsConfig.autoStereoDownmix,
+                ttsSurroundAc3MixEnabled = _uiState.value.ttsConfig.surroundAc3MixEnabled
+            ),
+            reloadOutput = false
+        )
         view.setAudioDelayMs(_uiState.value.audioDelayMs)
         view.applyAspectMode(_uiState.value.aspectMode)
         view.setPaused(isInBackground || userPausedManually)
@@ -247,6 +265,7 @@ internal fun PlayerRuntimeController.pauseForLifecycle() {
     }
     // Mark we're in background so onPlayerError can defer recovery to onResume.
     isInBackground = true
+    syncTtsPlaybackActive()
 
     // Release the session while backgrounded so Bluetooth controls cannot resume playback.
     releaseMediaSession()
@@ -325,6 +344,7 @@ internal fun PlayerRuntimeController.resumeForLifecycle() {
 
     if (isUsingMpvEngine()) {
         installMpvMediaSession()
+        syncTtsPlaybackActive()
         return
     }
 
@@ -337,6 +357,7 @@ internal fun PlayerRuntimeController.resumeForLifecycle() {
         if (currentMediaSession == null) runCatching { installExoMediaSession(player) }
             .onFailure { it.printStackTrace() }
     }
+    syncTtsPlaybackActive()
 }
 
 /** Makes the next progress tick re-read the mpv track list. Safe to call from any thread. */
@@ -590,6 +611,7 @@ internal fun PlayerRuntimeController.applyPendingMpvSeekIfNeeded(
         if (state.pendingSeekPosition != null || savedResume != null) {
             _uiState.update { it.copy(pendingSeekPosition = null) }
             pendingResumeProgress = null
+            syncTtsPlaybackActive()
         }
         return
     }
@@ -597,6 +619,8 @@ internal fun PlayerRuntimeController.applyPendingMpvSeekIfNeeded(
     val canSeekNow = durationMs > 0L || currentPositionMs > 0L || hasRenderedFirstFrame
     if (!canSeekNow) return
 
+    subtitleCueTracker.reset()
+    subtitleTtsCoordinator.clearBufferedCue()
     view.seekToMs(target)
     view.setSubtitleDelayMs(mpvSubtitleDelayMs(state.subtitleDelayMs))
     view.setAudioDelayMs(state.audioDelayMs)
@@ -654,6 +678,8 @@ internal fun PlayerRuntimeController.seekPlaybackTo(
     seekParameters: SeekParameters = SeekParameters.CLOSEST_SYNC,
     exact: Boolean = false
 ) {
+    subtitleCueTracker.reset()
+    subtitleTtsCoordinator.onSeek()
     if (isUsingMpvEngine()) {
         mpvView?.let { view ->
             if (exact) view.seekToMsExact(positionMs) else view.seekToMs(positionMs)
@@ -702,10 +728,12 @@ internal fun PlayerRuntimeController.setPlaybackPaused(paused: Boolean) {
         mpvView?.setPaused(paused)
         _uiState.update { it.copy(isPlaying = !paused) }
         refreshMpvMediaSession()
+        syncTtsPlaybackActive()
     } else {
         _exoPlayer?.let { player ->
             if (paused) player.pause() else player.play()
         }
+        syncTtsPlaybackActive()
     }
 }
 

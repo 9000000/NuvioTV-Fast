@@ -5,6 +5,7 @@ import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection
 import androidx.media3.exoplayer.upstream.Allocator
@@ -29,7 +30,7 @@ class BitrateAwareLoadControl(
     backBufferDurationMs: Int,
     retainBackBufferFromKeyframe: Boolean,
     /** Memory ceiling in bytes. */
-    private val budgetBytes: Long,
+    budgetBytes: Long,
     allocator: DefaultAllocator = DefaultAllocator(/* trimOnReset= */ true, C.DEFAULT_BUFFER_SEGMENT_SIZE, 64)
 ) : DefaultLoadControl(
     allocator,
@@ -41,7 +42,10 @@ class BitrateAwareLoadControl(
     prioritizeTimeOverSizeThresholds,
     backBufferDurationMs,
     retainBackBufferFromKeyframe
-) {
+), BufferBudgetControl {
+
+    // [CUSTOM-HOOK: M08-BufferBudget] Keep BufferBudgetControl + 1600MB ceiling (Decision 2A: no ReadAheadReserve)
+    override val bufferAllocator: DefaultAllocator = allocator
 
     // Effective back buffer (µs) when >= 0, else the constructed value.
     @Volatile
@@ -75,7 +79,7 @@ class BitrateAwareLoadControl(
      * first frame (after `onTracksSelected`) take effect immediately.
      */
     fun setBudgetBytesOverride(bytes: Long, player: ExoPlayer? = null) {
-        budgetBytesOverride = if (bytes < 0L) -1L else bytes
+        budgetBytesOverride = if (bytes < 0L) -1L else bytes.coerceAtMost(MAX_BUDGET_BYTES)
         val looper = runCatching { player?.playbackLooper }.getOrNull()
         if (looper != null && looper.thread.isAlive && Thread.currentThread() !== looper.thread) {
             Handler(looper).post { applyBudgetToActiveLoadingStates() }
@@ -89,6 +93,8 @@ class BitrateAwareLoadControl(
         return if (override >= 0L) override else super.getBackBufferDurationUs(playerId)
     }
 
+    private val budgetBytes: Long = budgetBytes.coerceAtMost(MAX_BUDGET_BYTES)
+
     override fun calculateTargetBufferBytes(
         trackSelectionArray: Array<out ExoTrackSelection?>
     ): Int {
@@ -99,9 +105,43 @@ class BitrateAwareLoadControl(
     }
 
     private fun currentTargetBufferBytes(): Int {
-        val effectiveBudget = if (budgetBytesOverride >= 0L) budgetBytesOverride else budgetBytes
-        return effectiveBudget.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        return effectiveBudgetBytes().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
+
+    @Volatile
+    private var pressureCapBytes: Long = -1L
+
+    override val uncappedBudgetBytes: Long
+        get() = if (budgetBytesOverride >= 0L) budgetBytesOverride else budgetBytes
+
+    override fun setPressureCapBytes(bytes: Long) {
+        pressureCapBytes = if (bytes < 0L) -1L else bytes
+    }
+
+    override fun allocatorTargetBytes(): Int =
+        effectiveBudgetBytes().coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+
+    private fun effectiveBudgetBytes(): Long {
+        val cap = pressureCapBytes
+        val budget = uncappedBudgetBytes
+        return if (cap >= 0L) minOf(budget, cap) else budget
+    }
+
+    private val minAheadUs: Long = maxOf(bufferForPlaybackMs, bufferForPlaybackAfterRebufferMs) * 1000L
+
+    internal fun ceilingBytes(): Long {
+        val budget = effectiveBudgetBytes()
+        return budget + budget / 4
+    }
+
+    private fun overCeiling(parameters: LoadControl.Parameters): Boolean =
+        parameters.bufferedDurationUs >= minAheadUs && bufferAllocator.totalBytesAllocated >= ceilingBytes()
+
+    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean =
+        if (overCeiling(parameters)) false else super.shouldContinueLoading(parameters)
+
+    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean =
+        super.shouldStartPlayback(parameters) || overCeiling(parameters)
 
     private fun applyBudgetToActiveLoadingStates() {
         runCatching {
@@ -152,5 +192,9 @@ class BitrateAwareLoadControl(
             }
         }
         return null
+    }
+
+    companion object {
+        const val MAX_BUDGET_BYTES: Long = 1600L * 1024L * 1024L
     }
 }

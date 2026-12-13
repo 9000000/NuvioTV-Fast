@@ -13,6 +13,7 @@ import com.nuvio.tv.core.cloud.CloudLibraryPlaybackProgressStore
 import com.nuvio.tv.core.cloud.CloudLibraryRepository
 import com.nuvio.tv.core.party.PartyMedia
 import com.nuvio.tv.core.plugin.PluginManager
+import com.nuvio.tv.core.tts.SubtitleTtsCoordinator
 import com.nuvio.tv.core.player.StreamAutoPlayPolicy
 import com.nuvio.tv.core.tracking.TrackingScrobbleCoordinator
 import com.nuvio.tv.core.torrent.TorrentService
@@ -76,6 +77,9 @@ class PlayerViewModel @Inject constructor(
     private val audioDelayRouteDataStore: AudioDelayRouteDataStore,
     private val torrentService: TorrentService,
     private val torrentSettings: TorrentSettings,
+    // [CUSTOM-HOOK: torrserver]
+    private val torrServerRemoteApi: com.nuvio.tv.core.torrent.TorrServerRemoteApi,
+    private val torrServerAddonConfig: com.nuvio.tv.core.torrent.TorrServerAddonConfig,
     private val tmdbService: TmdbService,
     private val tmdbMetadataService: TmdbMetadataService,
     private val tmdbSettingsDataStore: TmdbSettingsDataStore,
@@ -102,6 +106,10 @@ class PlayerViewModel @Inject constructor(
     private val tvRecommendationManager: com.nuvio.tv.core.recommendations.TvRecommendationManager,
     private val serverPlayback: com.nuvio.tv.data.mediaserver.ServerPlayback,
     private val serverStreams: com.nuvio.tv.data.mediaserver.ServerStreams,
+    // [CUSTOM-HOOK: tts-surround]
+    private val subtitleTtsCoordinator: SubtitleTtsCoordinator,
+    private val ttsSettingsDataStore: com.nuvio.tv.data.local.custom.TtsSettingsDataStore,
+    private val surroundForkDataStore: com.nuvio.tv.data.local.custom.SurroundForkDataStore,
     private val usenetSourceSettings: com.nuvio.tv.core.usenet.UsenetSourceSettings,
     partyRepository: com.nuvio.tv.core.party.PartyRepository,
     profileManager: com.nuvio.tv.core.profile.ProfileManager,
@@ -139,6 +147,8 @@ class PlayerViewModel @Inject constructor(
         audioDelayRouteDataStore = audioDelayRouteDataStore,
         torrentService = torrentService,
         torrentSettings = torrentSettings,
+        torrServerRemoteApi = torrServerRemoteApi,
+        torrServerAddonConfig = torrServerAddonConfig,
         tmdbService = tmdbService,
         tmdbMetadataService = tmdbMetadataService,
         tmdbSettingsDataStore = tmdbSettingsDataStore,
@@ -153,6 +163,9 @@ class PlayerViewModel @Inject constructor(
         tvRecommendationManager = tvRecommendationManager,
         serverPlayback = serverPlayback,
         serverStreams = serverStreams,
+        subtitleTtsCoordinator = subtitleTtsCoordinator,
+        ttsSettingsDataStore = ttsSettingsDataStore,
+        surroundForkDataStore = surroundForkDataStore,
         usenetSourceSettings = usenetSourceSettings,
         party = partyRepository,
         profileId = savedStateHandle.get<String>("profileId")?.toIntOrNull()
@@ -214,6 +227,10 @@ class PlayerViewModel @Inject constructor(
     val playbackTimeline: StateFlow<PlaybackTimelineState>
         get() = controller.playbackTimeline
 
+    // [CUSTOM-HOOK: torrserver]
+    val streamingStats: StateFlow<PlayerStreamingStatsState>
+        get() = controller.streamingStats
+
     val postPlayRecommendationUiState: StateFlow<PostPlayRecommendationUiState>
         get() = postPlayRecommendationController.uiState
 
@@ -228,8 +245,13 @@ class PlayerViewModel @Inject constructor(
 
     fun getCurrentHeaders(): Map<String, String> = controller.getCurrentHeaders()
 
-    internal fun getStreamTypeLabel(): String =
-        streamTypeLabel(controller.currentStreamType(), uiState.value.currentStreamAddonName)
+    internal fun getStreamTypeLabel(): String {
+        val type = controller.currentStreamType()
+        if (type == PlayerStreamType.P2P && uiState.value.isTorrServerStream) {
+            return "${type.label} · TorrServer"
+        }
+        return streamTypeLabel(type, uiState.value.currentStreamAddonName)
+    }
 
     fun getCurrentFileSizeBytes(): Long? = controller.currentVideoSize
 
@@ -305,6 +327,12 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun playerMediaInfo(): PlayerMediaInfo = controller.playerMediaInfo()
+
+    // [CUSTOM-HOOK: playback-stats]
+    fun getStreamInfoSnapshot(): StreamInfoData = controller.buildStreamInfoData()
+
+    internal fun getPlaybackStatsRuntimeSnapshot(): PlaybackStatsRuntimeSnapshot =
+        controller.buildPlaybackStatsRuntimeSnapshot()
 
     fun playerStreamFilename(): String? = controller.currentFilename
 

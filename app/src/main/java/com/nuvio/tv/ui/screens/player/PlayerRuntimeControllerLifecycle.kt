@@ -122,10 +122,24 @@ internal fun PlayerRuntimeController.releasePlayer(
     _loadControl = null
     currentBitrateAwareLoadControl = null
     currentParallelChunkOverheadMb = 0
+    // [CUSTOM-HOOK: surround-tts]
+    subtitleTtsCoordinator.setPcmSink(null)
     ffmpegAudioRenderer = null
     updateAudioControlAvailability()
     playbackSpeedAwareAudioSink = null
+    surroundIecAudioSink = null
+    ttsAudioSink = null
+    audioReselectPendingFor = null
     resetPlaybackTimeline()
+    subtitleCueTracker.reset()
+    preserveTtsSpokenHistoryOnNextInit = !flushPlaybackState
+    ttsSessionToken?.let { token ->
+        subtitleTtsCoordinator.stopSession(
+            token = token,
+            preserveSpokenHistory = !flushPlaybackState,
+        )
+        ttsSessionToken = null
+    }
     isReleasingPlayer = false
 }
 

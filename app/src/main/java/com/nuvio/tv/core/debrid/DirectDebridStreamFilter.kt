@@ -121,9 +121,10 @@ object DirectDebridStreamFilter {
     fun facts(stream: Stream, settings: DebridSettings): StreamFacts =
         streamFacts(stream, effectivePreferences(settings))
 
+    private val defaultPreferences = DebridStreamPreferences()
+
     private fun effectivePreferences(settings: DebridSettings): DebridStreamPreferences {
-        val default = DebridStreamPreferences()
-        if (settings.streamPreferences != default) return settings.streamPreferences
+        if (settings.streamPreferences != defaultPreferences) return settings.streamPreferences
         if (
             settings.streamMaxResults == 0 &&
             settings.streamSortMode == DebridStreamSortMode.DEFAULT &&
@@ -132,12 +133,12 @@ object DirectDebridStreamFilter {
             settings.streamHdrFilter == DebridStreamFeatureFilter.ANY &&
             settings.streamCodecFilter == DebridStreamCodecFilter.ANY
         ) {
-            return default
+            return defaultPreferences
         }
-        var preferences = default.copy(
+        var preferences = defaultPreferences.copy(
             maxResults = settings.streamMaxResults,
             sortCriteria = when (settings.streamSortMode) {
-                DebridStreamSortMode.DEFAULT -> default.sortCriteria
+                DebridStreamSortMode.DEFAULT -> defaultPreferences.sortCriteria
                 DebridStreamSortMode.QUALITY_DESC -> listOf(
                     DebridStreamSortCriterion(DebridStreamSortKey.RESOLUTION, DebridStreamSortDirection.DESC),
                     DebridStreamSortCriterion(DebridStreamSortKey.QUALITY, DebridStreamSortDirection.DESC),

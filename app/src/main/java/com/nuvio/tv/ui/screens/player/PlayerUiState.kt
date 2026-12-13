@@ -1,9 +1,10 @@
 package com.nuvio.tv.ui.screens.player
 
-import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
-import androidx.media3.common.TrackGroup
 import androidx.media3.ui.AspectRatioFrameLayout
+import com.nuvio.tv.core.tts.GoogleTtsAvailability
+import com.nuvio.tv.core.tts.GoogleTtsVoiceInfo
+import com.nuvio.tv.core.tts.SubtitleTtsConfig
 import com.nuvio.tv.core.streams.CompiledStreamBadgeFilter
 import com.nuvio.tv.core.streams.StreamBadgePlacement
 import com.nuvio.tv.data.local.FrameRateMatchingMode
@@ -124,6 +125,13 @@ data class PlayerUiState(
     val nightMode: NightMode = NightMode.OFF,
     val isNightModeAvailable: Boolean = false,
     val showAudioOverlay: Boolean = false,
+    // [CUSTOM-HOOK: tts]
+    val showTtsOverlay: Boolean = false,
+    val ttsConfig: SubtitleTtsConfig = SubtitleTtsConfig(),
+    val ttsAvailability: GoogleTtsAvailability = GoogleTtsAvailability.INITIALIZING,
+    val ttsVoices: List<GoogleTtsVoiceInfo> = emptyList(),
+    val isDirectPassthroughActive: Boolean = false,
+    val isTtsAc3MixActiveNow: Boolean = false,
     val showSubtitleOverlay: Boolean = false,
     val showSubtitleStylePanel: Boolean = false,
     val showSubtitleTimingDialog: Boolean = false,
@@ -193,6 +201,16 @@ data class PlayerUiState(
     val sourceFilteredStreams: List<Stream> = emptyList(),
     val sourceAvailableAddons: List<String> = emptyList(),
     val sourceChips: List<SourceChipItem> = emptyList(),
+    // [CUSTOM-HOOK: torrserver] TorrServer torrent file picker
+    val showTorrentFilePicker: Boolean = false,
+    val torrentFilePickerLoading: Boolean = false,
+    val torrentFilePickerError: String? = null,
+    val torrentFilePickerTitle: String = "",
+    val torrentFilePickerFiles: List<com.nuvio.tv.core.torrent.TorrServerRemoteFile> = emptyList(),
+    val torrentFilePickerPendingStream: Stream? = null,
+    val torrentFilePickerPendingHash: String? = null,
+    val torrentFilePickerTargetSeason: Int? = null,
+    val torrentFilePickerTargetEpisode: Int? = null,
     val showFileSizeBadges: Boolean = true,
     val showAddonLogo: Boolean = true,
     val streamBadgePlacement: StreamBadgePlacement = StreamBadgePlacement.BOTTOM,
@@ -246,18 +264,12 @@ data class PlayerUiState(
     // Stream info overlay
     val showStreamInfoOverlay: Boolean = false,
     val streamInfoData: StreamInfoData? = null,
-    // Torrent streaming state
+    // [CUSTOM-HOOK: playback-stats] Playback stats HUD overlay
+    val showPlaybackStats: Boolean = false,
+    // [CUSTOM-HOOK: torrserver] Torrent streaming state (high-frequency stats live in PlayerStreamingStatsState)
     val isTorrentStream: Boolean = false,
-    val torrentDownloadSpeed: Long = 0L,
-    val torrentUploadSpeed: Long = 0L,
-    val torrentPeers: Int = 0,
-    val torrentSeeds: Int = 0,
-    val torrentBufferProgress: Float = 0f,
-    val torrentTotalProgress: Float = 0f,
+    val isTorrServerStream: Boolean = false,
     val showTorrentStats: Boolean = false,
-    // Torrent mid-playback rebuffering (shown on the buffering spinner, not loading overlay)
-    val torrentBufferingMessage: String? = null,
-    val torrentBufferingProgress: Float = 0f,
     // When true, suppress all torrent stats text (buffer, seeds, peers, speed)
     // from loading overlay, rebuffering indicator, and corner overlay.
     val hideTorrentStats: Boolean = true,
@@ -290,6 +302,10 @@ data class PlayerUiState(
     /** Brightness factor for the player controls and menus drawn over the video (1 = undimmed). */
     val playerControlsBrightness: Float
         get() = subtitleStyle.playerControlsBrightness(isHdrVideo)
+
+    // [CUSTOM-HOOK: tts]
+    val shouldHideVisualSubtitles: Boolean
+        get() = ttsConfig.shouldHideVisualSubtitles
 }
 
 internal fun PlayerUiState.clearFrameRateDetection(): PlayerUiState = copy(
@@ -321,6 +337,21 @@ data class PlaybackTimelineState(
     val isLive: Boolean = false,
     /** Wall-clock time spent playing the current live stream. */
     val watchedDurationMs: Long = 0L
+)
+
+// [CUSTOM-HOOK: torrserver] High-frequency torrent and stream buffering statistics isolated from PlayerUiState.
+data class PlayerStreamingStatsState(
+    val torrentDownloadSpeed: Long = 0L,
+    val torrentUploadSpeed: Long = 0L,
+    val torrentPeers: Int = 0,
+    val torrentSeeds: Int = 0,
+    val torrentBufferProgress: Float = 0f,
+    val torrentTotalProgress: Float = 0f,
+    val streamDownloadSpeed: Long = 0L,
+    val streamLoadedBytes: Long = 0L,
+    val bufferingMessage: String? = null,
+    val torrentBufferingMessage: String? = null,
+    val torrentBufferingProgress: Float = 0f
 )
 
 data class TrackInfo(
@@ -392,6 +423,7 @@ sealed class PlayerEvent {
     data object OnHideSubtitleDelayOverlay : PlayerEvent()
     data class OnAdjustSubtitleDelay(val deltaMs: Int, val showOverlay: Boolean = true) : PlayerEvent()
     data class OnResetSubtitleDelay(val showOverlay: Boolean = true) : PlayerEvent()
+    data object OnRevertAutoSyncSubtitle : PlayerEvent()
     data object OnShowSpeedDialog : PlayerEvent()
     data object OnShowDiscTitles : PlayerEvent()
     data class OnSelectDiscTitle(val name: String) : PlayerEvent()
@@ -412,6 +444,8 @@ sealed class PlayerEvent {
     data object OnReloadSourceStreams : PlayerEvent()
     data class OnSourceAddonFilterSelected(val addonName: String?) : PlayerEvent()
     data class OnSourceStreamSelected(val stream: Stream) : PlayerEvent()
+    data object OnDismissTorrentFilePicker : PlayerEvent()
+    data class OnTorrentFileSelected(val fileId: Int) : PlayerEvent()
     data object OnDismissTransientOverlay : PlayerEvent()
     data object OnRetry : PlayerEvent()
     data object OnReportPlaybackIssue : PlayerEvent()
@@ -433,6 +467,7 @@ sealed class PlayerEvent {
     data class OnSetSubtitleBold(val bold: Boolean) : PlayerEvent()
     data class OnSetSubtitleOutlineEnabled(val enabled: Boolean) : PlayerEvent()
     data class OnSetSubtitleOutlineColor(val color: Int) : PlayerEvent()
+    data class OnSetSubtitleOutlineWidth(val width: Int) : PlayerEvent()
     data class OnSetSubtitleVerticalOffset(val offset: Int) : PlayerEvent()
     data class OnSetSubtitleFont(val fontId: String) : PlayerEvent()
     data class OnSetSubtitleBackgroundColor(val color: Int) : PlayerEvent()
@@ -448,7 +483,29 @@ sealed class PlayerEvent {
     data object OnShowStreamInfo : PlayerEvent()
     data object OnDismissStreamInfo : PlayerEvent()
     data object OnTogglePlayerStatsHud : PlayerEvent()
+    data object OnTogglePlaybackStats : PlayerEvent()
     data object OnToggleTorrentStats : PlayerEvent()
+
+    // [CUSTOM-HOOK: tts] Subtitle TTS events
+    data object OnShowTtsOverlay : PlayerEvent()
+    data object OnDismissTtsOverlay : PlayerEvent()
+    data class OnSetTtsEnabled(val enabled: Boolean) : PlayerEvent()
+    data class OnSetTtsVoiceName(val voiceName: String?) : PlayerEvent()
+    data class OnSetTtsAllowNetworkVoiceFallback(val allowed: Boolean) : PlayerEvent()
+    data class OnSetTtsMovieVolume(val volume: Float) : PlayerEvent()
+    data class OnSetTtsVoiceVolume(val volume: Float) : PlayerEvent()
+    data class OnSetTtsBaseSpeed(val speed: Float) : PlayerEvent()
+    data class OnSetTtsPitch(val pitch: Float) : PlayerEvent()
+    data class OnSetTtsAutoSpeedEnabled(val enabled: Boolean) : PlayerEvent()
+    data class OnSetTtsMaxAutoSpeed(val maxSpeed: Float) : PlayerEvent()
+    data class OnSetTtsWaitForCueCompletion(val waitForCue: Boolean) : PlayerEvent()
+    data class OnSetTtsTransliterateEnglishNames(val enabled: Boolean) : PlayerEvent()
+    data class OnSetTtsHideSubtitlesWhenEnabled(val hideSubtitles: Boolean) : PlayerEvent()
+    data class OnSetTtsAutoStereoDownmix(val enabled: Boolean) : PlayerEvent()
+    data class OnSetTtsSurroundAc3MixEnabled(val enabled: Boolean) : PlayerEvent()
+    data class OnSetTtsSurroundDuckVolume(val volume: Float) : PlayerEvent()
+    data class OnPreviewTtsVoice(val sampleText: String? = null) : PlayerEvent()
+    data object OnOpenTtsVoiceInstaller : PlayerEvent()
 }
 
 data class ParentalWarning(

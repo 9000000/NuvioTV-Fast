@@ -231,15 +231,24 @@ internal fun PlayerRuntimeController.skipInterval(interval: SkipInterval): Boole
     return true
 }
 
+// [CUSTOM-HOOK: surround-tts]
+internal fun PlayerRuntimeController.isExoBitstreamOutputActive(): Boolean {
+    if (isUsingMpvEngine()) return false
+    return (ttsAudioSink?.isDirectPlaybackActive() == true) ||
+        (surroundIecAudioSink?.isIecHbrActive() == true) ||
+        isTtsAc3MixActive()
+}
+
 internal fun PlayerRuntimeController.applyAudioAmplification(db: Int) {
     val clampedDb = db.coerceIn(AUDIO_AMPLIFICATION_MIN_DB, AUDIO_AMPLIFICATION_MAX_DB)
-    val isAudioAmplificationAvailable = isUsingMpvEngine() || _exoPlayer != null
+    val isBitstreamOutput = isExoBitstreamOutputActive()
+    val isAudioAmplificationAvailable = isUsingMpvEngine() || (_exoPlayer != null && !isBitstreamOutput)
     val wasActive = gainAudioProcessor.isGainEnabled()
     gainAudioProcessor.setGainDb(if (isAudioAmplificationAvailable) clampedDb else AUDIO_AMPLIFICATION_MIN_DB)
     val isActiveNow = gainAudioProcessor.isGainEnabled()
 
     if (wasActive != isActiveNow && !isUsingMpvEngine()) {
-        playbackSpeedAwareAudioSink?.notifyAudioProcessingRequirementChanged()
+        notifyActiveAudioSinkCapabilitiesChanged()
         _exoPlayer?.let { player ->
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().build()
         }
@@ -263,7 +272,7 @@ internal fun PlayerRuntimeController.applyNightMode(mode: NightMode) {
     nightModeAudioProcessor.setMode(mode)
 
     if (wasActive != nightModeAudioProcessor.isNightModeEnabled()) {
-        playbackSpeedAwareAudioSink?.notifyAudioProcessingRequirementChanged()
+        notifyActiveAudioSinkCapabilitiesChanged()
         _exoPlayer?.let { player ->
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().build()
         }
@@ -283,9 +292,12 @@ internal fun PlayerRuntimeController.updateAudioControlAvailability(
     selectedAudioIndex: Int = _uiState.value.selectedAudioTrackIndex
 ) {
     val selectedTrack = audioTracks.getOrNull(selectedAudioIndex)
-    val isAudioAmplificationAvailable = isUsingMpvEngine() || _exoPlayer != null
+    val isBitstreamOutput = isExoBitstreamOutputActive()
+    val isAudioAmplificationAvailable = isUsingMpvEngine() || (_exoPlayer != null && !isBitstreamOutput)
     val isCenterMixAvailable =
-        ffmpegAudioRenderer?.isCenterMixActive() == true && (selectedTrack?.channelCount ?: 0) > 2
+        ffmpegAudioRenderer?.isCenterMixActive() == true &&
+            !isTtsAc3MixActive() &&
+            (selectedTrack?.channelCount ?: 0) > 2
     val clampedDb = _uiState.value.audioAmplificationDb
         .coerceIn(AUDIO_AMPLIFICATION_MIN_DB, AUDIO_AMPLIFICATION_MAX_DB)
     gainAudioProcessor.setGainDb(
@@ -295,7 +307,9 @@ internal fun PlayerRuntimeController.updateAudioControlAvailability(
         state.copy(
             isAudioAmplificationAvailable = isAudioAmplificationAvailable,
             isCenterMixAvailable = isCenterMixAvailable,
-            isNightModeAvailable = _exoPlayer != null && !isUsingMpvEngine()
+            isNightModeAvailable = _exoPlayer != null && !isUsingMpvEngine() && !isBitstreamOutput,
+            isDirectPassthroughActive = if (isUsingMpvEngine()) state.isDirectPassthroughActive else isBitstreamOutput,
+            isTtsAc3MixActiveNow = !isUsingMpvEngine() && FfmpegTtsAc3Bridge.isTtsAc3MixActive(ffmpegAudioRenderer)
         )
     }
 }
@@ -384,7 +398,20 @@ internal fun PlayerRuntimeController.startProgressUpdates() {
                         durationMs = playerDuration
                     )
                     val playingNow = view.isPlayingNow()
-                    subtitleCueTracker.updateText(view.currentSubtitleText())
+                    if (view.isPositionFromRequestedMedia()) {
+                        val mpvSubText = view.currentSubtitleText()
+                        val mpvSubTiming = if (_uiState.value.ttsConfig.enabled && !mpvSubText.isNullOrBlank()) {
+                            view.getSubtitleCueTimingContext(
+                                rawText = mpvSubText,
+                                playbackSpeed = _uiState.value.playbackSpeed
+                            )
+                        } else {
+                            null
+                        }
+                        subtitleCueTracker.updateTextWithTiming(mpvSubText, mpvSubTiming)
+                    } else {
+                        subtitleCueTracker.updateTextWithTiming(null, null)
+                    }
                     val cacheBuffering = view.isPausedForCacheNow() || view.isCoreIdleNow()
                     var firstFrameReady = hasRenderedFirstFrame
                         if (!firstFrameReady) {
@@ -422,6 +449,7 @@ internal fun PlayerRuntimeController.startProgressUpdates() {
                     }
                     val displayPosition = pendingPreviewSeekPosition ?: pos
                     val playingForWatchClock = playingNow && !cacheBuffering
+                    syncTtsPlaybackActive()
                     mpvDurationGrowth = LivePlaybackUiPolicy.nextDurationGrowth(
                         previous = mpvDurationGrowth,
                         mediaKey = currentStreamUrl,
@@ -450,17 +478,26 @@ internal fun PlayerRuntimeController.startProgressUpdates() {
                         hasFatalError = !_uiState.value.error.isNullOrBlank(),
                         durationMs = effectiveDuration
                     )
-                    val wasEnded = _uiState.value.playbackEnded
-                    _uiState.update { state ->
-                        state.copy(
-                            isPlaying = playingNow,
-                            isBuffering = if (naturalEnded) false else (!firstFrameReady || cacheBuffering),
-                            showLoadingOverlay = if (state.loadingOverlayEnabled) !firstFrameReady else false,
-                            // Snap the loading-logo fill to 100% once playback is
-                            // ready so the logo finishes filling on dismissal.
-                            loadingProgress = if (firstFrameReady && state.loadingProgress != null) 1f else state.loadingProgress,
-                            playbackEnded = naturalEnded
-                        )
+                    val currentState = _uiState.value
+                    val wasEnded = currentState.playbackEnded
+                    val targetBuffering = if (naturalEnded) false else (!firstFrameReady || cacheBuffering)
+                    val targetShowLoading = if (currentState.loadingOverlayEnabled) !firstFrameReady else false
+                    val targetLoadingProgress = if (firstFrameReady && currentState.loadingProgress != null) 1f else currentState.loadingProgress
+                    if (currentState.isPlaying != playingNow ||
+                        currentState.isBuffering != targetBuffering ||
+                        currentState.showLoadingOverlay != targetShowLoading ||
+                        currentState.loadingProgress != targetLoadingProgress ||
+                        currentState.playbackEnded != naturalEnded
+                    ) {
+                        _uiState.update { state ->
+                            state.copy(
+                                isPlaying = playingNow,
+                                isBuffering = targetBuffering,
+                                showLoadingOverlay = targetShowLoading,
+                                loadingProgress = targetLoadingProgress,
+                                playbackEnded = naturalEnded
+                            )
+                        }
                     }
                     if (playingForWatchClock) tryShowParentalGuide()
                     // libmpv has no Media3 listener callbacks. Keep Android's active media
@@ -515,11 +552,12 @@ internal fun PlayerRuntimeController.startProgressUpdates() {
                     val message = if (statsHidden) {
                         null
                     } else {
-                        val speed = formatTorrentSpeed(context, _uiState.value.torrentDownloadSpeed)
+                        val currentStats = _streamingStats.value
+                        val speed = formatTorrentSpeed(context, currentStats.torrentDownloadSpeed)
                         val peerInfo = context.getString(
                             R.string.player_torrent_peer_info,
-                            _uiState.value.torrentSeeds,
-                            _uiState.value.torrentPeers
+                            currentStats.torrentSeeds,
+                            currentStats.torrentPeers
                         )
                         val bufLabel = String.format("%.0fs", bufferedSec)
                         context.getString(
@@ -530,7 +568,7 @@ internal fun PlayerRuntimeController.startProgressUpdates() {
                         )
                     }
                     val progress = (bufferedSec / 10f).coerceIn(0f, 1f)
-                    _uiState.update {
+                    _streamingStats.update {
                         it.copy(
                             torrentBufferingMessage = message,
                             torrentBufferingProgress = progress
@@ -1131,7 +1169,7 @@ internal fun PlayerRuntimeController.emitAddonPlayerEvent(
     action: AddonPlayerAction,
     resend: Boolean = false
 ) {
-    if (isShortPlaceholderStream()) return
+    if (isShortPlaceholderStream() || isLiveTv) return
     val positionMs = currentPlaybackPositionMs() ?: 0L
     val durationMs = currentPlaybackDurationMs().takeIf { it > 0 } ?: lastKnownDuration
     val active = activeAddonPlayerEventTarget
@@ -1451,7 +1489,7 @@ internal fun PlayerRuntimeController.emitPauseScrobbleForCurrentProgress() {
 
 internal fun PlayerRuntimeController.emitSeekScrobbleRestart(progressPercent: Float) {
     if (progressPercent < 1f || progressPercent >= TRACKING_COMPLETION_BAR_PERCENT) return
-    if (isShortPlaceholderStream()) return
+    if (isShortPlaceholderStream() || isLiveTv) return
     val item = currentScrobbleItem ?: return
     if (!hasRequestedScrobbleStartForCurrentItem) return
     scope.launch {
@@ -1516,7 +1554,8 @@ fun PlayerRuntimeController.scheduleHideControls() {
     hideControlsJob = scope.launch {
         delay(3000)
         if (_uiState.value.isPlaying && !_uiState.value.showAudioOverlay &&
-            !_uiState.value.showSubtitleOverlay && !_uiState.value.showSubtitleStylePanel &&
+            !_uiState.value.showSubtitleOverlay && !_uiState.value.showTtsOverlay &&
+            !_uiState.value.showSubtitleStylePanel &&
             !_uiState.value.showSpeedDialog && !_uiState.value.showMoreDialog &&
             !_uiState.value.showDiscTitlesDialog &&
             !_uiState.value.showSubtitleDelayOverlay &&
@@ -1538,6 +1577,7 @@ internal fun PlayerRuntimeController.showSubtitleDelayOverlay() {
             showSubtitleDelayOverlay = true,
             showAudioOverlay = false,
             showSubtitleOverlay = false,
+            showTtsOverlay = false,
             showSubtitleStylePanel = false,
             showSubtitleTimingDialog = false,
             showSpeedDialog = false
@@ -1632,7 +1672,7 @@ internal fun PlayerRuntimeController.schedulePauseOverlay() {
         val s = _uiState.value
         val anyPanelOpen = s.showSubtitleOverlay || s.showSubtitleStylePanel ||
             s.showSpeedDialog || s.showMoreDialog || s.showDiscTitlesDialog || s.showEpisodesPanel ||
-            s.showSourcesPanel || s.showChaptersPanel || s.showAudioOverlay || s.showStreamInfoOverlay ||
+            s.showSourcesPanel || s.showChaptersPanel || s.showAudioOverlay || s.showTtsOverlay || s.showStreamInfoOverlay ||
             s.showSubtitleTimingDialog || s.showSubtitleDelayOverlay || s.showPartyPanel
         if (!s.isPlaying && s.pauseOverlayEnabled && s.error == null && !anyPanelOpen) {
             _uiState.update { it.copy(showPauseOverlay = true, showControls = false) }
@@ -1963,16 +2003,6 @@ fun PlayerRuntimeController.onEvent(
         is PlayerEvent.OnSetPlaybackSpeed -> {
             if (partyBlocksControl()) return
             partyRateNudge = null
-            if (isUsingMpvEngine()) {
-                setPlaybackSpeedInternal(event.speed)
-            } else {
-                _exoPlayer?.let { player ->
-                    player.setPlaybackSpeed(event.speed)
-                    player.trackSelectionParameters = player.trackSelectionParameters
-                        .buildUpon()
-                        .build()
-                }
-            }
             _uiState.update {
                 it.copy(
                     playbackSpeed = event.speed,
@@ -1980,6 +2010,17 @@ fun PlayerRuntimeController.onEvent(
                     showSubtitleTimingDialog = false,
                     showSubtitleDelayOverlay = false
                 )
+            }
+            if (isUsingMpvEngine()) {
+                setPlaybackSpeedInternal(event.speed)
+            } else {
+                _exoPlayer?.let { player ->
+                    onTtsOrOpticalPlaybackSpeedChanged()
+                    player.setPlaybackSpeed(event.speed)
+                    player.trackSelectionParameters = player.trackSelectionParameters
+                        .buildUpon()
+                        .build()
+                }
             }
             contentId?.takeIf { it.isNotBlank() }?.let { id ->
                 scope.launch { trackPreferenceDataStore.savePlaybackSpeed(id, event.speed) }
@@ -2006,10 +2047,12 @@ fun PlayerRuntimeController.onEvent(
             }
         }
         PlayerEvent.OnShowAudioOverlay -> {
+            hideControlsJob?.cancel()
             _uiState.update {
                 it.copy(
                     showAudioOverlay = true,
                     showSubtitleOverlay = false,
+                    showTtsOverlay = false,
                     showSubtitleStylePanel = false,
                     showMoreDialog = false,
                     showSubtitleTimingDialog = false,
@@ -2019,10 +2062,12 @@ fun PlayerRuntimeController.onEvent(
             }
         }
         PlayerEvent.OnShowSubtitleOverlay -> {
+            hideControlsJob?.cancel()
             _uiState.update {
                 it.copy(
                     showSubtitleOverlay = true,
                     showAudioOverlay = false,
+                    showTtsOverlay = false,
                     showSubtitleStylePanel = false,
                     showMoreDialog = false,
                     showSubtitleTimingDialog = false,
@@ -2032,9 +2077,11 @@ fun PlayerRuntimeController.onEvent(
             }
         }
         PlayerEvent.OnOpenSubtitleStylePanel -> {
+            hideControlsJob?.cancel()
             _uiState.update {
                 it.copy(
                     showSubtitleOverlay = false,
+                    showTtsOverlay = false,
                     showSubtitleStylePanel = true,
                     showMoreDialog = false,
                     showSubtitleTimingDialog = false,
@@ -2181,6 +2228,7 @@ fun PlayerRuntimeController.onEvent(
                 it.copy(
                     showAudioOverlay = false,
                     showSubtitleOverlay = false,
+                    showTtsOverlay = false,
                     showSubtitleStylePanel = false,
                     showSubtitleTimingDialog = false,
                     showSpeedDialog = false,
@@ -2456,6 +2504,8 @@ fun PlayerRuntimeController.onEvent(
                 }
             }
         }
+        // [CUSTOM-HOOK: custom-events]
+        else -> handleCustomPlayerEvent(event)
     }
 }
 
@@ -2549,9 +2599,16 @@ private fun String.safePlaybackEventsHost(): String {
 }
 
 private fun formatTorrentSpeed(context: android.content.Context, bytesPerSec: Long): String {
+    val bitsPerSec = bytesPerSec * 8.0
     return when {
-        bytesPerSec >= 1_048_576 -> context.getString(R.string.unit_speed_mb_s, String.format("%.1f", bytesPerSec / 1_048_576.0))
-        bytesPerSec >= 1_024 -> context.getString(R.string.unit_speed_kb_s, String.format("%.0f", bytesPerSec / 1_024.0))
-        else -> context.getString(R.string.unit_speed_b_s, bytesPerSec)
+        bitsPerSec >= 1_000_000.0 -> context.getString(
+            R.string.unit_speed_mb_s,
+            String.format(java.util.Locale.US, "%.1f", bitsPerSec / 1_000_000.0)
+        )
+        bitsPerSec >= 1_000.0 -> context.getString(
+            R.string.unit_speed_kb_s,
+            String.format(java.util.Locale.US, "%.0f", bitsPerSec / 1_000.0)
+        )
+        else -> context.getString(R.string.unit_speed_b_s, bitsPerSec.toLong())
     }
 }

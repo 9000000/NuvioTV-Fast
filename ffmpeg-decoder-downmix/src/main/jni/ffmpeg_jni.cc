@@ -26,6 +26,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include "ffmpeg_tts_mixer.h"
 
 extern "C" {
 #ifdef __cplusplus
@@ -122,6 +123,8 @@ struct DecoderContext {
   AVFrame* encoder_frame;
   AVPacket* encoder_packet;
   bool encoder_initialized;
+  int output_sample_rate;
+  TtsMixState* tts_mix;
 };
 
 static jmethodID growOutputBufferMethod;
@@ -340,7 +343,37 @@ AUDIO_DECODER_FUNC(jint, ffmpegGetSampleRate, jlong context) {
     LOGE("Context must be non-NULL.");
     return -1;
   }
-  return ((DecoderContext*)context)->codec_context->sample_rate;
+  DecoderContext* decoderContext = (DecoderContext*)context;
+  if (decoderContext->transcode_to_ac3 && decoderContext->output_sample_rate > 0) {
+    return decoderContext->output_sample_rate;
+  }
+  return decoderContext->codec_context->sample_rate;
+}
+
+AUDIO_DECODER_FUNC(void, ffmpegSetTtsMixConfig, jlong context,
+                   jboolean enabled, jfloat voiceGain,
+                   jfloat centerDuckGain, jfloat surroundDuckGain) {
+  if (!context) return;
+  ttsSetMixConfig(((DecoderContext*)context)->tts_mix, enabled != JNI_FALSE,
+                  voiceGain, centerDuckGain, surroundDuckGain);
+}
+
+AUDIO_DECODER_FUNC(void, ffmpegClearTtsPcm, jlong context) {
+  if (!context) return;
+  ttsClearPcm(((DecoderContext*)context)->tts_mix);
+}
+
+AUDIO_DECODER_FUNC(jint, ffmpegGetTtsBufferedMs, jlong context) {
+  if (!context) return 0;
+  return static_cast<jint>(ttsGetBufferedMs(((DecoderContext*)context)->tts_mix));
+}
+
+AUDIO_DECODER_FUNC(void, ffmpegPushTtsPcm, jlong context, jbyteArray pcmData,
+                   jint offsetBytes, jint lengthBytes, jint sampleRate,
+                   jint channelCount, jboolean isFloat) {
+  if (!context) return;
+  ttsPushPcm(((DecoderContext*)context)->tts_mix, env, pcmData, offsetBytes,
+             lengthBytes, sampleRate, channelCount, isFloat);
 }
 
 AUDIO_DECODER_FUNC(jlong, ffmpegReset, jlong jContext, jbyteArray extraData) {
@@ -357,6 +390,17 @@ AUDIO_DECODER_FUNC(jlong, ffmpegReset, jlong jContext, jbyteArray extraData) {
     jboolean outputFloat =
         decoderContext->output_sample_format == OUTPUT_FORMAT_PCM_FLOAT;
     jboolean transcodeToAc3 = decoderContext->transcode_to_ac3;
+    bool savedTtsEnabled = false;
+    float savedVoiceGain = 1.0f;
+    float savedCenterDuck = 0.25f;
+    float savedSurroundDuck = 0.65f;
+    if (decoderContext->tts_mix) {
+      std::lock_guard<std::mutex> guard(decoderContext->tts_mix->lock);
+      savedTtsEnabled = decoderContext->tts_mix->enabled;
+      savedVoiceGain = decoderContext->tts_mix->voice_gain;
+      savedCenterDuck = decoderContext->tts_mix->center_duck_gain;
+      savedSurroundDuck = decoderContext->tts_mix->surround_duck_gain;
+    }
     jstring requestedOutputLayoutName = NULL;
     if (decoderContext->requested_output_layout_name) {
       requestedOutputLayoutName =
@@ -368,22 +412,31 @@ AUDIO_DECODER_FUNC(jlong, ffmpegReset, jlong jContext, jbyteArray extraData) {
       LOGE("Unexpected error finding codec %d.", codecId);
       return 0L;
     }
-    jlong context = (jlong)createContext(env, codec, extraData,
-                                         /* rawSampleRate= */ -1,
-                                         /* rawChannelCount= */ -1,
-                                         outputChannelCount,
-                                         requestedOutputLayoutName,
-                                         outputFloat,
-                                         transcodeToAc3);
+    DecoderContext* recreated = createContext(env, codec, extraData,
+                                              /* rawSampleRate= */ -1,
+                                              /* rawChannelCount= */ -1,
+                                              outputChannelCount,
+                                              requestedOutputLayoutName,
+                                              outputFloat,
+                                              transcodeToAc3);
     if (requestedOutputLayoutName) {
       env->DeleteLocalRef(requestedOutputLayoutName);
     }
-    return context;
+    if (recreated && recreated->tts_mix) {
+      ttsSetMixConfig(recreated->tts_mix, savedTtsEnabled, savedVoiceGain,
+                      savedCenterDuck, savedSurroundDuck);
+    }
+    return (jlong)recreated;
   }
 
   avcodec_flush_buffers(codecContext);
   clearResampler(decoderContext);
   resetLimiter(&decoderContext->limiter);
+  if (decoderContext->tts_mix) {
+    std::lock_guard<std::mutex> guard(decoderContext->tts_mix->lock);
+    decoderContext->tts_mix->clearBufferLocked();
+    decoderContext->tts_mix->duck_envelope = 0.0f;
+  }
   return (jlong)decoderContext;
 }
 
@@ -417,6 +470,7 @@ DecoderContext* createContext(JNIEnv* env, const AVCodec* codec,
     return NULL;
   }
   decoderContext->transcode_to_ac3 = transcodeToAc3;
+  decoderContext->tts_mix = new TtsMixState();
   resetLimiter(&decoderContext->limiter);
 
   AVCodecContext* codecContext = avcodec_alloc_context3(codec);
@@ -527,9 +581,13 @@ int decodePacket(DecoderContext* decoderContext, AVPacket* packet,
         return AUDIO_DECODER_ERROR_INVALID_DATA;
       }
 
-      if (decoderContext->downmix_active) {
+      int encoderSampleRate =
+          decoderContext->output_sample_rate > 0 ? decoderContext->output_sample_rate : sampleRate;
+      bool ttsMixed = mixTtsIntoPlanar51(
+          decoderContext->tts_mix, converted_data, convertedSamples, nb_channels, encoderSampleRate);
+      if (decoderContext->downmix_active || ttsMixed) {
         limitPlanarFloat(&decoderContext->limiter, converted_data,
-                         convertedSamples, nb_channels, sampleRate);
+                         convertedSamples, nb_channels, encoderSampleRate);
       }
 
       av_audio_fifo_write(decoderContext->fifo, (void**)converted_data, convertedSamples);
@@ -652,6 +710,9 @@ int configureResampler(DecoderContext* decoderContext, AVFrame* frame,
 
   int inputSampleRate =
       frame->sample_rate > 0 ? frame->sample_rate : codecContext->sample_rate;
+  int targetSampleRate = decoderContext->transcode_to_ac3
+      ? ac3TargetSampleRate(inputSampleRate)
+      : inputSampleRate;
   AVSampleFormat inputSampleFormat = (AVSampleFormat)frame->format;
   bool isDownmixActive = outputLayout.nb_channels < inputLayout.nb_channels;
   bool applyNormalization = isDownmixActive && downmixNormalizationEnabled;
@@ -668,6 +729,7 @@ int configureResampler(DecoderContext* decoderContext, AVFrame* frame,
       !channelLayoutsEqual(&decoderContext->output_layout, &outputLayout) ||
       codecContext->sample_fmt != inputSampleFormat ||
       codecContext->sample_rate != inputSampleRate ||
+      decoderContext->output_sample_rate != targetSampleRate ||
       decoderContext->downmix_normalization_enabled != applyNormalization ||
       (!decoderContext->has_center_mix_level && isDownmixActive) ||
       (decoderContext->has_center_mix_level != isDownmixActive) ||
@@ -686,7 +748,7 @@ int configureResampler(DecoderContext* decoderContext, AVFrame* frame,
   SwrContext* resampleContext = NULL;
   int result = swr_alloc_set_opts2(&resampleContext, &outputLayout,
                                    decoderContext->output_sample_format,
-                                   inputSampleRate, &inputLayout,
+                                   targetSampleRate, &inputLayout,
                                    inputSampleFormat, inputSampleRate, 0, NULL);
   if (result < 0) {
     logError("swr_alloc_set_opts2", result);
@@ -734,9 +796,11 @@ int configureResampler(DecoderContext* decoderContext, AVFrame* frame,
   decoderContext->downmix_normalization_enabled = applyNormalization;
   decoderContext->has_center_mix_level = isDownmixActive;
   decoderContext->downmix_active = isDownmixActive;
+  decoderContext->output_sample_rate = targetSampleRate;
   decoderContext->limiter.sample_rate =
-      inputSampleRate > 0 ? static_cast<float>(inputSampleRate)
-                          : LIMITER_DEFAULT_SAMPLE_RATE;
+      targetSampleRate > 0 ? static_cast<float>(targetSampleRate)
+                           : LIMITER_DEFAULT_SAMPLE_RATE;
+  ttsUpdateTargetSampleRate(decoderContext->tts_mix, targetSampleRate);
 
   if (decoderContext->transcode_to_ac3 && !decoderContext->encoder_initialized) {
     const AVCodec* encoder = avcodec_find_encoder(AV_CODEC_ID_AC3);
@@ -754,7 +818,7 @@ int configureResampler(DecoderContext* decoderContext, AVFrame* frame,
       return AUDIO_DECODER_ERROR_OTHER;
     }
     enc_ctx->sample_fmt = AV_SAMPLE_FMT_FLTP;
-    enc_ctx->sample_rate = inputSampleRate;
+    enc_ctx->sample_rate = targetSampleRate;
     av_channel_layout_copy(&enc_ctx->ch_layout, &outputLayout);
     enc_ctx->bit_rate = 640000;
     
@@ -980,6 +1044,10 @@ void releaseContext(DecoderContext* decoderContext) {
   }
   if (decoderContext->codec_context) {
     avcodec_free_context(&decoderContext->codec_context);
+  }
+  if (decoderContext->tts_mix) {
+    delete decoderContext->tts_mix;
+    decoderContext->tts_mix = nullptr;
   }
   free(decoderContext);
 }

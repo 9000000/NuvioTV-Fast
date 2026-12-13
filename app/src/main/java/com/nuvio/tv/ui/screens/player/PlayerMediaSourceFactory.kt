@@ -195,7 +195,7 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
         drmType: String? = null,
         drmKey: String? = null
     ): MediaSource {
-        val sanitizedHeaders = sanitizeHeaders(headers)
+        val sanitizedHeaders = sanitizeHeadersForUrl(url, headers)
         // A Blu-ray folder plays its feature playlist, clip by clip.
         val playlist = (bluray as? BlurayPlaylistResolver.RemoteLayout.Playlist)?.let { it.segmentUrls to it.durationsMs }
             ?: BlurayPlaylistResolver.resolve(url)?.let { local -> local.segments.map { Uri.fromFile(it).toString() } to local.durationsMs }
@@ -231,13 +231,18 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
             val adaptiveFactory = DefaultDataSource.Factory(
                 context,
                 PlayerPlaybackNetworking.createHttpDataSourceFactory(
-                    sanitizedHeaders,
+                    defaultHeaders = sanitizedHeaders,
+                    streamUrl = url,
                     useLongReadTimeout = isLoopbackUrl(url),
                 ),
             )
             if (isHls) HlsParameterSetInitDataSource.Factory(adaptiveFactory) else adaptiveFactory
         } else {
-            PlayerPlaybackNetworking.createDataSourceFactory(context, sanitizedHeaders)
+            PlayerPlaybackNetworking.createDataSourceFactory(
+                context = context,
+                defaultHeaders = sanitizedHeaders,
+                streamUrl = url
+            )
         }
 
         val mediaItemBuilder = MediaItem.Builder().setUri(url)
@@ -249,15 +254,32 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
         }
         mediaMetadata?.let(mediaItemBuilder::setMediaMetadata)
 
+        // [CUSTOM-HOOK: M03-LiveTv] Isolated DRM builder (ClearKey / Widevine / PlayReady)
+        val drmSessionManagerProvider = PlayerDrmConfigBuilder.configure(
+            context = context,
+            drmType = drmType,
+            drmKey = drmKey,
+            sanitizedHeaders = sanitizedHeaders,
+            mediaItemBuilder = mediaItemBuilder
+        )
+
         if (subtitleConfigurations.isNotEmpty()) {
             mediaItemBuilder.setSubtitleConfigurations(subtitleConfigurations)
         }
 
         val mediaItem = mediaItemBuilder.build()
-        val drmSessionManager = clearKeys?.let { keys ->
+        val clearKeyDrmSessionManager = clearKeys?.let { keys ->
             Log.i(LOG_TAG, "DRM: ClearKey with ${keys.count { it == ',' } + 1} key(s)")
             ClearKeyDrmSessionManager(keys)
         }
+        val effectiveDrmSessionManagerProvider = drmSessionManagerProvider
+            ?: clearKeyDrmSessionManager?.let { manager ->
+                androidx.media3.exoplayer.drm.DrmSessionManagerProvider { manager }
+            }
+
+        // [CUSTOM-HOOK: M04-TorrServer / M08-R2] Bypass ParallelRangeDataSource and VOD Cache for TorrServer & presigned R2/S3
+        val isTorrServerStream = isTorrServerUrl(url)
+        val isPresignedStream = isPresignedOrR2Url(url)
 
         // The native engine owns Usenet concurrency/read-ahead. A second Java
         // prefetch layer would duplicate memory and keep obsolete ranges alive.
@@ -274,7 +296,7 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
                 "safeNativeMb=${NuvioExoPlayerPerformanceHelper.getSafeNativeMemoryLimitMb(context)} " +
                 "parallel=${if (useParallelConnections) parallelConnectionCount else 0} chunkKb=$parallelChunkSizeKb"
         )
-        val useChunkSessionSource = !nativeUsenet && useParallelConnections && !isHls && !isDash
+        val useChunkSessionSource = !isTorrServerStream && !isPresignedStream && !nativeUsenet && useParallelConnections && !isHls && !isDash
         parallelStartupPrefetchUnlocked.set(!useChunkSessionSource)
         val networkProgressiveFactory: DataSource.Factory = if (useChunkSessionSource) {
             val sessionConnections = parallelConnectionCount
@@ -312,7 +334,7 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
             }
 
         // 2. VOD disk cache (opt-in).
-        val useVodCache = ENABLE_VOD_CACHE && vodCacheEnabled && !isHls && !isDash && shouldUseVodCache(url)
+        val useVodCache = !isTorrServerStream && !isPresignedStream && ENABLE_VOD_CACHE && vodCacheEnabled && !isHls && !isDash && shouldUseVodCache(url)
         // A playback started inside the delay window would have its own data swept out from under it.
         pendingEvictionJob?.cancel()
         pendingEvictionJob = null
@@ -368,10 +390,10 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
         }
         val defaultFactory = DefaultMediaSourceFactory(defaultSourceFactory, extractorsFactory).apply {
             setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+            effectiveDrmSessionManagerProvider?.let { setDrmSessionManagerProvider(it) }
             customSubtitleParserFactory?.let { parserFactory ->
                 setSubtitleParserFactory(parserFactory)
             }
-            drmSessionManager?.let { manager -> setDrmSessionManagerProvider { manager } }
         }
         val forceDefaultFactory = customExtractorsFactory != null || customSubtitleParserFactory != null
 
@@ -386,12 +408,14 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
         val mediaSource = when {
             isHls && !forceDefaultFactory -> HlsMediaSource.Factory(httpDataSourceFactory)
                 .setAllowChunklessPreparation(true)
+                // [CUSTOM-HOOK: M03-LiveTv] Lenient HLS repair parser in core.player (no feature coupling)
+                .setPlaylistParserFactory(com.nuvio.tv.core.player.LenientHlsPlaylistParserFactory())
                 .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
-                .apply { drmSessionManager?.let { manager -> setDrmSessionManagerProvider { manager } } }
+                .apply { effectiveDrmSessionManagerProvider?.let { setDrmSessionManagerProvider(it) } }
                 .createMediaSource(mediaItem)
             isDash && !forceDefaultFactory -> DashMediaSource.Factory(httpDataSourceFactory)
                 .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
-                .apply { drmSessionManager?.let { manager -> setDrmSessionManagerProvider { manager } } }
+                .apply { effectiveDrmSessionManagerProvider?.let { setDrmSessionManagerProvider(it) } }
                 .createMediaSource(mediaItem)
             else -> defaultFactory.createMediaSource(mediaItem)
         }
@@ -506,7 +530,7 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
     }
 
     private fun shouldUseVodCache(url: String): Boolean {
-        if (com.nuvio.tv.core.usenet.UsenetSidecar.isSessionUrl(url)) return false
+        if (isTorrServerUrl(url) || IptvHeaderProvider.isIptvStream(url) || com.nuvio.tv.core.usenet.UsenetSidecar.isSessionUrl(url)) return false
         val scheme = Uri.parse(url).scheme?.lowercase()
         return scheme == "https" || scheme == "http"
     }
@@ -692,15 +716,23 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
             return sanitized
         }
 
+        // [CUSTOM-HOOK: M08-UrlPolicy]
+        fun isPresignedOrR2Url(url: String?): Boolean = PlayerStreamUrlPolicy.isPresignedOrR2Url(url)
+
+        fun sanitizeHeadersForUrl(url: String, headers: Map<String, String>?): Map<String, String> =
+            PlayerStreamUrlPolicy.sanitizeHeadersForUrl(url, sanitizeHeaders(headers))
+
+        internal fun isTorrServerUrl(url: String): Boolean = PlayerStreamUrlPolicy.isTorrServerUrl(url)
+
         fun normalizePlaybackRequest(
             url: String,
             headers: Map<String, String>?
         ): NormalizedPlaybackRequest {
-            val sanitizedHeaders = sanitizeHeaders(headers)
+            val sanitizedHeaders = sanitizeHeadersForUrl(url, headers)
             val (cleanUrl, mergedHeaders) = extractUserInfoAuth(url, sanitizedHeaders)
             return NormalizedPlaybackRequest(
                 url = cleanUrl,
-                headers = sanitizeHeaders(mergedHeaders)
+                headers = sanitizeHeadersForUrl(cleanUrl, mergedHeaders)
             )
         }
 
@@ -1020,6 +1052,11 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
                 "audio/x-matroska",
                 "video/mkv",
                 "audio/mkv" -> MimeTypes.VIDEO_MATROSKA
+
+                "video/x-flv",
+                "video/flv" -> MimeTypes.VIDEO_FLV
+
+                "video/mp2t" -> MimeTypes.VIDEO_MP2T
                 else -> null
             }
         }
@@ -1084,20 +1121,22 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
                 return@withContext null
             }
             val sanitizedHeaders = sanitizeHeaders(headers)
-            val probeClient = PlayerPlaybackNetworking.createHttpClient(defaultHeaders = sanitizedHeaders)
-            val methods = listOf("HEAD", "GET")
+            val isPresignedUrl = isPresignedOrR2Url(url)
+            val methods = if (isPresignedUrl) listOf("GET") else listOf("HEAD", "GET")
+            val effectiveHeaders = sanitizeHeadersForUrl(url, sanitizedHeaders)
+            val probeClient = PlayerPlaybackNetworking.createHttpClient(defaultHeaders = effectiveHeaders)
             for (method in methods) {
                 runCatching {
                     val requestBuilder = Request.Builder().url(url)
                     if (method == "GET") {
                         requestBuilder.header("Range", "bytes=0-2048")
                     }
-                    sanitizedHeaders.forEach { (key, value) ->
+                    effectiveHeaders.forEach { (key, value) ->
                         if (!key.equals("Range", ignoreCase = true)) {
                             requestBuilder.header(key, value)
                         }
                     }
-                    if (sanitizedHeaders.none { it.key.equals("User-Agent", ignoreCase = true) }) {
+                    if (effectiveHeaders.none { it.key.equals("User-Agent", ignoreCase = true) }) {
                         requestBuilder.header("User-Agent", DEFAULT_USER_AGENT)
                     }
 
@@ -1144,17 +1183,30 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
                 ?.value
                 ?: return null
 
-            val filename = contentDisposition
-                .substringAfter("filename*=", missingDelimiterValue = "")
-                .substringAfterLast("''", missingDelimiterValue = "")
-                .ifBlank {
-                    contentDisposition.substringAfter("filename=", missingDelimiterValue = "")
-                }
-                .trim()
-                .trim('"', '\'')
-                .takeIf { it.isNotBlank() }
-
+            val filename = extractFilenameFromContentDisposition(contentDisposition)
             return inferMimeTypeFromPath(filename)
+        }
+
+        private fun extractFilenameFromContentDisposition(contentDisposition: String): String? {
+            val fnStar = contentDisposition.substringAfter("filename*=", missingDelimiterValue = "")
+            if (fnStar.isNotBlank()) {
+                val decoded = fnStar.substringAfterLast("''", missingDelimiterValue = fnStar)
+                    .substringBefore(';')
+                    .trim()
+                    .trim('"', '\'')
+                if (decoded.isNotBlank()) return decoded
+            }
+            val fn = contentDisposition.substringAfter("filename=", missingDelimiterValue = "")
+            if (fn.isNotBlank()) {
+                val trimmed = fn.trim()
+                val extracted = if (trimmed.startsWith('"')) {
+                    trimmed.drop(1).substringBefore('"')
+                } else {
+                    trimmed.substringBefore(';').trim('\'').trim()
+                }
+                if (extracted.isNotBlank()) return extracted
+            }
+            return null
         }
 
         private fun inferMimeTypeFromPath(path: String?): String? {
@@ -1173,6 +1225,7 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
                 extension == "webm" -> MimeTypes.VIDEO_WEBM
                 extension == "mp4" || extension == "m4v" -> MimeTypes.VIDEO_MP4
                 extension == "ts" || extension == "mts" || extension == "m2ts" -> MimeTypes.VIDEO_MP2T
+                extension == "flv" -> MimeTypes.VIDEO_FLV
                 extension == "mov" -> MIME_VIDEO_QUICK_TIME
                 extension == "avi" -> MimeTypes.VIDEO_AVI
                 extension == "mpeg" || extension == "mpg" -> MimeTypes.VIDEO_MPEG
@@ -1193,7 +1246,18 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
                 }.getOrDefault(rawValue).lowercase(Locale.US)
                 if (key.isBlank() || value.isBlank()) return@forEach
 
-                when (key) {
+                when (key.lowercase(Locale.ROOT)) {
+                    "response-content-disposition",
+                    "content-disposition",
+                    "content_disposition" -> {
+                        val decoded = runCatching { URLDecoder.decode(value, Charsets.UTF_8.name()) }.getOrDefault(value)
+                        val fn = extractFilenameFromContentDisposition(decoded) ?: decoded.trim().trim('"', '\'')
+                        inferMimeTypeFromPath(fn)?.let { return it }
+                    }
+                    "filename", "file" -> {
+                        val decoded = runCatching { URLDecoder.decode(value, Charsets.UTF_8.name()) }.getOrDefault(value)
+                        inferMimeTypeFromPath(decoded.trim().trim('"', '\''))?.let { return it }
+                    }
                     "format",
                     "mime",
                     "mime_type",
@@ -1215,6 +1279,7 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
                             "webm" -> return MimeTypes.VIDEO_WEBM
                             "mp4", "m4v" -> return MimeTypes.VIDEO_MP4
                             "ts", "mts", "m2ts" -> return MimeTypes.VIDEO_MP2T
+                            "flv" -> return MimeTypes.VIDEO_FLV
                             "mov" -> return MIME_VIDEO_QUICK_TIME
                             "avi" -> return MimeTypes.VIDEO_AVI
                             "mpeg", "mpg" -> return MimeTypes.VIDEO_MPEG
@@ -1238,6 +1303,9 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
                     "application/vnd.ms-sstr+xml",
                     "smoothstreaming",
                     "ss" -> return MimeTypes.APPLICATION_SS
+                    "video/x-flv",
+                    "video/flv",
+                    "flv" -> return MimeTypes.VIDEO_FLV
                 }
             }
 
@@ -1252,6 +1320,7 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
                 PLAYLIST_HLS_PATTERN.containsMatchIn(value) -> MimeTypes.APPLICATION_M3U8
                 DELIMITED_MPD_PATTERN.containsMatchIn(value) -> MimeTypes.APPLICATION_MPD
                 DELIMITED_SS_PATTERN.containsMatchIn(value) -> MimeTypes.APPLICATION_SS
+                DELIMITED_FLV_PATTERN.containsMatchIn(value) -> MimeTypes.VIDEO_FLV
                 else -> null
             }
         }
@@ -1275,6 +1344,7 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
         private val PLAYLIST_HLS_PATTERN = Regex("/(playlist|hls|manifest|master|vs)/(?!stream$|list$|info$|details$)[a-zA-Z0-9_/-]+$")
         private val DELIMITED_MPD_PATTERN = Regex("(^|[=/_.?&-])mpd($|[=/_.?&-])")
         private val DELIMITED_SS_PATTERN = Regex("(^|[=/_.?&-])(ism|isml)($|[=/_.?&-])")
+        private val DELIMITED_FLV_PATTERN = Regex("(^|[=/_.?&-])flv($|[=/_.?&-])")
 
         /**
          * Extracts `user:pass` from a URL's userinfo component and converts it
@@ -1296,7 +1366,7 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
             if (userInfo.isBlank()) return url to headers
             val cleanUrl = stripRawUserInfo(uri) ?: return url to headers
             val mergedHeaders = LinkedHashMap(headers)
-            if (headers.none { it.key.equals("Authorization", ignoreCase = true) }) {
+            if (!isPresignedOrR2Url(url) && headers.none { it.key.equals("Authorization", ignoreCase = true) }) {
                 val encoded = Base64.getEncoder().encodeToString(userInfo.toByteArray(Charsets.UTF_8))
                 mergedHeaders["Authorization"] = "Basic $encoded"
             }

@@ -15,6 +15,7 @@ class LocalDebridAvailabilityService @Inject constructor(
     private val localDebridService: LocalDebridService
 ) {
     suspend fun markChecking(groups: List<AddonStreams>): List<AddonStreams> {
+        if (groups.none { it.hasLocalAvailabilityWork() }) return groups
         val account = cacheCheckAccount() ?: return groups
         return groups.updateAvailabilityStatus { stream ->
             if (stream.localAvailabilityHash() == null || stream.debridCacheStatus?.state == StreamDebridCacheState.CACHED) {
@@ -32,6 +33,7 @@ class LocalDebridAvailabilityService @Inject constructor(
     }
 
     suspend fun annotateCachedAvailability(groups: List<AddonStreams>): List<AddonStreams> {
+        if (groups.none { it.hasLocalAvailabilityWork() }) return groups
         val account = cacheCheckAccount() ?: return groups
         val hashes = groups.flatMap { group ->
             group.streams.mapNotNull { stream ->
@@ -96,6 +98,12 @@ fun Stream.localAvailabilityHash(): String? =
         ?.trim()
         ?.lowercase()
         ?.takeIf { needsLocalDebridResolve() && it.isNotBlank() }
+
+fun AddonStreams.hasLocalAvailabilityWork(): Boolean =
+    streams.any { stream ->
+        stream.localAvailabilityHash() != null &&
+            stream.debridCacheStatus?.state !in FINAL_CACHE_STATES
+    }
 
 private fun List<AddonStreams>.updateAvailabilityStatus(
     transform: (Stream) -> Stream

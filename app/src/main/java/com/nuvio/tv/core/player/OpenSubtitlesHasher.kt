@@ -64,26 +64,14 @@ object OpenSubtitlesHasher {
             // Fallback to active network request if package/class is unresolved in tests or background scenarios
         }
 
-        val requestBuilder = Request.Builder()
-            .url(url)
-            .head()
-        headers.forEach { (k, v) ->
-            if (!k.equals("Range", ignoreCase = true)) {
-                requestBuilder.header(k, v)
-            }
-        }
-        if (headers.none { it.key.equals("User-Agent", ignoreCase = true) }) {
-            requestBuilder.header("User-Agent", PlayerMediaSourceFactory.DEFAULT_USER_AGENT)
-        }
-
+        // [CUSTOM-HOOK: M08-HttpProbe] R2/S3-safe GET Range: bytes=0-0 instead of HEAD
         return try {
-            client.newCall(requestBuilder.build()).execute().use { response ->
-                if (!response.isSuccessful) return null
-                val lenStr = response.header("Content-Length")
-                val len = lenStr?.toLongOrNull() ?: response.body?.contentLength()
-                if (len == null) return null
-                if (len > 0) len else null
-            }
+            com.nuvio.tv.core.network.HttpContentLengthProbe.probeContentLength(
+                client = client,
+                url = url,
+                headers = headers,
+                defaultUserAgent = PlayerMediaSourceFactory.DEFAULT_USER_AGENT
+            )
         } catch (_: Exception) {
             null
         }

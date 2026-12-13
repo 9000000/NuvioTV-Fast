@@ -11,6 +11,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 private const val TAG = "PlayerTorrent"
+// [CUSTOM-HOOK: M04-TorrServer]
+internal const val TORRENT_UI_STATS_UPDATE_INTERVAL_MS = 1_000L
+
+internal fun shouldEmitTorrentPlaybackStats(
+    nowMs: Long,
+    lastUpdateMs: Long,
+    messageChanged: Boolean
+): Boolean = messageChanged || lastUpdateMs == 0L || (nowMs - lastUpdateMs) >= TORRENT_UI_STATS_UPDATE_INTERVAL_MS
 
 internal suspend fun PlayerRuntimeController.startTorrentStream(
     infoHash: String,
@@ -48,11 +56,20 @@ internal fun PlayerRuntimeController.stopTorrentStream() {
 
     if (isTorrentStream) {
         torrentService.stopStream()
+        // [CUSTOM-HOOK: M04-TorrServer]
+        currentInfoHash?.let { hash ->
+            scope.launch(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
+                torrServerRemoteApi.dropTorrent(hash)
+            }
+        }
     }
 
     isTorrentStream = false
+    isTorrServerStream = false
     currentInfoHash = null
     currentFileIdx = null
+    _streamingStats.value = PlayerStreamingStatsState()
+    lastTorrentUiStatsUpdateMs = 0L
 }
 
 internal fun PlayerRuntimeController.observeTorrentState() {
@@ -65,11 +82,13 @@ internal fun PlayerRuntimeController.observeTorrentState() {
                 is TorrentState.Streaming -> onTorrentStreaming(torrentState)
                 is TorrentState.Error -> {
                     Log.e(TAG, "Torrent error: ${torrentState.message}")
+                    _streamingStats.update {
+                        it.copy(torrentBufferingMessage = null, torrentBufferingProgress = 0f)
+                    }
                     _uiState.update {
                         it.copy(
                             error = context.getString(R.string.player_error_torrent, torrentState.message),
-                            showLoadingOverlay = false,
-                            torrentBufferingMessage = null
+                            showLoadingOverlay = false
                         )
                     }
                 }
@@ -101,12 +120,14 @@ private fun PlayerRuntimeController.onTorrentConnecting(torrentState: TorrentSta
         phase = "torrent_connecting_peers",
         message = message
     )
+    _streamingStats.update {
+        it.copy(torrentBufferingMessage = null, torrentBufferingProgress = 0f)
+    }
     _uiState.update {
         it.copy(
             showLoadingOverlay = true,
             loadingMessage = message,
-            loadingProgress = null,
-            torrentBufferingMessage = null
+            loadingProgress = null
         )
     }
 }
@@ -141,11 +162,8 @@ private fun PlayerRuntimeController.onTorrentStreaming(torrentState: TorrentStat
             progress = progress,
             detail = "${torrentState.seeds}/${torrentState.peers}"
         )
-        _uiState.update {
+        _streamingStats.update {
             it.copy(
-                showLoadingOverlay = true,
-                loadingMessage = message,
-                loadingProgress = progress,
                 torrentDownloadSpeed = torrentState.downloadSpeed,
                 torrentUploadSpeed = torrentState.uploadSpeed,
                 torrentPeers = torrentState.peers,
@@ -155,11 +173,37 @@ private fun PlayerRuntimeController.onTorrentStreaming(torrentState: TorrentStat
                 torrentBufferingMessage = null
             )
         }
-    } else {
-        val message = if (statsHidden) null else context.getString(R.string.player_torrent_status, peerInfo, speed)
         _uiState.update {
             it.copy(
-                loadingProgress = null,
+                showLoadingOverlay = true,
+                loadingMessage = message,
+                loadingProgress = progress
+            )
+        }
+    } else {
+        val currentState = _uiState.value
+        val currentStats = _streamingStats.value
+        val isBuffering = currentState.isBuffering
+        val statsOverlayVisible = currentState.showTorrentStats && !statsHidden
+        if (!isBuffering && !statsOverlayVisible && currentStats.torrentBufferingMessage == null) {
+            return
+        }
+        val message = if (isBuffering && !statsHidden) {
+            context.getString(R.string.player_torrent_status, peerInfo, speed)
+        } else {
+            null
+        }
+        val nowMs = System.currentTimeMillis()
+        val messagePresenceChanged = (message == null) != (currentStats.torrentBufferingMessage == null)
+        if (!shouldEmitTorrentPlaybackStats(nowMs, lastTorrentUiStatsUpdateMs, messagePresenceChanged)) {
+            return
+        }
+        lastTorrentUiStatsUpdateMs = nowMs
+        if (currentState.loadingProgress != null) {
+            _uiState.update { it.copy(loadingProgress = null) }
+        }
+        _streamingStats.update {
+            it.copy(
                 torrentDownloadSpeed = torrentState.downloadSpeed,
                 torrentUploadSpeed = torrentState.uploadSpeed,
                 torrentPeers = torrentState.peers,
@@ -226,13 +270,20 @@ internal fun PlayerRuntimeController.launchTorrentSourceStream(
     }
 }
 
-private fun formatSpeed(context: android.content.Context, bytesPerSec: Long): String {
+internal fun formatSpeed(context: android.content.Context, bytesPerSec: Long): String {
+    val bitsPerSec = bytesPerSec * 8.0
     return when {
-        bytesPerSec >= 1_048_576 -> context.getString(R.string.unit_speed_mb_s, String.format("%.1f", bytesPerSec / 1_048_576.0))
-        bytesPerSec >= 1_024 -> context.getString(R.string.unit_speed_kb_s, String.format("%.0f", bytesPerSec / 1_024.0))
-        else -> context.getString(R.string.unit_speed_b_s, bytesPerSec)
+        bitsPerSec >= 1_000_000.0 -> context.getString(
+            R.string.unit_speed_mb_s,
+            String.format(java.util.Locale.US, "%.1f", bitsPerSec / 1_000_000.0)
+        )
+        bitsPerSec >= 1_000.0 -> context.getString(
+            R.string.unit_speed_kb_s,
+            String.format(java.util.Locale.US, "%.0f", bitsPerSec / 1_000.0)
+        )
+        else -> context.getString(R.string.unit_speed_b_s, bitsPerSec.toLong())
     }
 }
 
-private fun formatMB(context: android.content.Context, bytes: Long): String =
+internal fun formatMB(context: android.content.Context, bytes: Long): String =
     context.getString(R.string.unit_size_mb, String.format("%.1f", bytes / 1_048_576.0))

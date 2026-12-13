@@ -179,6 +179,7 @@ internal fun PlayerRuntimeController.selectSubtitleTrack(trackIndex: Int) {
         val trackId = track?.trackId?.toIntOrNull()
         val changed = trackId != null && mpvView?.selectSubtitleTrackById(trackId) == true
         if (changed) {
+            subtitleTtsCoordinator.onSubtitleTrackChanged()
             pendingAddonSubtitleLanguage = null
             pendingAddonSubtitleTrackId = null
             pendingAudioSelectionAfterSubtitleRefresh = null
@@ -190,6 +191,7 @@ internal fun PlayerRuntimeController.selectSubtitleTrack(trackIndex: Int) {
 
     _exoPlayer?.let { player ->
         Log.d(PlayerRuntimeController.TAG, "Selecting INTERNAL subtitle trackIndex=$trackIndex")
+        subtitleTtsCoordinator.onSubtitleTrackChanged()
         stopSidecarAddonSubtitle(clearView = true)
         val tracks = player.currentTracks
         var currentSubIndex = 0
@@ -263,6 +265,7 @@ internal fun PlayerRuntimeController.rememberInternalSubtitleSelection(trackInde
 
 internal fun PlayerRuntimeController.disableSubtitles() {
     resetSubtitleAutoSyncState()
+    subtitleTtsCoordinator.onSubtitleTrackChanged()
     logSwitchTrace(
         stage = "disable-subtitles",
         message = "usingMpv=${isUsingMpvEngine()} selectedSubtitleIndex=${_uiState.value.selectedSubtitleTrackIndex}"
@@ -311,6 +314,7 @@ internal fun PlayerRuntimeController.refreshActiveSubtitleTrackAfterTimingChange
     // Sidecar path applies delay via position offset in the render loop — force a fresh paint.
     if (isSidecarAddonSubtitleActive()) {
         lastSidecarCueSignature = null
+        lastSidecarTtsCueSignature = null
         renderSidecarCuesAtCurrentPosition()
         return
     }
@@ -482,6 +486,7 @@ internal fun PlayerRuntimeController.selectAddonSubtitle(subtitle: Subtitle) {
             ) == true
             if (!added) return@launch
 
+            subtitleTtsCoordinator.onSubtitleTrackChanged()
             pendingAddonSubtitleLanguage = null
             pendingAddonSubtitleTrackId = null
             pendingAudioSelectionAfterSubtitleRefresh = null
@@ -503,6 +508,7 @@ internal fun PlayerRuntimeController.selectAddonSubtitle(subtitle: Subtitle) {
             // Re-assert sidecar paint if the same track is already selected via hot path.
             if (isSidecarAddonSubtitleActive()) {
                 lastSidecarCueSignature = null
+                lastSidecarTtsCueSignature = null
                 renderSidecarCuesAtCurrentPosition()
             }
             return@let
@@ -551,6 +557,7 @@ internal fun PlayerRuntimeController.selectAddonSubtitle(subtitle: Subtitle) {
                 "Switching ADDON subtitle without media reload addon=${subtitle.addonName} id=${subtitle.id} " +
                     "trackId=$addonTrackId"
             )
+            subtitleTtsCoordinator.onSubtitleTrackChanged()
             stopSidecarAddonSubtitle(clearView = true)
             pendingAddonSubtitleLanguage = null
             pendingAddonSubtitleTrackId = null
@@ -620,6 +627,8 @@ internal fun PlayerRuntimeController.attachAddonSubtitleViaMediaReload(subtitle:
             responseHeaders = currentStreamResponseHeaders,
             mimeTypeOverride = currentStreamMimeType,
             audioDelayUsProvider = audioDelayUs::get,
+            drmType = currentDrmType,
+            drmKey = currentDrmKey,
             cacheKey = currentStreamCacheKey,
             bluray = currentStreamBluray,
             clearKeys = currentClearKeys

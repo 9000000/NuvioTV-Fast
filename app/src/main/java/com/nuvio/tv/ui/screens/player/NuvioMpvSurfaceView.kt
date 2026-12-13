@@ -69,6 +69,10 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
     private var appliedAssBold: Boolean? = null
     private var appliedSubPos: Double? = null
     private var appliedSubMarginY: Int? = null
+    // [CUSTOM-HOOK: tts-mpv]
+    private var originalAudioChannels: String? = null
+    private var originalAudioSpdif: String? = null
+    private var stereoPcmOverrideActive: Boolean = false
     private val aspectReapplyRunnable = Runnable {
         applyAspectModeInternal(currentAspectMode, allowRetry = true)
     }
@@ -92,8 +96,8 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
         if (hasQueuedInitialMedia && requestKey == lastMediaRequestKey) {
             return
         }
-        applyHeaders(headers)
         markMediaRequested(url)
+        applyHeaders(url, headers)
         val startOption = startPositionMs
             .takeIf { it > 0L }
             ?.let {
@@ -165,8 +169,8 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
     fun setMediaUsingLoadfile(url: String, headers: Map<String, String>) {
         ensureInitialized()
         val requestKey = buildMediaRequestKey(url = url, headers = headers)
-        applyHeaders(headers)
         markMediaRequested(url)
+        applyHeaders(url, headers)
         pendingInitialMediaUrl = null
         pendingInitialStartOption = null
         if (holder.surface?.isValid == true) {
@@ -202,7 +206,7 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
             // Let mpv choose the default streams for every new media load.
             mpv.setPropertyString("aid", "auto")
             mpv.setPropertyString("sid", "auto")
-            mpv.setPropertyBoolean("sub-visibility", !styledSubtitlesEnabled)
+            mpv.setPropertyBoolean("sub-visibility", resolveMpvSubVisibility())
         }.onFailure {
             Log.w(TAG, "Failed to reset default A/V track selection: ${it.message}")
         }
@@ -226,6 +230,22 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
     fun demuxerCacheDurationSec(): Double {
         if (!initialized) return 0.0
         return mpv.getPropertyDouble("demuxer-cache-duration") ?: 0.0
+    }
+
+    // [CUSTOM-HOOK: playback-stats]
+    fun demuxerCacheBytes(): Long {
+        if (!initialized) return 0L
+        return mpv.getPropertyLong("demuxer-cache-state/fw-bytes")
+            ?: mpv.getPropertyLong("demuxer-cache-state/total-bytes")
+            ?: 0L
+    }
+
+    fun demuxerCacheSpeedBps(): Long {
+        if (!initialized) return 0L
+        val rawRate = mpv.getPropertyDouble("demuxer-cache-state/raw-input-rate")
+            ?: mpv.getPropertyDouble("cache-speed")
+            ?: 0.0
+        return rawRate.toLong().coerceAtLeast(0L)
     }
 
     fun isCoreIdleNow(): Boolean {
@@ -288,9 +308,11 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
                 applyAssSubtitleOverride(isAss, if (isAss) lastAppliedAssSubtitleStyle else lastAppliedSubtitleStyle)
             }
             val styled = enabled && codec != null && codec in MPV_STYLED_SUBTITLE_CODECS
-            val sid = mpv.getPropertyString(MPV_SID_PROPERTY)
-            if (sid != null && sid != "no" && sid != "false") {
-                mpv.setPropertyBoolean("sub-visibility", !styled)
+            if (isSubtitleTrackSelectedNow()) {
+                mpv.setPropertyBoolean(
+                    "sub-visibility",
+                    resolveMpvSubVisibility(styledSubtitlesActive = styled)
+                )
             }
             if (styled) mpv.getPropertyString("sub-text/ass") ?: mpv.getPropertyString(MPV_SUB_TEXT_PROPERTY) else null
         }.getOrNull()
@@ -333,16 +355,96 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
         mpv.setPropertyDouble("speed", speed.toDouble())
     }
 
-    fun applyAudioAmplificationDb(db: Int) {
+    // [CUSTOM-HOOK: tts-mpv]
+    private var lastAmplificationDb: Int = 0
+    private var lastDuckingVolumeScale: Float = 1.0f
+    private var ttsHideSubtitles: Boolean = false
+
+    fun isAudioPassthroughActiveNow(): Boolean {
+        if (!initialized || stereoPcmOverrideActive) return false
+        return runCatching {
+            val format = mpv.getPropertyString("audio-params/format")?.trim()?.lowercase(Locale.US)
+            format != null && format.startsWith("spdif")
+        }.getOrDefault(false)
+    }
+
+    fun applyAudioOutputLevel(
+        db: Int = lastAmplificationDb,
+        duckingVolumeScale: Float = lastDuckingVolumeScale
+    ) {
+        lastAmplificationDb = db
+        lastDuckingVolumeScale = duckingVolumeScale.coerceIn(0.0f, 1.0f)
         if (!initialized) return
         val clampedDb = db.coerceIn(AUDIO_AMPLIFICATION_MIN_DB, AUDIO_AMPLIFICATION_MAX_DB)
-        val linearScale = 10.0.pow(clampedDb / 20.0)
+        val linearScale = 10.0.pow(clampedDb / 20.0) * lastDuckingVolumeScale
         val targetVolumePercent = (100.0 * linearScale).coerceIn(0.0, MPV_MAX_VOLUME_PERCENT)
         runCatching {
             mpv.setPropertyDouble("volume", targetVolumePercent)
         }.onFailure {
-            Log.w(TAG, "Failed to apply audio amplification on mpv (db=$clampedDb): ${it.message}")
+            Log.w(TAG, "Failed to apply audio output level on mpv (db=$clampedDb, scale=$lastDuckingVolumeScale): ${it.message}")
         }
+    }
+
+    fun applyAudioAmplificationDb(db: Int) {
+        applyAudioOutputLevel(db = db, duckingVolumeScale = lastDuckingVolumeScale)
+    }
+
+    private fun isSubtitleTrackSelectedNow(): Boolean {
+        if (!initialized) return false
+        val sid = mpv.getPropertyString(MPV_SID_PROPERTY)
+        return sid != null && sid != "no" && sid != "false"
+    }
+
+    private fun isStyledSubtitleCodecSelectedNow(): Boolean {
+        if (!initialized || !styledSubtitlesEnabled) return false
+        val codec = mpv.getPropertyString("current-tracks/sub/codec")?.lowercase(Locale.US)
+        return codec != null && codec in MPV_STYLED_SUBTITLE_CODECS
+    }
+
+    private fun resolveMpvSubVisibility(
+        styledSubtitlesActive: Boolean = styledSubtitlesEnabled,
+        hasSelectedSubtitleTrack: Boolean = true
+    ): Boolean = PlayerSubtitleVisibilityPolicy.shouldShowMpvNativeSubtitles(
+        styledSubtitlesActive = styledSubtitlesActive,
+        ttsHideSubtitles = ttsHideSubtitles,
+        hasSelectedSubtitleTrack = hasSelectedSubtitleTrack
+    )
+
+    fun setTtsHideSubtitles(hidden: Boolean) {
+        ttsHideSubtitles = hidden
+        if (!initialized) return
+        runCatching {
+            val visible = if (hidden) {
+                false
+            } else {
+                resolveMpvSubVisibility(
+                    styledSubtitlesActive = isStyledSubtitleCodecSelectedNow(),
+                    hasSelectedSubtitleTrack = isSubtitleTrackSelectedNow()
+                )
+            }
+            mpv.setPropertyBoolean("sub-visibility", visible)
+        }.onFailure {
+            Log.w(TAG, "Failed to set sub-visibility for TTS: ${it.message}")
+        }
+    }
+
+    fun getSubtitleCueTimingContext(rawText: String = "", playbackSpeed: Float = 1.0f): com.nuvio.tv.core.tts.SubtitleCuePlaybackContext? {
+        if (!initialized) return null
+        return runCatching {
+            val subStart = mpv.getPropertyDouble("sub-start")
+            val subEnd = mpv.getPropertyDouble("sub-end")
+            val subDelay = mpv.getPropertyDouble("sub-delay") ?: 0.0
+            val speed = mpv.getPropertyDouble("speed") ?: playbackSpeed.toDouble()
+            val timePos = mpv.getPropertyDouble("time-pos")
+            com.nuvio.tv.core.tts.SubtitleTimelineTimingHelper.fromMpvProperties(
+                rawText = rawText,
+                subStartSec = subStart,
+                subEndSec = subEnd,
+                subDelaySec = subDelay,
+                speed = speed,
+                positionSec = timePos
+            )
+        }.getOrNull()
     }
 
     fun applyAudioLanguagePreferences(languages: List<String>) {
@@ -411,13 +513,33 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
      * without restarting video.
      */
     fun applyBluetoothAudioRoute(isBluetooth: Boolean, reloadOutput: Boolean = false) {
+        applyStereoPcmOverride(forceStereo = isBluetooth, reloadOutput = reloadOutput)
+    }
+
+    // [CUSTOM-HOOK: tts-mpv]
+    fun applyStereoPcmOverride(forceStereo: Boolean, reloadOutput: Boolean = false) {
         if (!initialized) return
+        if (forceStereo == stereoPcmOverrideActive && !reloadOutput) return
         val wasPaused = !isPlayingNow()
         runCatching {
-            mpv.setPropertyString("audio-channels", MpvBluetoothAudioPolicy.audioChannels(isBluetooth))
-            if (MpvBluetoothAudioPolicy.shouldClearAudioSpdif(isBluetooth)) {
+            if (forceStereo) {
+                if (!stereoPcmOverrideActive) {
+                    originalAudioChannels = mpv.getPropertyString("audio-channels")
+                        ?.takeIf { it.isNotBlank() }
+                        ?: MpvBluetoothAudioPolicy.AUTO_CHANNELS
+                    originalAudioSpdif = mpv.getPropertyString("audio-spdif") ?: ""
+                }
+                mpv.setPropertyString("audio-channels", MpvBluetoothAudioPolicy.STEREO_CHANNELS)
                 mpv.setPropertyString("audio-spdif", "")
+            } else {
+                val restoreChannels = originalAudioChannels
+                    ?.takeIf { it.isNotBlank() }
+                    ?: MpvBluetoothAudioPolicy.AUTO_CHANNELS
+                val restoreSpdif = originalAudioSpdif ?: ""
+                mpv.setPropertyString("audio-channels", restoreChannels)
+                mpv.setPropertyString("audio-spdif", restoreSpdif)
             }
+            stereoPcmOverrideActive = forceStereo
             if (reloadOutput) {
                 reloadAudioOutput()
                 if (wasPaused) {
@@ -425,7 +547,7 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
                 }
             }
         }.onFailure {
-            Log.w(TAG, "Failed to apply bluetooth audio route on mpv (bt=$isBluetooth): ${it.message}")
+            Log.w(TAG, "Failed to apply stereo PCM override on mpv (forceStereo=$forceStereo): ${it.message}")
         }
     }
 
@@ -512,7 +634,10 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
         val scale = subtitleScale(style)
         val outlineSize = when {
             !style.outlineEnabled -> 0.0
-            isAss -> style.outlineWidth.coerceIn(1, 6).toDouble()
+            isAss -> style.outlineWidth.coerceIn(
+                SubtitleStyleSettings.OUTLINE_WIDTH_MIN,
+                SubtitleStyleSettings.OUTLINE_WIDTH_MAX
+            ).toDouble()
             else -> style.outlineWidth * MPV_TEXT_OUTLINE_SIZE_PER_WIDTH
         }
         val backgroundAlpha = (style.backgroundColor ushr 24) and 0xFF
@@ -528,6 +653,7 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
         mpv.setPropertyString("sub-color", toMpvColor(style.textColor))
         mpv.setPropertyString("sub-back-color", toMpvColor(style.backgroundColor))
         mpv.setPropertyString("sub-outline-color", toMpvColor(style.outlineColor))
+        mpv.setPropertyString("sub-font", MpvCustomFontExtractor.resolveMpvSubFontName(style.fontId))
         mpv.setPropertyBoolean("sub-filter-sdh", style.stripSdh)
         mpv.setPropertyBoolean("sub-filter-sdh-harder", style.stripSdh)
         applyAssSubtitleOverride(isAss, style)
@@ -668,7 +794,7 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
     fun selectSubtitleTrackById(trackId: Int): Boolean {
         if (!initialized) return false
         return runCatching {
-            mpv.setPropertyBoolean("sub-visibility", !styledSubtitlesEnabled)
+            mpv.setPropertyBoolean("sub-visibility", resolveMpvSubVisibility())
             mpv.setPropertyInt("sid", trackId)
             true
         }.getOrElse {
@@ -708,7 +834,7 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
                 else ->
                     mpv.command("sub-add", url, "cached")
             }
-            mpv.setPropertyBoolean("sub-visibility", !styledSubtitlesEnabled)
+            mpv.setPropertyBoolean("sub-visibility", resolveMpvSubVisibility())
             true
         }.getOrElse {
             Log.w(TAG, "Failed to add external subtitle: ${it.message}")
@@ -737,7 +863,7 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
                 safeTitle != null -> mpv.command("sub-add", path, "select", safeTitle)
                 else -> mpv.command("sub-add", path, "select")
             }
-            mpv.setPropertyBoolean("sub-visibility", !styledSubtitlesEnabled)
+            mpv.setPropertyBoolean("sub-visibility", resolveMpvSubVisibility())
             val added = mpv.getPropertyString("sid")?.toIntOrNull()
             if (replaceTrackId != null && replaceTrackId != added) removeSubtitleTrack(replaceTrackId)
             added
@@ -911,6 +1037,9 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
         appliedAssBold = null
         appliedSubPos = null
         appliedSubMarginY = null
+        originalAudioChannels = null
+        originalAudioSpdif = null
+        stereoPcmOverrideActive = false
     }
 
     override fun initOptions() {
@@ -920,12 +1049,16 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
         mpv.setOptionString("gpu-context", "android")
         mpv.setOptionString("opengl-es", "yes")
         mpv.setOptionString("user-agent", PlayerMediaSourceFactory.DEFAULT_USER_AGENT)
+        // [CUSTOM-HOOK: custom-fonts]
+        val fontsDir = MpvCustomFontExtractor.ensureExtracted(context)
+        mpv.setOptionString("sub-fonts-dir", fontsDir.absolutePath)
         // Preserve native ASS/SSA styling behavior on MPV.
         mpv.setOptionString("sub-ass-override", "no")
         mpv.setOptionString("sub-codepage", "auto:utf-8")
         mpv.setOptionString("sub-font", "Roboto")
         mpv.setOptionString("sub-use-margins", "yes")
         mpv.setOptionString("sub-ass-force-margins", "yes")
+        mpv.setOptionString("sub-visibility", if (resolveMpvSubVisibility()) "yes" else "no")
         mpv.setOptionString(
             "hwdec",
             if (hi10pGnextSoftwareFallbackActive) MPV_HWDEC_DISABLED else hardwareDecodeMode.toMpvHwdecValue()
@@ -970,8 +1103,14 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
         mpv.setPropertyString("demuxer-lavf-o", clearKeys?.let(::clearKeyLavfOptions).orEmpty())
     }
 
-    private fun applyHeaders(headers: Map<String, String>) {
-        val (userAgent, otherHeaders) = extractMpvUserAgentAndHeaders(headers)
+    // [CUSTOM-HOOK: livetv-iptv]
+    private fun applyHeaders(url: String, headers: Map<String, String>) {
+        val effectiveHeaders = if (headers.isEmpty()) {
+            IptvHeaderProvider.mergeWithDefaults(url, headers)
+        } else {
+            headers
+        }
+        val (userAgent, otherHeaders) = extractMpvUserAgentAndHeaders(effectiveHeaders)
         mpv.setPropertyString("user-agent", userAgent)
         if (otherHeaders.isEmpty()) {
             mpv.setPropertyString("http-header-fields", "")

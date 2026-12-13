@@ -85,6 +85,10 @@ internal fun PlayerRuntimeController.isSidecarAddonSubtitleActive(): Boolean {
 
 internal fun PlayerRuntimeController.bindExoSubtitleView(subtitleView: SubtitleView?) {
     exoSubtitleViewRef = subtitleView?.let { WeakReference(it) }
+    // [CUSTOM-HOOK: tts]
+    if (subtitleView != null && _uiState.value.shouldHideVisualSubtitles) {
+        subtitleView.visibility = android.view.View.GONE
+    }
     if (subtitleView == null && activeSidecarSubtitleKey != null) {
         // View unbound while sidecar still active; ticker will no-op until rebound.
         return
@@ -102,7 +106,10 @@ internal fun PlayerRuntimeController.stopSidecarAddonSubtitle(clearView: Boolean
     AutoSyncSyncedSubtitle.clear() // AutoSync hook
     AutoSyncLibassSubtitles.clear(_exoPlayer?.getAssHandlerCompat()) // AutoSync hook
     sidecarTimedCues = emptyList()
+    originalSidecarSubtitleKey = null
+    originalSidecarTimedCues = emptyList()
     lastSidecarCueSignature = null
+    lastSidecarTtsCueSignature = null
     if (clearView) {
         postToSubtitleView { view ->
             view.setTag(R.id.player_view_sidecar_generation_tag, null)
@@ -130,6 +137,7 @@ internal fun PlayerRuntimeController.startSidecarAddonSubtitle(
     AutoSyncSyncedSubtitle.clear() // AutoSync hook
     activeSidecarSubtitleKey = subtitleKey
     lastSidecarCueSignature = null
+    lastSidecarTtsCueSignature = null
     sidecarTimedCues = emptyList()
     postToSubtitleView { view ->
         view.setTag(R.id.player_view_sidecar_generation_tag, subtitleKey)
@@ -168,6 +176,8 @@ internal fun PlayerRuntimeController.startSidecarAddonSubtitle(
                 return@launch
             }
 
+            originalSidecarSubtitleKey = subtitleKey
+            originalSidecarTimedCues = parseResult.cues
             sidecarTimedCues = parseResult.cues
             Log.d(
                 PlayerRuntimeController.TAG,
@@ -230,6 +240,7 @@ internal fun PlayerRuntimeController.commitPreparedSidecarSubtitle(
     val committedGeneration = activeSidecarGeneration
     sidecarTimedCues = cues
     lastSidecarCueSignature = null
+    lastSidecarTtsCueSignature = null
     postToSubtitleView { view ->
         view.setTag(R.id.player_view_sidecar_generation_tag, newUrl)
     }
@@ -259,27 +270,54 @@ internal fun PlayerRuntimeController.renderSidecarCuesAtCurrentPosition() {
             audioDelayUs.get() -
             subtitleDelayUs.get()
         ).coerceAtLeast(0L)
-    val active = collectActiveSidecarCues(cues, positionUs)
+    val prefixMaxEndUs = sidecarCuePrefixMaxEndUs
     val stripSdh = currentPlayerSettingsForReport.subtitleStyle.stripSdh
+    val ttsLeadUs = activeTtsAc3MixLookaheadUs()
+    val active = collectActiveSidecarCues(cues, positionUs, prefixMaxEndUs)
     // Sign before sanitising, filtering and merging to skip that work while cues are
     // unchanged. stripSdh is included because it changes what filtering removes.
     val signature = activeCueSignature(active, stripSdh)
-    if (signature == lastSidecarCueSignature) return
-    lastSidecarCueSignature = signature
-    val sanitized = active.map { SubtitleMojibakeSanitizer.sanitizeCue(it) }
-    val filtered = if (stripSdh) SubtitleSdhFilter.filterCues(sanitized) else sanitized
-    val merged = PlayerSubtitleUtils.mergeOverlappingCues(filtered)
-    val currentKey = activeSidecarSubtitleKey ?: return
-    val currentGeneration = activeSidecarGeneration.takeIf { it != 0L } ?: return
-    postToSubtitleView { view ->
-        if (
-            activeSidecarSubtitleKey == currentKey &&
-            activeSidecarGeneration == currentGeneration &&
-            view.getTag(R.id.player_view_sidecar_generation_tag) == currentKey
-        ) {
-            showSidecarCues(view, merged)
+    if (signature != lastSidecarCueSignature) {
+        lastSidecarCueSignature = signature
+        val sanitized = active.map { SubtitleMojibakeSanitizer.sanitizeCue(it) }
+        val filtered = if (stripSdh) SubtitleSdhFilter.filterCues(sanitized) else sanitized
+        val merged = PlayerSubtitleUtils.mergeOverlappingCues(filtered)
+        val timingContext = if (ttsLeadUs == 0L && _uiState.value.ttsConfig.enabled) {
+            buildSidecarTtsTimingContext(
+                cues = cues,
+                positionUs = positionUs,
+                stripSdh = stripSdh,
+                prefixMaxEndUs = prefixMaxEndUs,
+                merged = merged,
+                playbackSpeed = player.playbackParameters.speed
+            )
+        } else {
+            null
+        }
+        val currentKey = activeSidecarSubtitleKey ?: return
+        val currentGeneration = activeSidecarGeneration.takeIf { it != 0L } ?: return
+        postToSubtitleView { view ->
+            if (
+                activeSidecarSubtitleKey == currentKey &&
+                activeSidecarGeneration == currentGeneration &&
+                view.getTag(R.id.player_view_sidecar_generation_tag) == currentKey
+            ) {
+                view.setCues(presentExoCues(merged))
+                if (ttsLeadUs == 0L) {
+                    subtitleCueTracker.updateWithTiming(merged, timingContext)
+                }
+            }
         }
     }
+    // [CUSTOM-HOOK: tts] AC-3 5.1 lookahead narration
+    dispatchSidecarTtsLookaheadIfNeeded(
+        cues = cues,
+        positionUs = positionUs,
+        ttsLeadUs = ttsLeadUs,
+        stripSdh = stripSdh,
+        prefixMaxEndUs = prefixMaxEndUs,
+        playbackSpeed = player.playbackParameters.speed
+    )
 }
 
 private fun PlayerRuntimeController.showSidecarCues(view: SubtitleView, cues: List<Cue>) {
@@ -405,20 +443,36 @@ internal fun parseSidecarTimedCuesLenient(rawText: String, sourceUrl: String): L
     return out
 }
 
-/** [cues] must be ordered by [CuesWithTiming.startTimeUs]; the scan stops at the first later cue. */
+/** [cues] must be ordered by [CuesWithTiming.startTimeUs]. Uses O(log N) binary search when [prefixMaxEndUs] is provided. */
 internal fun collectActiveSidecarCues(
     cues: List<CuesWithTiming>,
-    positionUs: Long
+    positionUs: Long,
+    prefixMaxEndUs: LongArray? = null
 ): List<Cue> {
     if (cues.isEmpty()) return emptyList()
+    if (prefixMaxEndUs != null && prefixMaxEndUs.size == cues.size) {
+        val hi = upperBoundStartIndex(cues, positionUs)
+        if (hi < 0) return emptyList()
+        val matchedIndices = ArrayList<Int>(4)
+        for (i in hi downTo 0) {
+            if (prefixMaxEndUs[i] <= positionUs) break
+            val entry = cues[i]
+            val end = sidecarCueEndUs(entry, defaultDurationIfUnsetUs = null)
+            if (positionUs < end) {
+                matchedIndices.add(i)
+            }
+        }
+        if (matchedIndices.isEmpty()) return emptyList()
+        val active = ArrayList<Cue>(matchedIndices.size)
+        for (j in matchedIndices.lastIndex downTo 0) {
+            active.addAll(cues[matchedIndices[j]].cues)
+        }
+        return active
+    }
     val active = ArrayList<Cue>(4)
     for (entry in cues) {
         if (entry.startTimeUs > positionUs) break
-        val end = when {
-            entry.endTimeUs != C.TIME_UNSET -> entry.endTimeUs
-            entry.durationUs != C.TIME_UNSET -> entry.startTimeUs + entry.durationUs
-            else -> Long.MAX_VALUE
-        }
+        val end = sidecarCueEndUs(entry, defaultDurationIfUnsetUs = null)
         if (positionUs < end) {
             active.addAll(entry.cues)
         }

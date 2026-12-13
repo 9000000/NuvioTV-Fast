@@ -17,6 +17,21 @@ internal fun PlayerRuntimeController.refreshStyledSubtitles() {
 internal fun PlayerRuntimeController.syncMpvStyledSubtitles() {
     val view = mpvView ?: return
     styledSubtitles.showMpvText(view.syncStyledSubtitles(_uiState.value.subtitleStyle.usesStyledRenderer))
+    // [CUSTOM-HOOK: tts]
+    if (!view.isPositionFromRequestedMedia()) {
+        subtitleCueTracker.updateTextWithTiming(null, null)
+        return
+    }
+    val subText = view.currentSubtitleText()
+    val timingContext = if (_uiState.value.ttsConfig.enabled && !subText.isNullOrBlank()) {
+        view.getSubtitleCueTimingContext(
+            rawText = subText,
+            playbackSpeed = _uiState.value.playbackSpeed
+        )
+    } else {
+        null
+    }
+    subtitleCueTracker.updateTextWithTiming(subText, timingContext)
 }
 
 private fun PlayerRuntimeController.canStyleExoSubtitles(): Boolean =

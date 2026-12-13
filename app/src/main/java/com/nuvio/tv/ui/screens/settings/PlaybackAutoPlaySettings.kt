@@ -243,7 +243,8 @@ internal fun PlaybackUpNextSection(
         onToggle = { onUpdate { setStreamAutoPlayNextEpisodeEnabled(!settings.streamAutoPlayNextEpisodeEnabled) } }
     )
 
-    if (settings.streamAutoPlayNextEpisodeEnabled && settings.streamAutoPlayMode == StreamAutoPlayMode.MANUAL) {
+    // [CUSTOM-HOOK: M09-NextEpisode] Allow fallback toggle in all auto-play modes
+    if (settings.streamAutoPlayNextEpisodeEnabled) {
         SettingsToggleRow(
             title = stringResource(R.string.autoplay_next_episode_fallback),
             subtitle = stringResource(R.string.autoplay_next_episode_fallback_sub),

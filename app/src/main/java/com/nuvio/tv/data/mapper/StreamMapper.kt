@@ -19,37 +19,52 @@ import com.nuvio.tv.domain.model.toStreamAudioDelayLanguage
 import com.nuvio.tv.domain.model.toStreamAudioDelayMs
 import com.nuvio.tv.domain.model.toStreamClearKeys
 
-fun StreamDto.toDomain(addonName: String, addonLogo: String?): Stream = Stream(
-    name = name,
-    title = title,
-    description = description,
-    url = url,
-    nzbUrl = nzbUrl,
-    servers = servers,
-    fileMustInclude = fileMustInclude,
-    ytId = ytId,
-    infoHash = infoHash,
-    fileIdx = fileIdx,
-    externalUrl = externalUrl,
-    behaviorHints = behaviorHints?.toDomain(),
-    addonName = addonName,
-    addonLogo = addonLogo,
-    sources = sources,
-    clientResolve = clientResolve?.toDomain(),
-    subtitles = subtitles.orEmpty().mapNotNull { dto ->
-        val url = dto.url.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-        Subtitle(
-            id = dto.id?.takeIf { it.isNotBlank() } ?: url,
-            url = url,
-            lang = dto.lang.ifBlank { "Unknown" },
-            addonName = addonName,
-            addonLogo = addonLogo,
-            isStreamProvided = true,
-            headers = dto.headers,
-            label = dto.label?.trim()?.takeIf { it.isNotBlank() }
+fun StreamDto.toDomain(addonName: String, addonLogo: String?): Stream {
+    val baseHints = behaviorHints?.toDomain()
+    val effectiveBehaviorHints = when {
+        baseHints == null && !headers.isNullOrEmpty() -> StreamBehaviorHints(
+            notWebReady = null,
+            bingeGroup = null,
+            countryWhitelist = null,
+            proxyHeaders = ProxyHeaders(request = sanitizeHeaderMap(headers), response = null)
         )
+        baseHints != null && baseHints.proxyHeaders?.request.isNullOrEmpty() && !headers.isNullOrEmpty() -> baseHints.copy(
+            proxyHeaders = ProxyHeaders(request = sanitizeHeaderMap(headers), response = baseHints.proxyHeaders?.response)
+        )
+        else -> baseHints
     }
-)
+    return Stream(
+        name = name,
+        title = title,
+        description = description,
+        url = url,
+        nzbUrl = nzbUrl,
+        servers = servers,
+        fileMustInclude = fileMustInclude,
+        ytId = ytId,
+        infoHash = infoHash,
+        fileIdx = fileIdx,
+        externalUrl = externalUrl,
+        behaviorHints = effectiveBehaviorHints,
+        addonName = addonName,
+        addonLogo = addonLogo,
+        sources = sources,
+        clientResolve = clientResolve?.toDomain(),
+        subtitles = subtitles.orEmpty().mapNotNull { dto ->
+            val url = dto.url.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            Subtitle(
+                id = dto.id?.takeIf { it.isNotBlank() } ?: url,
+                url = url,
+                lang = dto.lang.ifBlank { "Unknown" },
+                addonName = addonName,
+                addonLogo = addonLogo,
+                isStreamProvided = true,
+                headers = dto.headers,
+                label = dto.label?.trim()?.takeIf { it.isNotBlank() }
+            )
+        }
+    )
+}
 
 fun StreamClientResolveDto.toDomain(): StreamClientResolve = StreamClientResolve(
     type = type,

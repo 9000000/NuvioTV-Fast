@@ -1,6 +1,7 @@
 package com.nuvio.tv.ui.screens.player
 
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -23,7 +24,9 @@ internal class PlaybackSpeedAwareAudioRenderer(
     enableDecoderFallback: Boolean,
     eventHandler: Handler?,
     eventListener: AudioRendererEventListener?,
-    private val playbackSpeedAwareAudioSink: PlaybackSpeedAwareAudioSink
+    private val audioSink: AudioSink,
+    private val shouldForcePcmForFormat: (Format) -> Boolean,
+    private val shouldDeferToExtensionDecoder: (Format) -> Boolean = { false }
 ) : MediaCodecAudioRenderer(
     rendererContext,
     codecAdapterFactory,
@@ -31,7 +34,7 @@ internal class PlaybackSpeedAwareAudioRenderer(
     enableDecoderFallback,
     eventHandler,
     eventListener,
-    playbackSpeedAwareAudioSink
+    audioSink
 ) {
 
     override fun supportsFormat(mediaCodecSelector: MediaCodecSelector, format: Format): Int {
@@ -40,12 +43,15 @@ internal class PlaybackSpeedAwareAudioRenderer(
         }
         val formatHasDrm = format.cryptoType != C.CRYPTO_TYPE_NONE
         val supportsFormatDrm = supportsFormatDrm(format)
-        val forcePcm = playbackSpeedAwareAudioSink.shouldForcePcmForFormat(format)
+        if (shouldDeferToExtensionDecoder(format)) {
+            return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
+        }
+        val forcePcm = shouldForcePcmForFormat(format)
 
         var audioOffloadSupport = AUDIO_OFFLOAD_NOT_SUPPORTED
         if (supportsFormatDrm && (!formatHasDrm || MediaCodecUtil.getDecryptOnlyDecoderInfo() != null)) {
             audioOffloadSupport = getRendererAudioOffloadSupport(format, forcePcm)
-            if (!forcePcm && playbackSpeedAwareAudioSink.supportsFormat(format)) {
+            if (!forcePcm && audioSink.supportsFormat(format)) {
                 return RendererCapabilities.create(
                     C.FORMAT_HANDLED,
                     ADAPTIVE_NOT_SEAMLESS,
@@ -54,10 +60,10 @@ internal class PlaybackSpeedAwareAudioRenderer(
                 )
             }
         }
-        if (MimeTypes.AUDIO_RAW == format.sampleMimeType && !playbackSpeedAwareAudioSink.supportsFormat(format)) {
+        if (MimeTypes.AUDIO_RAW == format.sampleMimeType && !audioSink.supportsFormat(format)) {
             return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
         }
-        if (!playbackSpeedAwareAudioSink.supportsFormat(
+        if (!audioSink.supportsFormat(
                 Util.getPcmFormat(C.ENCODING_PCM_16BIT, format.channelCount, format.sampleRate)
             )
         ) {
@@ -107,7 +113,10 @@ internal class PlaybackSpeedAwareAudioRenderer(
         format: Format,
         requiresSecureDecoder: Boolean
     ): List<MediaCodecInfo> {
-        val decoderInfos = if (!playbackSpeedAwareAudioSink.shouldForcePcmForFormat(format) && playbackSpeedAwareAudioSink.supportsFormat(format)) {
+        if (shouldDeferToExtensionDecoder(format)) {
+            return emptyList()
+        }
+        val decoderInfos = if (!shouldForcePcmForFormat(format) && audioSink.supportsFormat(format)) {
             MediaCodecUtil.getDecryptOnlyDecoderInfo()?.let(::listOf)
                 ?: MediaCodecUtil.getDecoderInfosSoftMatch(
                     mediaCodecSelector,
@@ -126,8 +135,24 @@ internal class PlaybackSpeedAwareAudioRenderer(
         return MediaCodecUtil.getDecoderInfosSortedByFormatSupport(decoderInfos, format)
     }
 
+    override fun getCodecNeedsEosPropagation(): Boolean {
+        return super.getCodecNeedsEosPropagation() ||
+            needsAmazonAc3EosWorkaround(
+                Build.VERSION.SDK_INT,
+                Build.MANUFACTURER,
+                Build.MODEL,
+                codecInfo?.name
+            )
+    }
+
+    override fun onDisabled() {
+        // A kept decoder would stop shouldUseBypass() being asked again on the next enable.
+        releaseCodec()
+        super.onDisabled()
+    }
+
     override fun shouldUseBypass(format: Format): Boolean {
-        if (playbackSpeedAwareAudioSink.shouldForcePcmForFormat(format)) {
+        if (shouldForcePcmForFormat(format)) {
             return false
         }
         return super.shouldUseBypass(format)
@@ -137,7 +162,7 @@ internal class PlaybackSpeedAwareAudioRenderer(
         if (forcePcm) {
             return AUDIO_OFFLOAD_NOT_SUPPORTED
         }
-        val audioSinkOffloadSupport = playbackSpeedAwareAudioSink.getFormatOffloadSupport(format)
+        val audioSinkOffloadSupport = audioSink.getFormatOffloadSupport(format)
         if (!audioSinkOffloadSupport.isFormatSupported) {
             return AUDIO_OFFLOAD_NOT_SUPPORTED
         }
@@ -149,5 +174,20 @@ internal class PlaybackSpeedAwareAudioRenderer(
             audioOffloadSupport = audioOffloadSupport or AUDIO_OFFLOAD_SPEED_CHANGE_SUPPORTED
         }
         return audioOffloadSupport
+    }
+
+    companion object {
+        // The Dolby AC-3 decoder on Fire TV with Android 10 or older can freeze when it is sent end of stream.
+        fun needsAmazonAc3EosWorkaround(
+            sdkInt: Int,
+            manufacturer: String?,
+            model: String?,
+            codecName: String?
+        ): Boolean {
+            return sdkInt <= 29 &&
+                manufacturer == "Amazon" &&
+                model?.startsWith("AFT") == true &&
+                codecName == "OMX.dolby.ac3.decoder"
+        }
     }
 }

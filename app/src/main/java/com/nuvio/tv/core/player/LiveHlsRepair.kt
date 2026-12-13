@@ -1,4 +1,4 @@
-﻿package com.nuvio.tv.core.player
+package com.nuvio.tv.core.player
 
 import android.net.Uri
 import androidx.annotation.OptIn
