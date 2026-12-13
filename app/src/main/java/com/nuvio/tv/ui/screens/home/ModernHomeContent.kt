@@ -255,9 +255,7 @@ fun ModernHomeContent(
     val stopHeroTrailer = remember { mutableStateOf<(() -> Unit)?>(null) }
     val shouldInterceptBack = remember {
         derivedStateOf {
-            if (!contentHasFocus.value) return@derivedStateOf false
-            if (fullscreenHeroTrailerPlaying.value) return@derivedStateOf true
-            activeRowKey.value != null && activeItemIndex.intValue > 0
+            fullscreenHeroTrailerPlaying.value
         }
     }
     LaunchedEffect(targetFocusStore) {
@@ -279,18 +277,6 @@ fun ModernHomeContent(
         BackHandler(enabled = shouldInterceptBack.value) {
             if (fullscreenHeroTrailerPlaying.value) {
                 stopHeroTrailer.value?.invoke()
-                return@BackHandler
-            }
-            val rowKey = activeRowKey.value ?: return@BackHandler
-            val listState = rowListStates[rowKey]
-            focusedItemByRow[rowKey] = 0
-            focusHolder.activeItemIndex = 0
-            activeItemIndex.intValue = 0
-            pendingRowFocusKey.value = rowKey
-            pendingRowFocusIndex.value = 0
-            pendingRowFocusNonce.intValue++
-            backScrollScope.launch {
-                listState?.scrollToItem(0, 0)
             }
         }
     }
