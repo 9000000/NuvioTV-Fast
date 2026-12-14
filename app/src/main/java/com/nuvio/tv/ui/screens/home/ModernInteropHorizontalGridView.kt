@@ -313,6 +313,53 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
         }
     }
 
+    /**
+     * Returns the live focused/targeted item position in this row so Back accurately
+     * recognizes index 0 even when Compose-side row maps lag behind during scrolling.
+     */
+    fun resolveCurrentFocusedPosition(): Int {
+        val focusedChild = findFocus()
+        val holderPos = if (focusedChild != null && focusedChild !== this) {
+            findContainingViewHolder(focusedChild)?.bindingAdapterPosition
+                ?.takeIf { it != RecyclerView.NO_POSITION }
+        } else {
+            null
+        }
+        return when {
+            pendingTargetPosition != RecyclerView.NO_POSITION -> pendingTargetPosition
+            holderPos != null -> holderPos
+            selectedPosition != RecyclerView.NO_POSITION -> selectedPosition
+            else -> 0
+        }
+    }
+
+    /**
+     * Atomically returns focus and scroll position to the first item (index 0) of this row,
+     * clearing stale restored/pending positions so focus can never snap back to an older poster.
+     */
+    fun returnToFirstItem() {
+        val total = rowAdapter?.itemCount ?: 0
+        if (total <= 0) return
+        stopScroll()
+        isHoldingHorizontalKey = false
+        isHoldingVerticalKey = false
+        restoredPosition = 0
+        pendingTargetPosition = 0
+        rowAdapter?.clearPendingFocusedItem()
+        prepareForIncomingFocus()
+        val firstVh = findViewHolderForAdapterPosition(0) as? LeanbackCardViewHolder
+        val animateRing = animationsEnabled && firstVh != null
+        setSelectedPosition(0)
+        ensureChildFocusAndRing(targetPos = 0, animated = animateRing)
+        val landedVh = findViewHolderForAdapterPosition(0)
+        if (landedVh != null && landedVh.itemView.hasFocus()) {
+            pendingTargetPosition = RecyclerView.NO_POSITION
+        }
+        rowAdapter?.getItem(0)?.let { firstItem ->
+            rowAdapter?.dispatchItemFocused(0, firstItem)
+        }
+    }
+
     fun prepareForRowChange() {
         collapseTransitionHelper.cancel(resetTranslations = true)
         rowAdapter?.collapseExpandedCardImmediate()
@@ -450,14 +497,15 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
                 if (position == pendingTargetPosition && child != null) {
                     pendingTargetPosition = RecyclerView.NO_POSITION
                 }
-                if (position == 0) {
-                    arrivalAt0Time = SystemClock.uptimeMillis()
-                } else {
-                    arrivedAt0FromEnd = true
-                    hasReleasedKeyAfterArrivingAt0 = false
+                if (!isIntermediateWhilePending) {
+                    if (position == 0) {
+                        arrivalAt0Time = SystemClock.uptimeMillis()
+                    } else {
+                        arrivedAt0FromEnd = true
+                        hasReleasedKeyAfterArrivingAt0 = false
+                    }
+                    restoredPosition = position
                 }
-
-                restoredPosition = position
 
                 val hasGridFocus = (hasFocus() || isFocused || (parent as? View)?.hasFocus() == true ||
                     isHoldingHorizontalKey || hasPending) && mayTakeFocus()
@@ -1034,16 +1082,16 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
                     val wasHoldingHorizontal = isHoldingHorizontalKey
                     isHoldingHorizontalKey = false
                     isHoldingVerticalKey = false
-                    pendingTargetPosition = RecyclerView.NO_POSITION
-                    if (wasHoldingHorizontal) {
-                        adapterRef?.flushPendingFocusedItem()
-                    }
                     if (event.repeatCount == 0 && onNavigateBack?.invoke() == true) {
                         consumedBackKeyDown = true
                         return true
                     }
                     if (event.repeatCount > 0 && consumedBackKeyDown) {
                         return true
+                    }
+                    pendingTargetPosition = RecyclerView.NO_POSITION
+                    if (wasHoldingHorizontal) {
+                        adapterRef?.flushPendingFocusedItem()
                     }
                     consumedBackKeyDown = false
                 }
