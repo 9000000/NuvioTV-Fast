@@ -8,8 +8,6 @@ import com.nuvio.tv.core.network.ArcDns
 import com.nuvio.tv.core.network.DnsChoice
 import com.nuvio.tv.core.network.DnsService
 import com.nuvio.tv.core.profile.ProfileManager
-import com.nuvio.tv.core.torrent.TorrServerAddonConfig
-import com.nuvio.tv.core.torrent.TorrServerAddonConfigData
 import com.nuvio.tv.data.local.ProfileDataStoreFactory
 import com.nuvio.tv.data.local.custom.CustomUiPreferencesDataStore
 import com.nuvio.tv.data.local.custom.TtsSettingsDataStore
@@ -23,22 +21,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Bridges non-ProfileDataStoreFactory custom settings (TorrServer, Live TV, Custom DNS DoH)
+ * Bridges non-ProfileDataStoreFactory custom settings (Live TV, Custom DNS DoH)
  * into a profile-scoped DataStore ("custom_extra_settings") so [com.nuvio.tv.core.sync.ProfileSettingsSyncService]
- * syncs 100% of fork customizations per profile via Nuvio's Supabase cloud blob.
+ * syncs them per profile via Nuvio's Supabase cloud blob. TorrServer stays device-local.
  */
 object CustomCloudSyncBridge {
     const val FEATURE = "custom_extra_settings"
 
     /**
-     * Hardware/device-dependent custom preference keys that stay strictly local
-     * and are never pushed to or overwritten by Supabase cloud sync.
+     * Device-local custom preference keys that stay strictly local and are never
+     * pushed to or overwritten by Supabase cloud sync.
      * (SurroundForkDataStore is excluded entirely at the feature level.)
      */
     private val localOnlyCustomKeys: Map<String, Set<String>> = mapOf(
@@ -50,6 +47,17 @@ object CustomCloudSyncBridge {
             "tts_surround_ac3_mix_enabled",
             "tts_surround_duck_volume",
             "tts_surround_lead_ms"
+        ),
+        FEATURE to setOf(
+            "torrserver_enabled",
+            "torrserver_use_embedded",
+            "torrserver_server_url",
+            "torrserver_addon_url",
+            "torrserver_auth_username",
+            "torrserver_auth_password",
+            "torrserver_preload",
+            "torrserver_save_to_db",
+            "torrserver_gst"
         )
     )
 
@@ -69,7 +77,7 @@ object CustomCloudSyncBridge {
     private var applyingFromCloud: Boolean = false
 
     @Volatile
-    private var torrServerConfigRef: TorrServerAddonConfig? = null
+    private var pendingCloudDnsChoice: DnsChoice? = null
 
     @Volatile
     private var factoryRef: ProfileDataStoreFactory? = null
@@ -79,20 +87,6 @@ object CustomCloudSyncBridge {
 
     @Volatile
     private var pendingMirrorJob: Job? = null
-
-    @Volatile
-    private var torrServerObserverJob: Job? = null
-
-    // TorrServer keys
-    private val keyTsEnabled = booleanPreferencesKey("torrserver_enabled")
-    private val keyTsEmbedded = booleanPreferencesKey("torrserver_use_embedded")
-    private val keyTsServerUrl = stringPreferencesKey("torrserver_server_url")
-    private val keyTsAddonUrl = stringPreferencesKey("torrserver_addon_url")
-    private val keyTsAuthUser = stringPreferencesKey("torrserver_auth_username")
-    private val keyTsAuthPass = stringPreferencesKey("torrserver_auth_password")
-    private val keyTsPreload = booleanPreferencesKey("torrserver_preload")
-    private val keyTsSaveToDb = booleanPreferencesKey("torrserver_save_to_db")
-    private val keyTsGst = booleanPreferencesKey("torrserver_gst")
 
     // Live TV keys
     private val keyLiveTvNavEnabled = booleanPreferencesKey("livetv_nav_enabled")
@@ -107,36 +101,19 @@ object CustomCloudSyncBridge {
     private val keyDnsService = stringPreferencesKey("dns_service")
     private val keyDnsCustomUrl = stringPreferencesKey("dns_custom_url")
 
-    fun attachTorrServerConfig(config: TorrServerAddonConfig) {
-        if (torrServerConfigRef === config && torrServerObserverJob?.isActive == true) return
-        torrServerObserverJob?.cancel()
-        torrServerConfigRef = config
-        startTorrServerObserverIfReady()
-    }
-
     fun attachAutoSync(factory: ProfileDataStoreFactory, profileManager: ProfileManager) {
         factoryRef = factory
         profileManagerRef = profileManager
         if (autoSyncAttached.compareAndSet(false, true)) {
-            ArcDns.onChange { notifyLocalChanged() }
-            LiveTvStorage.onSettingsChanged = { notifyLocalChanged() }
-        }
-        startTorrServerObserverIfReady()
-    }
-
-    private fun startTorrServerObserverIfReady() {
-        val config = torrServerConfigRef ?: return
-        if (factoryRef == null || profileManagerRef == null) return
-        if (torrServerObserverJob?.isActive == true) return
-        torrServerObserverJob = scope.launch {
-            var initialized = false
-            config.config.collectLatest {
-                if (!initialized) {
-                    initialized = true
-                    return@collectLatest
+            ArcDns.onChange {
+                val applied = pendingCloudDnsChoice
+                if (applied != null) {
+                    pendingCloudDnsChoice = null
+                    if (ArcDns.choice.value == applied) return@onChange
                 }
                 notifyLocalChanged()
             }
+            LiveTvStorage.onSettingsChanged = { notifyLocalChanged() }
         }
     }
 
@@ -153,7 +130,6 @@ object CustomCloudSyncBridge {
 
     suspend fun syncLocalToSnapshot(factory: ProfileDataStoreFactory, profileId: Int) {
         runCatching {
-            val ts = torrServerConfigRef?.config?.first()
             val dns = ArcDns.choice.value
             val navEnabled = LiveTvStorage.loadNavigationEnabled()
             val playlistUrl = LiveTvStorage.loadPlaylistUrl()
@@ -167,17 +143,6 @@ object CustomCloudSyncBridge {
             val cur = store.data.first()
 
             val needsWrite =
-                (ts != null && (
-                    cur[keyTsEnabled] != ts.enabled ||
-                        cur[keyTsEmbedded] != ts.useEmbeddedServer ||
-                        cur[keyTsServerUrl] != ts.serverUrl ||
-                        cur[keyTsAddonUrl] != ts.addonUrl ||
-                        cur[keyTsAuthUser] != ts.authUsername ||
-                        cur[keyTsAuthPass] != ts.authPassword ||
-                        cur[keyTsPreload] != ts.preload ||
-                        cur[keyTsSaveToDb] != ts.saveToDb ||
-                        cur[keyTsGst] != ts.gst
-                    )) ||
                 cur[keyDnsService] != dns.service.id ||
                 cur[keyDnsCustomUrl] != dns.customUrl ||
                 (navEnabled != null && cur[keyLiveTvNavEnabled] != navEnabled) ||
@@ -191,17 +156,6 @@ object CustomCloudSyncBridge {
             if (!needsWrite) return
 
             store.edit { dst ->
-                if (ts != null) {
-                    dst[keyTsEnabled] = ts.enabled
-                    dst[keyTsEmbedded] = ts.useEmbeddedServer
-                    dst[keyTsServerUrl] = ts.serverUrl
-                    dst[keyTsAddonUrl] = ts.addonUrl
-                    dst[keyTsAuthUser] = ts.authUsername
-                    dst[keyTsAuthPass] = ts.authPassword
-                    dst[keyTsPreload] = ts.preload
-                    dst[keyTsSaveToDb] = ts.saveToDb
-                    dst[keyTsGst] = ts.gst
-                }
                 dst[keyDnsService] = dns.service.id
                 dst[keyDnsCustomUrl] = dns.customUrl
                 navEnabled?.let { dst[keyLiveTvNavEnabled] = it }
@@ -222,27 +176,7 @@ object CustomCloudSyncBridge {
                 val prefs = factory.get(profileId, FEATURE).data.first()
                 if (prefs.asMap().isEmpty()) return
 
-                // 1. Restore TorrServer
-                val tsRef = torrServerConfigRef
-                if (tsRef != null && keyTsEnabled in prefs) {
-                    val current = tsRef.config.first()
-                    val restored = TorrServerAddonConfigData(
-                        enabled = prefs[keyTsEnabled] ?: current.enabled,
-                        useEmbeddedServer = prefs[keyTsEmbedded] ?: current.useEmbeddedServer,
-                        serverUrl = prefs[keyTsServerUrl] ?: current.serverUrl,
-                        addonUrl = prefs[keyTsAddonUrl] ?: current.addonUrl,
-                        authUsername = prefs[keyTsAuthUser] ?: current.authUsername,
-                        authPassword = prefs[keyTsAuthPass] ?: current.authPassword,
-                        preload = prefs[keyTsPreload] ?: current.preload,
-                        saveToDb = prefs[keyTsSaveToDb] ?: current.saveToDb,
-                        gst = prefs[keyTsGst] ?: current.gst
-                    )
-                    if (restored != current) {
-                        tsRef.updateConfig(restored)
-                    }
-                }
-
-                // 2. Restore Custom DNS (DoH)
+                // 1. Restore Custom DNS (DoH) without echoing ArcDns's async listener back as a local edit
                 val dnsServiceId = prefs[keyDnsService]
                 if (dnsServiceId != null) {
                     val restoredDns = DnsChoice(
@@ -250,32 +184,55 @@ object CustomCloudSyncBridge {
                         customUrl = prefs[keyDnsCustomUrl].orEmpty()
                     )
                     if (ArcDns.choice.value != restoredDns) {
+                        pendingCloudDnsChoice = restoredDns
                         ArcDns.set(restoredDns)
                     }
                 }
 
-                // 3. Restore Live TV settings & playlists
-                prefs[keyLiveTvNavEnabled]?.let { enabled ->
-                    LiveTvStorage.saveNavigationEnabled(enabled)
-                    runCatching { LiveTvRepository.setNavigationEnabled(enabled) }
+                // 2. Restore Live TV settings & playlists, then reload repository state once
+                var touchedLiveTv = false
+                prefs[keyLiveTvNavEnabled]?.let {
+                    LiveTvStorage.saveNavigationEnabled(it)
+                    touchedLiveTv = true
                 }
-                prefs[keyLiveTvPlaylistUrl]?.let { LiveTvStorage.savePlaylistUrl(it) }
-                prefs[keyLiveTvPlaylistsBlob]?.let { LiveTvStorage.savePlaylistsBlob(it) }
-                prefs[keyLiveTvFavoritesBlob]?.let { LiveTvStorage.saveFavoriteChannelIdsBlob(it) }
+                prefs[keyLiveTvPlaylistUrl]?.let {
+                    LiveTvStorage.savePlaylistUrl(it)
+                    touchedLiveTv = true
+                }
+                prefs[keyLiveTvPlaylistsBlob]?.let {
+                    LiveTvStorage.savePlaylistsBlob(it)
+                    touchedLiveTv = true
+                }
+                prefs[keyLiveTvFavoritesBlob]?.let {
+                    LiveTvStorage.saveFavoriteChannelIdsBlob(it)
+                    touchedLiveTv = true
+                }
                 prefs[keyLiveTvSettings]?.let { json ->
                     runCatching { gson.fromJson(json, LiveTvSettings::class.java) }
                         .getOrNull()
-                        ?.let { LiveTvStorage.saveLiveTvSettings(it) }
+                        ?.let {
+                            LiveTvStorage.saveLiveTvSettings(it)
+                            touchedLiveTv = true
+                        }
                 }
                 prefs[keyLiveTvStalker]?.let { json ->
                     runCatching { gson.fromJson(json, LiveTvStalkerSettings::class.java) }
                         .getOrNull()
-                        ?.let { LiveTvStorage.saveStalkerSettings(it) }
+                        ?.let {
+                            LiveTvStorage.saveStalkerSettings(it)
+                            touchedLiveTv = true
+                        }
                 }
                 prefs[keyLiveTvXtream]?.let { json ->
                     runCatching { gson.fromJson(json, LiveTvXtreamSettings::class.java) }
                         .getOrNull()
-                        ?.let { LiveTvStorage.saveXtreamSettings(it) }
+                        ?.let {
+                            LiveTvStorage.saveXtreamSettings(it)
+                            touchedLiveTv = true
+                        }
+                }
+                if (touchedLiveTv) {
+                    runCatching { LiveTvRepository.reloadFromStorage() }
                 }
             }
         } finally {

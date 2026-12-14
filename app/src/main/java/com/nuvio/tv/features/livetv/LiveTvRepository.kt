@@ -80,6 +80,7 @@ object LiveTvRepository {
         _navigationResetEvent.value = System.currentTimeMillis()
     }
 
+    @Volatile
     private var hasLoaded = false
     private var liveTvConfigServer: LiveTvConfigServer? = null
 
@@ -399,6 +400,46 @@ object LiveTvRepository {
         _isNavigationEnabled.value = enabled
         _uiState.update { it.copy(isNavigationEnabled = enabled) }
         publishNavigationVisibility()
+    }
+
+    /** Refreshes in-memory Live TV state after cloud sync updates [LiveTvStorage]. */
+    fun reloadFromStorage() {
+        val navEnabled = LiveTvStorage.loadNavigationEnabled() ?: true
+        _isNavigationEnabled.value = navEnabled
+        if (!hasLoaded) {
+            _uiState.update { it.copy(isNavigationEnabled = navEnabled) }
+            publishNavigationVisibility()
+            return
+        }
+        val playlists = loadSavedPlaylists()
+        val stalker = LiveTvStorage.loadStalkerSettings()
+        val xtream = LiveTvStorage.loadXtreamSettings()
+        val liveSettings = LiveTvStorage.loadLiveTvSettings()
+        val favorites = loadFavoriteChannelIds()
+        val prevState = _uiState.value
+        val prevSignature = computeConfigSignature(prevState.playlists, prevState.stalkerSettings, prevState.xtreamSettings)
+        val newSignature = computeConfigSignature(playlists, stalker, xtream)
+        _uiState.update {
+            it.copy(
+                playlistUrl = playlists.firstEnabledUrlSource(),
+                playlists = playlists,
+                stalkerSettings = stalker,
+                xtreamSettings = xtream,
+                favoriteChannelIds = favorites,
+                isNavigationEnabled = navEnabled,
+                settings = liveSettings
+            )
+        }
+        publishNavigationVisibility()
+        if (newSignature != prevSignature) {
+            scope.launch {
+                if (_uiState.value.hasPlaylist) {
+                    refresh(force = true, showLoadingIfHasChannels = _uiState.value.channels.isEmpty())
+                } else {
+                    _uiState.update { it.copy(channels = emptyList(), isLoading = false, errorMessage = null) }
+                }
+            }
+        }
     }
 
     fun saveStalkerSettings(settings: LiveTvStalkerSettings) {

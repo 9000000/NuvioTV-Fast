@@ -1,56 +1,52 @@
 package com.nuvio.tv.core.sync.custom
 
-import android.content.Context
-import com.nuvio.tv.TestPreferencesStore
-import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.core.sync.shouldExcludePreferenceFromProfileSettingsSync
-import com.nuvio.tv.core.torrent.TorrServerAddonConfig
-import com.nuvio.tv.data.local.ProfileDataStoreFactory
 import com.nuvio.tv.data.local.custom.CustomUiPreferencesDataStore
 import com.nuvio.tv.data.local.custom.SurroundForkDataStore
 import com.nuvio.tv.data.local.custom.TtsSettingsDataStore
-import io.mockk.every
-import io.mockk.mockk
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
 
 class CustomCloudSyncBridgeTest {
 
-    @get:Rule
-    val tempFolder = TemporaryFolder()
-
     @Test
-    fun `attaching TorrServerAddonConfig after attachAutoSync never observes null config flow`() = runBlocking {
-        val factory = mockk<ProfileDataStoreFactory>()
-        val extraStore = TestPreferencesStore()
-        every { factory.get(any(), CustomCloudSyncBridge.FEATURE) } returns extraStore
+    fun `torrserver keys stay local-only while livetv and dns keys sync`() {
+        val localOnlyTorrServerKeys = listOf(
+            "torrserver_enabled",
+            "torrserver_use_embedded",
+            "torrserver_server_url",
+            "torrserver_addon_url",
+            "torrserver_auth_username",
+            "torrserver_auth_password",
+            "torrserver_preload",
+            "torrserver_save_to_db",
+            "torrserver_gst"
+        )
+        localOnlyTorrServerKeys.forEach { key ->
+            assertTrue(
+                "Expected $key to stay local-only",
+                shouldExcludePreferenceFromProfileSettingsSync(CustomCloudSyncBridge.FEATURE, key)
+            )
+        }
 
-        val profileManager = mockk<ProfileManager>(relaxed = true)
-        every { profileManager.activeProfileId } returns MutableStateFlow(2)
-
-        val context = mockk<Context>(relaxed = true)
-        every { context.applicationContext } returns context
-        every { context.filesDir } returns tempFolder.root
-
-        // Mirrors production order: ProfileSettingsSyncService attaches first at startup,
-        // then TorrServerAddonConfig is constructed lazily when entering Settings -> Playback.
-        CustomCloudSyncBridge.attachAutoSync(factory, profileManager)
-        val torrServerConfig = TorrServerAddonConfig(context)
-
-        // Allow CustomCloudSyncBridge's IO observer coroutine to start collecting config.config.
-        delay(150)
-
-        assertNotNull(torrServerConfig.config)
-        val loaded = torrServerConfig.config.first()
-        assertFalse(loaded.enabled)
+        val syncedExtraKeys = listOf(
+            "dns_service",
+            "dns_custom_url",
+            "livetv_nav_enabled",
+            "livetv_playlist_url",
+            "livetv_playlists_blob",
+            "livetv_favorites_blob",
+            "livetv_settings",
+            "livetv_stalker_settings",
+            "livetv_xtream_settings"
+        )
+        syncedExtraKeys.forEach { key ->
+            assertFalse(
+                "Expected $key to sync",
+                shouldExcludePreferenceFromProfileSettingsSync(CustomCloudSyncBridge.FEATURE, key)
+            )
+        }
     }
 
     @Test
@@ -65,6 +61,12 @@ class CustomCloudSyncBridgeTest {
             shouldExcludePreferenceFromProfileSettingsSync(
                 CustomUiPreferencesDataStore.FEATURE,
                 "startup_tab"
+            )
+        )
+        assertFalse(
+            shouldExcludePreferenceFromProfileSettingsSync(
+                CustomUiPreferencesDataStore.FEATURE,
+                "modern_single_row_enabled"
             )
         )
 

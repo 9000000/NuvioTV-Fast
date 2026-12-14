@@ -72,10 +72,6 @@ class TorrServerAddonConfig @Inject constructor(
         }
         .distinctUntilChanged()
 
-    init {
-        com.nuvio.tv.core.sync.custom.CustomCloudSyncBridge.attachTorrServerConfig(this)
-    }
-
     fun setEnabled(enabled: Boolean) {
         scope.launch {
             context.torrServerAddonDataStore.edit { it[Keys.ENABLED] = enabled }
