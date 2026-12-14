@@ -224,6 +224,7 @@ fun LeanbackModernRow(
             fun applyInitialPosition() {
                 if (!gridView.hasFocus() && initialFocusPosition in items.indices) {
                     if (initialFocusPosition > 0) {
+                        android.util.Log.d("BackTrace", "applyInitialPosition row=$rowKey pos=$initialFocusPosition oldSel=${gridView.selectedPosition}")
                         gridView.setSelectedPosition(initialFocusPosition)
                     }
                     lastAppliedInitialPosition = initialFocusPosition
@@ -428,12 +429,15 @@ fun LeanbackModernRow(
             )
             rowGrids?.put(rowKey, gridView)
             adapter.submitItems(items)
-            if (initialFocusPosition in items.indices) {
+            if (initialFocusPosition in items.indices && !gridView.hasFocus()) {
+                if (gridView.restoredPosition != initialFocusPosition) {
+                    android.util.Log.d("BackTrace", "updateRestoredPos row=$rowKey ${gridView.restoredPosition}->$initialFocusPosition hasFocus=${gridView.hasFocus()} lastApplied=$lastAppliedInitialPosition")
+                }
                 gridView.restoredPosition = initialFocusPosition
                 if (initialFocusPosition != lastAppliedInitialPosition &&
-                    !gridView.hasFocus() &&
                     initialFocusPosition in 0 until adapter.itemCount
                 ) {
+                    android.util.Log.d("BackTrace", "updateSetSelectedPos row=$rowKey pos=$initialFocusPosition oldSel=${gridView.selectedPosition}")
                     gridView.setSelectedPosition(initialFocusPosition)
                     lastAppliedInitialPosition = initialFocusPosition
                     initialScrollApplied = true

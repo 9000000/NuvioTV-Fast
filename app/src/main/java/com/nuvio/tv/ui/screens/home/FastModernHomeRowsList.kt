@@ -1827,6 +1827,7 @@ internal fun FastModernHomeRowsList(
                 val savedIndex = (focusedItemByRowMap[targetKey] ?: 0)
                 if (grid != null && grid.isAttachedToWindow) {
                     (grid as? ModernInteropHorizontalGridView)?.prepareForIncomingFocus()
+                    android.util.Log.d("BackTrace", "sidebarClose restore key=$targetKey savedIndex=$savedIndex activeRow=${activeRowKey.value}")
                     grid.setSelectedPosition(savedIndex)
                     grid.requestFocus()
                     (grid as? ModernInteropHorizontalGridView)?.ensureChildFocusAndRing(targetPos = savedIndex, animated = false)
@@ -1860,6 +1861,9 @@ internal fun FastModernHomeRowsList(
             }
             val landedKey = effectiveActiveRowKey() ?: activeKey
             val landedGrid = landedKey?.let { rowGrids[it] }
+            if (keyEvent.keyCode == AndroidKeyEvent.KEYCODE_BACK) {
+                android.util.Log.d("BackTrace", "onEscapeKey BACK active=$activeKey landed=$landedKey hadHold=$hadHold")
+            }
             if (landedGrid != null && landedGrid.isAttachedToWindow) {
                 val cloneEvent = AndroidKeyEvent(keyEvent)
                 landedGrid.post {
@@ -2012,6 +2016,7 @@ internal fun FastModernHomeRowsList(
                             val currentGrid = rowGrids[row.key] as? ModernInteropHorizontalGridView
                             val actualPos = currentGrid?.resolveCurrentFocusedPosition()
                                 ?: (focusedItemByRowMap[row.key] ?: 0)
+                            android.util.Log.d("BackTrace", "onNavigateBack row=${row.key} actualPos=$actualPos mapPos=${focusedItemByRowMap[row.key]} activeRow=${activeRowKey.value} activeIdx=${activeItemIndex.value} sidebar=${isSidebarExpandedState.value}")
                             if (actualPos > 0) {
                                 navTargetRowKey.set(row.key)
                                 currentRowKeyTracker.set(row.key)
@@ -2086,6 +2091,7 @@ internal fun FastModernHomeRowsList(
 
                             // Always keep the focusedItemByRow map in sync for ALL rows
                             if (focusedItemByRowMap[rowKey] != index) {
+                                android.util.Log.d("BackTrace", "rowItemFocused mapUpdate row=$rowKey ${focusedItemByRowMap[rowKey]}->$index")
                                 focusedItemByRowMap[rowKey] = index
                             }
 

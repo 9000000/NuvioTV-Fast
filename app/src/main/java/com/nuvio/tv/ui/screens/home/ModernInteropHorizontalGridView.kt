@@ -3,6 +3,7 @@ package com.nuvio.tv.ui.screens.home
 import android.content.Context
 import android.graphics.Rect
 import android.os.SystemClock
+import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -97,6 +98,9 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
             val wasHolding = isHoldingHorizontalKey
             isHoldingHorizontalKey = false
             isHoldingVerticalKey = false
+            if (pendingTargetPosition != RecyclerView.NO_POSITION) {
+                Log.d("BackTrace", "globalFocusLost clear pending=$pendingTargetPosition sel=$selectedPosition restored=$restoredPosition")
+            }
             pendingTargetPosition = RecyclerView.NO_POSITION
             if (wasHolding) {
                 rowAdapter?.flushPendingFocusedItem()
@@ -223,7 +227,15 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
     private var lastHorizontalRepeatDispatchMs = 0L
     private var lastVerticalRepeatDispatchMs = 0L
     private var pendingTargetPosition = RecyclerView.NO_POSITION
+    private var returningToFirstDeadlineMs = 0L
     var restoredPosition: Int = 0
+
+    private fun isReturningToFirstActive(): Boolean =
+        returningToFirstDeadlineMs > 0L && SystemClock.uptimeMillis() <= returningToFirstDeadlineMs
+
+    private fun clearReturningToFirst() {
+        returningToFirstDeadlineMs = 0L
+    }
 
     private val rowAdapter: LeanbackRowAdapter?
         get() = adapter as? LeanbackRowAdapter
@@ -340,21 +352,43 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
     fun returnToFirstItem() {
         val total = rowAdapter?.itemCount ?: 0
         if (total <= 0) return
+        Log.d("BackTrace", "returnToFirstItem START total=$total sel=$selectedPosition restored=$restoredPosition pending=$pendingTargetPosition scrollState=$scrollState hasFocus=${hasFocus()} vh0=${findViewHolderForAdapterPosition(0) != null}")
         stopScroll()
         isHoldingHorizontalKey = false
         isHoldingVerticalKey = false
         restoredPosition = 0
         pendingTargetPosition = 0
+        returningToFirstDeadlineMs = SystemClock.uptimeMillis() + 600L
         rowAdapter?.clearPendingFocusedItem()
         prepareForIncomingFocus()
         val firstVh = findViewHolderForAdapterPosition(0) as? LeanbackCardViewHolder
         val animateRing = animationsEnabled && firstVh != null
+        // Park focus on the grid container before jumping when item 0 is offscreen so the old
+        // focused child cannot trigger GridLayoutManager to snap selectedPosition back to N.
+        if (firstVh == null || !firstVh.itemView.hasFocus()) {
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            isFocusable = true
+            isFocusableInTouchMode = true
+            super.requestFocus(View.FOCUS_DOWN, null)
+        }
         setSelectedPosition(0)
+        descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         ensureChildFocusAndRing(targetPos = 0, animated = animateRing)
         val landedVh = findViewHolderForAdapterPosition(0)
         if (landedVh != null && landedVh.itemView.hasFocus()) {
             pendingTargetPosition = RecyclerView.NO_POSITION
+            clearReturningToFirst()
+        } else {
+            post {
+                if (isAttachedToWindow && mayTakeFocus() && isReturningToFirstActive()) {
+                    if (selectedPosition != 0) {
+                        setSelectedPosition(0)
+                    }
+                    ensureChildFocusAndRing(targetPos = 0, animated = false)
+                }
+            }
         }
+        Log.d("BackTrace", "returnToFirstItem END sel=$selectedPosition restored=$restoredPosition pending=$pendingTargetPosition landed0=${landedVh != null} landed0Focus=${landedVh?.itemView?.hasFocus()}")
         rowAdapter?.getItem(0)?.let { firstItem ->
             rowAdapter?.dispatchItemFocused(0, firstItem)
         }
@@ -368,6 +402,7 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
         isHoldingVerticalKey = false
         pendingIncomingFocus = false
         pendingTargetPosition = RecyclerView.NO_POSITION
+        clearReturningToFirst()
         if (wasHolding) {
             rowAdapter?.flushPendingFocusedItem()
         }
@@ -467,6 +502,24 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
         addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
                 if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                    if (isReturningToFirstActive()) {
+                        val vh0 = findViewHolderForAdapterPosition(0)
+                        if (vh0 == null || !vh0.itemView.hasFocus()) {
+                            Log.d("BackTrace", "scrollIDLE keep pending=0 (returningToFirst) sel=$selectedPosition vh0=${vh0 != null}")
+                            isHoldingHorizontalKey = false
+                            post {
+                                if (isAttachedToWindow && mayTakeFocus() && isReturningToFirstActive()) {
+                                    if (selectedPosition != 0) setSelectedPosition(0)
+                                    ensureChildFocusAndRing(targetPos = 0, animated = false)
+                                }
+                            }
+                            return
+                        }
+                        clearReturningToFirst()
+                    }
+                    if (pendingTargetPosition != RecyclerView.NO_POSITION) {
+                        Log.d("BackTrace", "scrollIDLE clear pending=$pendingTargetPosition sel=$selectedPosition restored=$restoredPosition hasFocus=${hasFocus()}")
+                    }
                     isHoldingHorizontalKey = false
                     pendingTargetPosition = RecyclerView.NO_POSITION
                     rowAdapter?.flushPendingFocusedItem()
@@ -492,10 +545,27 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
                 position: Int,
                 subposition: Int
             ) {
+                val returningToFirst = isReturningToFirstActive()
+                if (returningToFirst && position != 0) {
+                    Log.d("BackTrace", "BLOCK stale onChildSelected pos=$position sel=$selectedPosition restored=$restoredPosition caller=${Throwable().stackTrace.take(6).joinToString(" <- ") { "${it.className.substringAfterLast('.')}:${it.lineNumber}" }}")
+                    post {
+                        if (isAttachedToWindow && mayTakeFocus() && isReturningToFirstActive()) {
+                            if (selectedPosition != 0) setSelectedPosition(0)
+                            ensureChildFocusAndRing(targetPos = 0, animated = false)
+                        }
+                    }
+                    return
+                }
                 val hasPending = pendingTargetPosition != RecyclerView.NO_POSITION
                 val isIntermediateWhilePending = hasPending && position != pendingTargetPosition
+                Log.d("BackTrace", "onChildSelected pos=$position sel=$selectedPosition restored=$restoredPosition pending=$pendingTargetPosition inter=$isIntermediateWhilePending hasChild=${child != null} hasFocus=${hasFocus()} returning=$returningToFirst")
                 if (position == pendingTargetPosition && child != null) {
-                    pendingTargetPosition = RecyclerView.NO_POSITION
+                    if (!returningToFirst || child.itemView.hasFocus()) {
+                        pendingTargetPosition = RecyclerView.NO_POSITION
+                        if (position == 0 && returningToFirst) {
+                            clearReturningToFirst()
+                        }
+                    }
                 }
                 if (!isIntermediateWhilePending) {
                     if (position == 0) {
@@ -570,6 +640,7 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
         } else {
             selectedPosition.coerceAtLeast(0)
         }
+        Log.d("BackTrace", "requestFocus dir=$direction targetPos=$targetPos pending=$pendingTargetPosition restored=$restoredPosition sel=$selectedPosition")
         val vh = findViewHolderForAdapterPosition(targetPos) as? LeanbackCardViewHolder
         if (vh != null) {
             val granted = vh.itemView.requestFocus(direction)
@@ -627,6 +698,11 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
         if (target != null && isDescendant(target)) {
             val holder = findContainingViewHolder(target) as? LeanbackCardViewHolder
             if (holder != null) {
+                val holderPos = holder.bindingAdapterPosition
+                if (holderPos == 0 && isReturningToFirstActive()) {
+                    clearReturningToFirst()
+                    pendingTargetPosition = RecyclerView.NO_POSITION
+                }
                 holder.updateFocusVisual(true)
                 if (!isOverlayRingActive) {
                     floatingRingView?.moveToTarget(
@@ -725,6 +801,9 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
             val wasHolding = isHoldingHorizontalKey
             isHoldingHorizontalKey = false
             isHoldingVerticalKey = false
+            if (pendingTargetPosition != RecyclerView.NO_POSITION) {
+                Log.d("BackTrace", "onFocusLost clear pending=$pendingTargetPosition sel=$selectedPosition restored=$restoredPosition")
+            }
             pendingTargetPosition = RecyclerView.NO_POSITION
             if (wasHolding) {
                 rowAdapter?.flushPendingFocusedItem()
@@ -799,6 +878,7 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
                     }
                 }
                 KeyEvent.KEYCODE_BACK -> {
+                    Log.d("BackTrace", "KEY_UP BACK consumed=$consumedBackKeyDown sel=$selectedPosition restored=$restoredPosition pending=$pendingTargetPosition")
                     if (consumedBackKeyDown) {
                         consumedBackKeyDown = false
                         return true
@@ -829,6 +909,7 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
             val hasExpandedOrAnimating = expandedOrAnimatingHolder != null
 
             fun dispatchHorizontalMove(target: Int, focusDir: Int) {
+                clearReturningToFirst()
                 pendingTargetPosition = target
                 val useFlipTransition = LeanbackCardExpandSpec.shouldUseNavigationCollapseTransition(
                     currentPos = currentPos,
@@ -1074,6 +1155,7 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
                     if (onNavigateUp?.invoke() == true) return true
                 }
                 KeyEvent.KEYCODE_BACK -> {
+                    Log.d("BackTrace", "KEY_DOWN BACK repeat=${event.repeatCount} sel=$selectedPosition restored=$restoredPosition pending=$pendingTargetPosition holdH=$isHoldingHorizontalKey holdV=$isHoldingVerticalKey holderPos=$resolvedHolderPos")
                     if (hasExpandedOrAnimating) {
                         collapseTransitionHelper.cancel(resetTranslations = true)
                         adapterRef.collapseExpandedCardImmediate()
@@ -1090,6 +1172,7 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
                         return true
                     }
                     pendingTargetPosition = RecyclerView.NO_POSITION
+                    clearReturningToFirst()
                     if (wasHoldingHorizontal) {
                         adapterRef?.flushPendingFocusedItem()
                     }
@@ -1099,6 +1182,7 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
                 KeyEvent.KEYCODE_ENTER,
                 KeyEvent.KEYCODE_NUMPAD_ENTER,
                 KeyEvent.KEYCODE_MENU -> {
+                    clearReturningToFirst()
                     if (isHoldingHorizontalKey) {
                         isHoldingHorizontalKey = false
                         pendingTargetPosition = RecyclerView.NO_POSITION
