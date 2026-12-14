@@ -2001,12 +2001,41 @@ internal fun FastModernHomeRowsList(
                     }
                 }
 
-                // [CUSTOM-HOOK: M05-BACK] Let Back bubble up to MainActivity to open the Sidebar
-                // instead of snapping focus back to index 0 or row 0's previous poster.
-                val onNavigateBack = remember {
+                // [CUSTOM-HOOK: M05-BACK] Back 1x on item > 0 returns to the first poster (index 0)
+                // of the current row; Back at index 0 bubbles to MainActivity to open the Sidebar
+                // (never jumps back to row 0 or an older poster).
+                val onNavigateBack = remember(animationsEnabled) {
                     {
                         onUserNavigated()
-                        false
+                        if (isSidebarExpandedState.value) {
+                            false
+                        } else {
+                            val currentActiveRowKey = effectiveActiveRowKey()
+                            val currentRowFocusedItem = currentActiveRowKey?.let { focusedItemByRowMap[it] } ?: 0
+                            if (currentRowFocusedItem > 0 && currentActiveRowKey != null) {
+                                focusedItemByRowMap[currentActiveRowKey] = 0
+                                latestOnActiveItemIndexChange.value(0)
+                                val currentGrid = rowGrids[currentActiveRowKey] as? ModernInteropHorizontalGridView
+                                if (currentGrid != null) {
+                                    currentGrid.prepareForIncomingFocus()
+                                    if (animationsEnabled) {
+                                        currentGrid.setSelectedPositionSmooth(0)
+                                    } else {
+                                        currentGrid.setSelectedPosition(0)
+                                    }
+                                    currentGrid.post {
+                                        if (currentGrid.isAttachedToWindow &&
+                                            navTargetRowKey.get() == currentActiveRowKey
+                                        ) {
+                                            currentGrid.ensureChildFocusAndRing(targetPos = 0, animated = false)
+                                        }
+                                    }
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        }
                     }
                 }
 

@@ -74,6 +74,7 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
     internal var configuredBackdropExpandEnabled: Boolean? = null
 
     private var hadRowFocus: Boolean = false
+    private var consumedBackKeyDown: Boolean = false
 
     private val isOverlayRingActive: Boolean
         get() = isVerticalGlideActive?.invoke() == true
@@ -749,6 +750,12 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
                         return true
                     }
                 }
+                KeyEvent.KEYCODE_BACK -> {
+                    if (consumedBackKeyDown) {
+                        consumedBackKeyDown = false
+                        return true
+                    }
+                }
             }
         }
 
@@ -1031,7 +1038,14 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
                     if (wasHoldingHorizontal) {
                         adapterRef?.flushPendingFocusedItem()
                     }
-                    if (onNavigateBack?.invoke() == true) return true
+                    if (event.repeatCount == 0 && onNavigateBack?.invoke() == true) {
+                        consumedBackKeyDown = true
+                        return true
+                    }
+                    if (event.repeatCount > 0 && consumedBackKeyDown) {
+                        return true
+                    }
+                    consumedBackKeyDown = false
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER,
                 KeyEvent.KEYCODE_ENTER,
