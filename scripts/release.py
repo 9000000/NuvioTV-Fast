@@ -24,6 +24,7 @@ CURRENT_DIR = Path(__file__).resolve().parent
 ROOT = CURRENT_DIR.parent if (CURRENT_DIR.parent / "app").exists() else CURRENT_DIR
 
 BUILD_GRADLE = ROOT / "app" / "build.gradle.kts"
+FORK_DEFAULTS = ROOT / "fork-defaults.properties"
 LOCAL_PROPS = ROOT / "local.properties"
 APK_DIR = ROOT / "app" / "build" / "outputs" / "apk" / "full" / "release"
 RELEASE_NOTES_FILE = ROOT / "RELEASE_NOTES.md"
@@ -86,7 +87,26 @@ else:
     GITHUB_REPO = configured_repo or auto_repo or "NuvioTV-Fast"
 TARGET_BRANCH = get_git_branch()
 
+def _read_fork_default_property(key: str):
+    if not FORK_DEFAULTS.exists():
+        return None
+    try:
+        with open(FORK_DEFAULTS, "r", encoding="utf-8") as f:
+            for line in f:
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                if stripped.startswith(f"{key}="):
+                    val = stripped.split("=", 1)[1].strip()
+                    return val if val else None
+    except Exception as e:
+        print(f"[WARN] Khong doc duoc {key} tu fork-defaults.properties: {e}")
+    return None
+
 def read_version():
+    fork_ver = _read_fork_default_property("FORK_VERSION_NAME")
+    if fork_ver:
+        return fork_ver
     if not BUILD_GRADLE.exists():
         return "0.9.14-beta"
     try:
@@ -100,6 +120,9 @@ def read_version():
     return "0.9.14-beta"
 
 def read_version_code():
+    fork_code = _read_fork_default_property("FORK_VERSION_CODE")
+    if fork_code and fork_code.isdigit():
+        return int(fork_code)
     if not BUILD_GRADLE.exists():
         return None
     try:
@@ -113,6 +136,48 @@ def read_version_code():
     return None
 
 def update_gradle_version(version_name: str, version_code: int = None) -> bool:
+    if FORK_DEFAULTS.exists():
+        try:
+            raw = FORK_DEFAULTS.read_bytes().decode("utf-8")
+            eol = "\r\n" if "\r\n" in raw else "\n"
+            updates = {"FORK_VERSION_NAME": str(version_name)}
+            if version_code is not None:
+                updates["FORK_VERSION_CODE"] = str(version_code)
+            lines = raw.splitlines(keepends=True)
+            seen = set()
+            new_lines = []
+            for line in lines:
+                ending = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
+                body = line[:-len(ending)] if ending else line
+                stripped = body.strip()
+                replaced = False
+                if stripped and not stripped.startswith("#"):
+                    for k, v in updates.items():
+                        if stripped.startswith(f"{k}="):
+                            new_lines.append(f"{k}={v}{ending}")
+                            seen.add(k)
+                            replaced = True
+                            break
+                if not replaced:
+                    new_lines.append(line)
+            for k, v in updates.items():
+                if k not in seen:
+                    if new_lines and not new_lines[-1].endswith(("\r\n", "\n")):
+                        new_lines[-1] += eol
+                    new_lines.append(f"{k}={v}{eol}")
+            new_raw = "".join(new_lines)
+            if new_raw != raw:
+                FORK_DEFAULTS.write_bytes(new_raw.encode("utf-8"))
+                details = [f"FORK_VERSION_NAME={version_name}"]
+                if version_code is not None:
+                    details.append(f"FORK_VERSION_CODE={version_code}")
+                print(f"[OK] Da cap nhat fork-defaults.properties: {', '.join(details)}")
+                return True
+            return False
+        except Exception as e:
+            print(f"[WARN] Khong the cap nhat phien ban vao fork-defaults.properties: {e}")
+            return False
+
     if not BUILD_GRADLE.exists():
         return False
     try:
@@ -734,7 +799,7 @@ def parse_arguments():
         "--version-code",
         type=int,
         default=None,
-        help="Tùy chỉnh versionCode trong build.gradle.kts (ví dụ: 1070)."
+        help="Tùy chỉnh versionCode trong fork-defaults.properties (ví dụ: 1243)."
     )
     parser.add_argument(
         "--publish",
@@ -865,7 +930,7 @@ def main():
     # Xác định phiên bản release:
     # 1. Nếu có truyền tham số phiên bản (ví dụ: .\release.bat 0.9.16 hoặc -v 0.9.16) -> lấy tham số đó
     # 2. Nếu chạy .\release.bat trong console (không có cờ -y/--yes) -> hiện prompt cho phép nhập số phiên bản
-    # 3. Mặc định (non-interactive hoặc bấm Enter): dùng phiên bản hiện tại từ app/build.gradle.kts
+    # 3. Mặc định (non-interactive hoặc bấm Enter): dùng phiên bản hiện tại từ fork-defaults.properties
     specified_version = args.version_flag or args.version_pos
     if specified_version:
         version = specified_version.strip().lstrip("v").lstrip("V")
@@ -900,15 +965,16 @@ def main():
     else:
         target_code = current_gradle_code
 
-    # Cập nhật app/build.gradle.kts nếu có thay đổi phiên bản hoặc versionCode
+    # Cập nhật fork-defaults.properties (hoặc app/build.gradle.kts nếu thiếu) nếu có thay đổi phiên bản hoặc versionCode
+    version_file_label = "fork-defaults.properties" if FORK_DEFAULTS.exists() else "app/build.gradle.kts"
     if not args.dry_run:
         if is_version_changed or (target_code != current_gradle_code):
             update_gradle_version(version, target_code)
     else:
         if is_version_changed:
-            print(f"[DRY-RUN] Sẽ cập nhật app/build.gradle.kts -> versionName = \"{version}\"")
+            print(f"[DRY-RUN] Sẽ cập nhật {version_file_label} -> versionName = \"{version}\"")
         if target_code != current_gradle_code:
-            print(f"[DRY-RUN] Sẽ tự động nâng app/build.gradle.kts -> versionCode = {target_code} (từ {current_gradle_code})")
+            print(f"[DRY-RUN] Sẽ tự động nâng {version_file_label} -> versionCode = {target_code} (từ {current_gradle_code})")
 
     tag = args.tag if args.tag else f"v{version}"
     title = args.title if args.title else f"Nuvio TV {tag.lstrip('v')}"
