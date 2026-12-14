@@ -43,8 +43,6 @@ def officialPlaybackReportsBaseUrl = forkDefaults.getProperty("OFFICIAL_PLAYBACK
 
 def forkAppId = forkDefaults.getProperty("FORK_APP_ID", "com.nuvio.tv.fast")
 def forkAppName = forkDefaults.getProperty("FORK_APP_NAME", "Nuvio TV")
-def forkVersionCode = forkDefaults.getProperty("FORK_VERSION_CODE", "1242").toInteger()
-def forkVersionName = forkDefaults.getProperty("FORK_VERSION_NAME", "1.9.7")
 
 def forkUseDebugReleaseSigning = "true".equalsIgnoreCase(forkEnv("CI_USE_DEBUG_SIGNING"))
 def forkReleaseStorePath = forkEnv("NUVIO_RELEASE_STORE_FILE") ?: forkLocalProps.getProperty("NUVIO_RELEASE_STORE_FILE")
@@ -64,8 +62,6 @@ def hasValidForkReleaseKeystore = forkReleaseKeystore.exists() && forkReleaseSto
 android {
     defaultConfig {
         applicationId = forkAppId
-        versionCode = forkVersionCode
-        versionName = forkVersionName
 
         buildConfigField("String", "TRAILER_API_URL", quoteConfig(resolveProp([[forkLocalProps, "TRAILER_API_URL"]], officialTrailerApiUrl)))
         buildConfigField("String", "TV_LOGIN_WEB_BASE_URL", quoteConfig(resolveProp([[forkLocalProps, "TV_LOGIN_WEB_BASE_URL"]], officialTvLoginWebBaseUrl)))
