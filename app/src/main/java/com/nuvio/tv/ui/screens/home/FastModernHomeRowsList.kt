@@ -2001,99 +2001,12 @@ internal fun FastModernHomeRowsList(
                     }
                 }
 
-                val onNavigateBack = remember(animationsEnabled) {
+                // [CUSTOM-HOOK: M05-BACK] Let Back bubble up to MainActivity to open the Sidebar
+                // instead of snapping focus back to index 0 or row 0's previous poster.
+                val onNavigateBack = remember {
                     {
                         onUserNavigated()
-                        if (isSidebarExpandedState.value) {
-                            false
-                        } else {
-                            val currentActiveRowKey = effectiveActiveRowKey()
-                            val currentRowFocusedItem = currentActiveRowKey?.let { focusedItemByRowMap[it] } ?: 0
-                            if (currentRowFocusedItem > 0 && currentActiveRowKey != null) {
-                                focusedItemByRowMap[currentActiveRowKey] = 0
-                                latestOnActiveItemIndexChange.value(0)
-                                val currentGrid = rowGrids[currentActiveRowKey]
-                                if (currentGrid != null) {
-                                    currentGrid.post {
-                                        // Bail out if the user already moved to another row.
-                                        if (currentGrid.isAttachedToWindow &&
-                                            navTargetRowKey.get() == currentActiveRowKey
-                                        ) {
-                                            if (animationsEnabled) {
-                                                currentGrid.setSelectedPositionSmooth(0)
-                                            } else {
-                                                currentGrid.setSelectedPosition(0)
-                                            }
-                                            currentGrid.requestFocus()
-                                        }
-                                    }
-                                }
-                                true
-                            } else if (targetRowIndexTracker > 0) {
-                                targetRowIndexTracker = 0
-                                val firstRow = latestCarouselRowsForLazy.value.list.firstOrNull()
-                                if (firstRow != null) {
-                                    val targetCardIndex = (focusedItemByRowMap[firstRow.key] ?: 0)
-                                        .coerceIn(0, (firstRow.items.list.size - 1).coerceAtLeast(0))
-                                    val currentGrid = rowGrids[currentActiveRowKey] as? ModernInteropHorizontalGridView
-                                    currentGrid?.prepareForRowChange()
-                                    currentGrid?.floatingRingView?.hideRing(false)
-                                    val firstGrid = rowGrids[firstRow.key]
-                                    if (firstGrid == null && currentGrid != null && currentGrid.hasFocus()) {
-                                        val overlayHost = verticalOverlayHostRef.get()
-                                        if (overlayHost != null && overlayHost.isAttachedToWindow) {
-                                            overlayHost.activateGlideFocus()
-                                        } else {
-                                            currentGrid.prepareForDetachment()
-                                            (currentGrid.parent as? ModernRowContainerLayout)?.isDetaching = true
-                                            currentGrid.clearFocus()
-                                        }
-                                    }
-                                    navTargetRowKey.set(firstRow.key)
-                                    currentRowKeyTracker.set(firstRow.key)
-                                    latestOnActiveRowKeyChange.value(firstRow.key)
-                                    latestOnActiveItemIndexChange.value(targetCardIndex)
-                                    scrollJob?.cancel()
-                                    scrollJob = coroutineScope.launch {
-                                        if (animationsEnabled) {
-                                            verticalRowListState.animateScrollToItem(0)
-                                        } else {
-                                            verticalRowListState.scrollToItem(0)
-                                        }
-                                    }
-                                    if (firstGrid != null) {
-                                        firstGrid.post {
-                                            if (firstGrid.isAttachedToWindow &&
-                                                navTargetRowKey.get() == firstRow.key
-                                            ) {
-                                                val modernGrid = firstGrid as? ModernInteropHorizontalGridView
-                                                modernGrid?.prepareForIncomingFocus()
-                                                if (animationsEnabled) {
-                                                    firstGrid.setSelectedPositionSmooth(targetCardIndex)
-                                                } else {
-                                                    firstGrid.setSelectedPosition(targetCardIndex)
-                                                }
-                                                firstGrid.requestFocus()
-                                                modernGrid?.ensureChildFocusAndRing(targetPos = targetCardIndex, animated = false)
-                                                if (!isVerticalGlideRef.get()) {
-                                                    verticalOverlayHostRef.get()?.deactivateGlideFocusAndHideRing()
-                                                }
-                                                firstGrid.post {
-                                                    modernGrid?.ensureChildFocusAndRing(targetPos = targetCardIndex, animated = false)
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        localPendingFocusRowKey = firstRow.key
-                                        localPendingFocusIndex = targetCardIndex
-                                        localPendingFocusNonce++
-                                    }
-                                }
-                                true
-                            } else {
-                                false
-                            }
-                        }
+                        false
                     }
                 }
 
