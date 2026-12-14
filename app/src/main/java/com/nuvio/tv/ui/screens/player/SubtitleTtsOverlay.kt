@@ -82,6 +82,7 @@ internal fun SubtitleTtsOverlay(
     isSurroundAc3MixActiveNow: Boolean = false,
     onSurroundAc3MixChange: (Boolean) -> Unit = {},
     onSurroundDuckVolumeChange: (Float) -> Unit = {},
+    onSurroundLeadMsChange: (Int) -> Unit = {},
     onPreviewVoice: () -> Unit,
     onOpenVoiceInstaller: () -> Unit,
     onDismiss: () -> Unit,
@@ -280,11 +281,27 @@ internal fun SubtitleTtsOverlay(
                                 val statusSuffix = if (isSurroundAc3MixActiveNow) " (AC-3 5.1)" else " (Stereo 2.0)"
                                 TtsSliderCard(
                                     title = "$baseTitle$statusSuffix",
-                                    valuePercent = surroundPct,
-                                    stepPercent = 5,
-                                    onValuePercentChange = { pct ->
+                                    value = surroundPct,
+                                    minValue = 0,
+                                    maxValue = 100,
+                                    step = 5,
+                                    valueText = "$surroundPct%",
+                                    onValueChange = { pct ->
                                         onSurroundDuckVolumeChange(pct / 100f)
                                     },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            item(key = "tts_surround_lead_ms") {
+                                val clampedLeadMs = SubtitleTtsTimingCalculator.clampSurroundLeadMs(config.surroundLeadMs)
+                                TtsSliderCard(
+                                    title = stringResource(R.string.tts_surround_lead_title),
+                                    value = clampedLeadMs,
+                                    minValue = SubtitleTtsTimingCalculator.MIN_SURROUND_LEAD_MS,
+                                    maxValue = SubtitleTtsTimingCalculator.MAX_SURROUND_LEAD_MS,
+                                    step = 50,
+                                    valueText = "$clampedLeadMs ms",
+                                    onValueChange = onSurroundLeadMsChange,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
@@ -591,31 +608,35 @@ private fun TtsActionCard(
 @Composable
 private fun TtsSliderCard(
     title: String,
-    valuePercent: Int,
-    stepPercent: Int,
-    onValuePercentChange: (Int) -> Unit,
+    value: Int,
+    minValue: Int,
+    maxValue: Int,
+    step: Int,
+    valueText: String,
+    onValueChange: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val clamped = valuePercent.coerceIn(0, 100)
-    val fraction = clamped / 100f
+    val clamped = value.coerceIn(minValue, maxValue)
+    val span = (maxValue - minValue).toFloat()
+    val fraction = if (span > 0f) ((clamped - minValue) / span).coerceIn(0f, 1f) else 0f
 
     Card(
         onClick = {
-            val next = if (clamped >= 100) 0 else (clamped + stepPercent).coerceAtMost(100)
-            onValuePercentChange(next)
+            val next = if (clamped >= maxValue) minValue else (clamped + step).coerceAtMost(maxValue)
+            onValueChange(next)
         },
         modifier = modifier.onPreviewKeyEvent { event ->
             val native = event.nativeKeyEvent
             if (native.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
             when (native.keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    val next = (clamped - stepPercent).coerceAtLeast(0)
-                    if (next != clamped) onValuePercentChange(next)
+                    val next = (clamped - step).coerceAtLeast(minValue)
+                    if (next != clamped) onValueChange(next)
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    val next = (clamped + stepPercent).coerceAtMost(100)
-                    if (next != clamped) onValuePercentChange(next)
+                    val next = (clamped + step).coerceAtMost(maxValue)
+                    if (next != clamped) onValueChange(next)
                     true
                 }
                 else -> false
@@ -659,7 +680,7 @@ private fun TtsSliderCard(
                         .padding(end = NuvioTheme.spacing.sm)
                 )
                 Text(
-                    text = "$clamped%",
+                    text = valueText,
                     style = MaterialTheme.typography.labelMedium,
                     color = NuvioTheme.colors.Secondary
                 )

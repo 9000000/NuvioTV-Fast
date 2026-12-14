@@ -116,6 +116,7 @@ internal fun BoxScope.PlayerCustomOverlays(
         isSurroundAc3MixActiveNow = uiState.isTtsAc3MixActiveNow,
         onSurroundAc3MixChange = { viewModel.onEvent(PlayerEvent.OnSetTtsSurroundAc3MixEnabled(it)) },
         onSurroundDuckVolumeChange = { viewModel.onEvent(PlayerEvent.OnSetTtsSurroundDuckVolume(it)) },
+        onSurroundLeadMsChange = { viewModel.onEvent(PlayerEvent.OnSetTtsSurroundLeadMs(it)) },
         onPreviewVoice = { viewModel.onEvent(PlayerEvent.OnPreviewTtsVoice()) },
         onOpenVoiceInstaller = { viewModel.onEvent(PlayerEvent.OnOpenTtsVoiceInstaller) },
         onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissTransientOverlay) },

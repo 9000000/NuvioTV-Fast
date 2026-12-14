@@ -9,6 +9,7 @@ data class RawSystemVoice(
     val language: String,
     val country: String,
     val requiresNetwork: Boolean,
+    val isInstalled: Boolean = true,
 )
 
 /**
@@ -60,7 +61,13 @@ object GoogleOfflineTtsVoiceSelector {
         return rawVoices
             .asSequence()
             .filter { it.name.isNotBlank() }
-            .filter { allowNetworkFallback || !it.requiresNetwork }
+            .filter { raw ->
+                if (allowNetworkFallback) {
+                    raw.isInstalled || raw.requiresNetwork
+                } else {
+                    !raw.requiresNetwork && raw.isInstalled
+                }
+            }
             .filter { raw ->
                 targetLang == null || matchesLanguage(
                     localeTag = resolveLocaleTag(raw),

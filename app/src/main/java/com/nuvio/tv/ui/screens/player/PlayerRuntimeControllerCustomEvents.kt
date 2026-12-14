@@ -95,6 +95,9 @@ internal fun PlayerRuntimeController.handleCustomPlayerEvent(event: PlayerEvent)
         is PlayerEvent.OnSetTtsSurroundDuckVolume -> {
             scope.launch { ttsSettingsDataStore.setTtsSurroundDuckVolume(event.volume) }
         }
+        is PlayerEvent.OnSetTtsSurroundLeadMs -> {
+            scope.launch { ttsSettingsDataStore.setTtsSurroundLeadMs(event.leadMs) }
+        }
         is PlayerEvent.OnPreviewTtsVoice -> {
             if (event.sampleText != null) {
                 subtitleTtsCoordinator.previewVoice(sampleText = event.sampleText)

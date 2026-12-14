@@ -179,4 +179,27 @@ class GoogleOfflineTtsVoiceSelectorTest {
         assertEquals("vi", GoogleOfflineTtsVoiceSelector.resolvePreferredLanguageCode("vi"))
         assertEquals("zh-CN", GoogleOfflineTtsVoiceSelector.resolvePreferredLanguageCode("zh_CN"))
     }
+
+    @Test
+    fun selectAvailableVoicesFiltersOutUninstalledLocalVoicesInBothModes() {
+        val mixed = listOf(
+            RawSystemVoice("vi-vn-x-vic-local", "vi-VN", "vi", "VN", requiresNetwork = false, isInstalled = false),
+            RawSystemVoice("vi-vn-x-gft-local", "vi-VN", "vi", "VN", requiresNetwork = false, isInstalled = true),
+            RawSystemVoice("vi-vn-x-gft-network", "vi-VN", "vi", "VN", requiresNetwork = true, isInstalled = false),
+        )
+
+        val offlineOnly = GoogleOfflineTtsVoiceSelector.selectAvailableVoices(
+            rawVoices = mixed,
+            allowNetworkFallback = false,
+            preferredLanguageCode = "vi",
+        )
+        assertEquals(listOf("vi-vn-x-gft-local"), offlineOnly.map { it.name })
+
+        val withFallback = GoogleOfflineTtsVoiceSelector.selectAvailableVoices(
+            rawVoices = mixed,
+            allowNetworkFallback = true,
+            preferredLanguageCode = "vi",
+        )
+        assertEquals(listOf("vi-vn-x-gft-local", "vi-vn-x-gft-network"), withFallback.map { it.name })
+    }
 }

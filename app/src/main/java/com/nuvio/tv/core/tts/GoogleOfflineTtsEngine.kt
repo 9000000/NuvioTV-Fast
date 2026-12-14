@@ -4,8 +4,10 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -72,6 +74,7 @@ class GoogleOfflineTtsEngine @Inject constructor(
         @Volatile var sampleRate: Int = DEFAULT_SYNTH_SAMPLE_RATE,
         @Volatile var channelCount: Int = 1,
         @Volatile var isFloat: Boolean = false,
+        @Volatile var supportedStreamingFormat: Boolean = true,
         @Volatile var receivedStreamingChunks: Boolean = false,
     )
 
@@ -376,8 +379,20 @@ class GoogleOfflineTtsEngine @Inject constructor(
         }
 
         var createdTts: TextToSpeech? = null
+        var earlyInitStatus: Int? = null
+        var constructing = true
         val listener = TextToSpeech.OnInitListener { status ->
-            onTtsInit(createdTts, status)
+            val shouldDefer = synchronized(ttsLock) {
+                if (constructing) {
+                    earlyInitStatus = status
+                    true
+                } else {
+                    false
+                }
+            }
+            if (!shouldDefer) {
+                onTtsInit(createdTts, status)
+            }
         }
         createdTts = runCatching {
             TextToSpeech(context, listener, GOOGLE_TTS_PACKAGE)
@@ -387,11 +402,17 @@ class GoogleOfflineTtsEngine @Inject constructor(
             _availability.value = GoogleTtsAvailability.ERROR
         }.getOrNull()
         tts = createdTts
+        val deferredStatus = synchronized(ttsLock) {
+            constructing = false
+            earlyInitStatus
+        }
 
         if (createdTts == null) {
             val dropped = pendingUtterance
             pendingUtterance = null
             dropped?.onCompleted?.let { callback -> runCatching(callback) }
+        } else if (deferredStatus != null) {
+            onTtsInit(createdTts, deferredStatus)
         }
     }
 
@@ -399,8 +420,15 @@ class GoogleOfflineTtsEngine @Inject constructor(
         return runCatching {
             val queryIntent = Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE)
                 .setPackage(GOOGLE_TTS_PACKAGE)
-            @Suppress("DEPRECATION")
-            val services = context.packageManager.queryIntentServices(queryIntent, 0)
+            val services = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.queryIntentServices(
+                    queryIntent,
+                    PackageManager.ResolveInfoFlags.of(0L),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.queryIntentServices(queryIntent, 0)
+            }
             services.isNotEmpty()
         }.getOrDefault(true)
     }
@@ -507,9 +535,15 @@ class GoogleOfflineTtsEngine @Inject constructor(
                         if (utteranceId == null) return
                         val capture = activePcmCapture
                         if (capture != null && capture.utteranceId == utteranceId) {
+                            val isFloat = audioFormat == AudioFormat.ENCODING_PCM_FLOAT
+                            val isSupported = isFloat || audioFormat == AudioFormat.ENCODING_PCM_16BIT
                             capture.sampleRate = sampleRateInHz.takeIf { it > 0 } ?: DEFAULT_SYNTH_SAMPLE_RATE
                             capture.channelCount = channelCount.coerceIn(1, 2)
-                            capture.isFloat = audioFormat == AudioFormat.ENCODING_PCM_FLOAT
+                            capture.isFloat = isFloat
+                            capture.supportedStreamingFormat = isSupported
+                            if (!isSupported) {
+                                Log.w(TAG, "Unsupported streaming PCM format=$audioFormat; falling back to WAV file")
+                            }
                             synchronized(ttsLock) {
                                 if (activeUtteranceId.get() == utteranceId) {
                                     activeUtteranceStarted = true
@@ -522,7 +556,10 @@ class GoogleOfflineTtsEngine @Inject constructor(
                     override fun onAudioAvailable(utteranceId: String?, audio: ByteArray?) {
                         if (utteranceId == null || audio == null || audio.isEmpty()) return
                         val capture = activePcmCapture ?: return
-                        if (capture.utteranceId != utteranceId || activeUtteranceId.get() != utteranceId) {
+                        if (!capture.supportedStreamingFormat ||
+                            capture.utteranceId != utteranceId ||
+                            activeUtteranceId.get() != utteranceId
+                        ) {
                             return
                         }
                         capture.receivedStreamingChunks = true
@@ -551,6 +588,10 @@ class GoogleOfflineTtsEngine @Inject constructor(
                     }
 
                     override fun onError(utteranceId: String?, errorCode: Int) {
+                        Log.w(TAG, "TTS utterance error id=$utteranceId errorCode=$errorCode")
+                        if (errorCode == TextToSpeech.ERROR_NOT_INSTALLED_YET) {
+                            handleVoiceNotInstalled()
+                        }
                         consumeCompletionCallback(utteranceId)
                     }
 
@@ -631,29 +672,11 @@ class GoogleOfflineTtsEngine @Inject constructor(
             )
             val matchedSystemVoice = pickedVoiceInfo?.let { picked ->
                 systemVoices.firstOrNull { voice ->
-                    voice.name == picked.name &&
-                        (utterance.allowNetworkVoiceFallback || !voice.isNetworkConnectionRequired)
+                    voice.name == picked.name && isVoiceUsableForMode(voice, utterance.allowNetworkVoiceFallback)
                 }
             }
 
-            if (matchedSystemVoice != null) {
-                if (appliedVoiceName != matchedSystemVoice.name) {
-                    currentTts.voice = matchedSystemVoice
-                    appliedVoiceName = matchedSystemVoice.name
-                    appliedLanguageTag = null
-                }
-                _activeVoiceName.value = matchedSystemVoice.name
-            } else if (utterance.allowNetworkVoiceFallback) {
-                val fallbackTag = utterance.preferredLanguageCode
-                if (appliedVoiceName != null || appliedLanguageTag != fallbackTag) {
-                    currentTts.language = Locale.forLanguageTag(fallbackTag)
-                    appliedVoiceName = null
-                    appliedLanguageTag = fallbackTag
-                }
-                _activeVoiceName.value = null
-            } else {
-                _availability.value = GoogleTtsAvailability.NO_OFFLINE_VOICE
-                _activeVoiceName.value = null
+            if (!applyVoiceOrLanguage(currentTts, matchedSystemVoice, systemVoices, allowedVoices, utterance)) {
                 consumeCompletionCallback(utteranceId)
                 return
             }
@@ -705,8 +728,11 @@ class GoogleOfflineTtsEngine @Inject constructor(
                 oldFileToDelete?.let { stale ->
                     drainExecutor.execute { deleteTempFileQuietly(stale) }
                 }
-                if (result == TextToSpeech.ERROR) {
-                    Log.w(TAG, "TextToSpeech.synthesizeToFile returned ERROR")
+                if (result != TextToSpeech.SUCCESS) {
+                    Log.w(TAG, "TextToSpeech.synthesizeToFile returned errorCode=$result")
+                    if (result == TextToSpeech.ERROR_NOT_INSTALLED_YET) {
+                        handleVoiceNotInstalled()
+                    }
                     deleteTempFileQuietly(tempFile)
                     consumeCompletionCallback(utteranceId)
                 } else if (activeUtteranceId.get() == utteranceId) {
@@ -722,8 +748,11 @@ class GoogleOfflineTtsEngine @Inject constructor(
                     params,
                     utteranceId,
                 )
-                if (result == TextToSpeech.ERROR) {
-                    Log.w(TAG, "TextToSpeech.speak returned ERROR")
+                if (result != TextToSpeech.SUCCESS) {
+                    Log.w(TAG, "TextToSpeech.speak returned errorCode=$result")
+                    if (result == TextToSpeech.ERROR_NOT_INSTALLED_YET) {
+                        handleVoiceNotInstalled()
+                    }
                     consumeCompletionCallback(utteranceId)
                 } else if (activeUtteranceId.get() == utteranceId) {
                     _isSpeaking.value = true
@@ -733,6 +762,86 @@ class GoogleOfflineTtsEngine @Inject constructor(
             Log.e(TAG, "GoogleOfflineTtsEngine speak failed", e)
             consumeCompletionCallback(utteranceId)
         }
+    }
+
+    private fun isVoiceInstalled(voice: Voice): Boolean =
+        voice.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true
+
+    private fun isVoiceUsableForMode(voice: Voice, allowNetworkFallback: Boolean): Boolean =
+        if (allowNetworkFallback) {
+            isVoiceInstalled(voice) || voice.isNetworkConnectionRequired
+        } else {
+            !voice.isNetworkConnectionRequired && isVoiceInstalled(voice)
+        }
+
+    private fun invalidateVoiceCache() {
+        cachedSystemVoices = emptyList()
+        cachedAllowedVoicesKey = null
+        cachedAllowedVoices = emptyList()
+        appliedVoiceName = null
+        appliedLanguageTag = null
+    }
+
+    private fun handleVoiceNotInstalled() {
+        invalidateVoiceCache()
+        _activeVoiceName.value = null
+        if (!allowNetworkVoiceFallbackSnapshot) {
+            _availability.value = GoogleTtsAvailability.NO_OFFLINE_VOICE
+        }
+    }
+
+    private fun applyVoiceOrLanguage(
+        currentTts: TextToSpeech,
+        matchedSystemVoice: Voice?,
+        systemVoices: List<Voice>,
+        allowedVoices: List<GoogleTtsVoiceInfo>,
+        utterance: PendingUtterance,
+    ): Boolean {
+        val candidates = buildList {
+            if (matchedSystemVoice != null) add(matchedSystemVoice)
+            for (info in allowedVoices) {
+                if (info.name == matchedSystemVoice?.name) continue
+                systemVoices.firstOrNull {
+                    it.name == info.name && isVoiceUsableForMode(it, utterance.allowNetworkVoiceFallback)
+                }?.let(::add)
+            }
+        }
+        for (candidate in candidates) {
+            if (appliedVoiceName == candidate.name) {
+                _activeVoiceName.value = candidate.name
+                return true
+            }
+            val voiceResult = currentTts.setVoice(candidate)
+            if (voiceResult == TextToSpeech.SUCCESS) {
+                appliedVoiceName = candidate.name
+                appliedLanguageTag = null
+                _activeVoiceName.value = candidate.name
+                return true
+            }
+            Log.w(TAG, "setVoice failed for ${candidate.name} result=$voiceResult")
+            if (voiceResult == TextToSpeech.ERROR_NOT_INSTALLED_YET) {
+                invalidateVoiceCache()
+            }
+        }
+        if (utterance.allowNetworkVoiceFallback) {
+            val fallbackTag = utterance.preferredLanguageCode
+            if (appliedVoiceName == null && appliedLanguageTag == fallbackTag) {
+                _activeVoiceName.value = null
+                return true
+            }
+            val langResult = currentTts.setLanguage(Locale.forLanguageTag(fallbackTag))
+            if (langResult >= TextToSpeech.LANG_AVAILABLE) {
+                appliedVoiceName = null
+                appliedLanguageTag = fallbackTag
+                _activeVoiceName.value = null
+                return true
+            }
+            Log.w(TAG, "setLanguage failed for $fallbackTag result=$langResult")
+            invalidateVoiceCache()
+        }
+        _availability.value = GoogleTtsAvailability.NO_OFFLINE_VOICE
+        _activeVoiceName.value = null
+        return false
     }
 
     private fun snapshotSystemVoices(currentTts: TextToSpeech): List<Voice> =
@@ -746,6 +855,7 @@ class GoogleOfflineTtsEngine @Inject constructor(
             language = locale?.language.orEmpty(),
             country = locale?.country.orEmpty(),
             requiresNetwork = voice.isNetworkConnectionRequired,
+            isInstalled = isVoiceInstalled(voice),
         )
     }
 
