@@ -619,6 +619,7 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
         }
 
         if (!target.isAttachedToWindow || !parent.isAttachedToWindow || resolvedCardW <= 0 || resolvedCardH <= 0 || parent.width <= 0) {
+            android.util.Log.d("BackTrace", "RING moveToTarget DEFER att=${target.isAttachedToWindow}/${parent.isAttachedToWindow} card=${resolvedCardW}x${resolvedCardH} pW=${parent.width}")
             target.post {
                 if (currentTargetView === target && isAttachedToWindow) {
                     moveToTarget(
@@ -699,6 +700,7 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
             alpha = 1f
             visibility = VISIBLE
         }
+        android.util.Log.d("BackTrace", "RING moveToTarget OK vis=$visibility alpha=$alpha tx=$translationX ty=$translationY w=$width h=$height card=${resolvedCardW}x${resolvedCardH} anim=$animated targetChanged=$targetChanged targetW=${target.width} targetH=${target.height} liveX=$useLiveTargetX")
 
         if (targetChanged && target.isLayoutRequested) {
             target.post {
@@ -923,6 +925,7 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
     }
 
     fun hideRing(immediate: Boolean = false) {
+        android.util.Log.d("BackTrace", "RING hideRing imm=$immediate prevVis=$visibility prevAlpha=$alpha caller=${Throwable().stackTrace.take(5).joinToString(" <- ") { "${it.className.substringAfterLast('.')}:${it.lineNumber}" }}")
         animate().cancel()
         cancelRingSizeMorph()
         currentTargetView = null
