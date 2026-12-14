@@ -555,12 +555,8 @@ internal fun FastNativeSidebarScaffold(
                                         runCatching { contentFocusRequester.requestFocus() }
                                     }
                                     onNavigateBack = {
-                                        if (!longPressBackHeld.value) {
-                                            onExitApp()
-                                        }
-                                        // Return false so NativeSidebarView consumes KEYCODE_BACK
-                                        // without double-invoking onNavigateBack or dropping focus
-                                        // while a "Press Back again to exit" toast is active.
+                                        // Let Compose BackHandler in FastNativeSidebarScaffold handle KEYCODE_BACK
+                                        // exactly once on ACTION_UP (prevents ACTION_DOWN + ACTION_UP double-fire).
                                         false
                                     }
                                     this.onSwitchProfile = onSwitchProfile
@@ -595,12 +591,7 @@ internal fun FastNativeSidebarScaffold(
                                     pendingContentFocusTransfer = true
                                     runCatching { contentFocusRequester.requestFocus() }
                                 }
-                                view.onNavigateBack = {
-                                    if (!longPressBackHeld.value) {
-                                        onExitApp()
-                                    }
-                                    false
-                                }
+                                view.onNavigateBack = { false }
                                 view.onSwitchProfile = onSwitchProfile
                                 if (isSidebarExpanded && !view.hasFocus()) {
                                     view.requestSidebarFocus(selectedDrawerRoute)

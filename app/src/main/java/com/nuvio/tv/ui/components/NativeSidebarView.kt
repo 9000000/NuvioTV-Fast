@@ -89,11 +89,12 @@ class NativeSidebarView @JvmOverloads constructor(
                     return true
                 }
                 KeyEvent.KEYCODE_BACK -> {
-                    if (onNavigateBack?.invoke() == true) {
+                    val handler = onNavigateBack
+                    if (handler != null && handler.invoke()) {
                         notifyClose(isRight = false)
                         return true
                     }
-                    return true
+                    return false
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
                     return true // Consume to stay in sidebar when pressing Left repeatedly
@@ -262,11 +263,12 @@ class NativeSidebarView @JvmOverloads constructor(
                                 return@setOnKeyListener true
                             }
                             KeyEvent.KEYCODE_BACK -> {
-                                if (onNavigateBack?.invoke() == true) {
+                                val handler = onNavigateBack
+                                if (handler != null && handler.invoke()) {
                                     notifyClose(isRight = false)
                                     return@setOnKeyListener true
                                 }
-                                return@setOnKeyListener true
+                                return@setOnKeyListener false
                             }
                             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_LEFT -> {
                                 return@setOnKeyListener true // Consume to prevent escape
@@ -426,11 +428,12 @@ class NativeSidebarView @JvmOverloads constructor(
                         return@setOnKeyListener true
                     }
                     KeyEvent.KEYCODE_BACK -> {
-                        if (onNavigateBack?.invoke() == true) {
+                        val handler = onNavigateBack
+                        if (handler != null && handler.invoke()) {
                             notifyClose(isRight = false)
                             return@setOnKeyListener true
                         }
-                        return@setOnKeyListener true
+                        return@setOnKeyListener false
                     }
                     KeyEvent.KEYCODE_DPAD_UP -> {
                         if (index > 0) {

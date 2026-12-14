@@ -66,6 +66,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -1351,6 +1352,7 @@ open class MainActivity : ComponentActivity() {
 
                     val confirmExitEnabled by profileManager.confirmExitEnabled.collectAsState()
                     var backPressedOnce by remember { mutableStateOf(false) }
+                    var lastBackExitAtMs by remember { mutableLongStateOf(0L) }
                     LaunchedEffect(backPressedOnce) {
                         if (backPressedOnce) {
                             delay(2000L)
@@ -1358,7 +1360,8 @@ open class MainActivity : ComponentActivity() {
                         }
                     }
                     val handleExitApp: () -> Unit = {
-                        if (!confirmExitEnabled || backPressedOnce) {
+                        val nowMs = android.os.SystemClock.elapsedRealtime()
+                        if (backPressedOnce && (nowMs - lastBackExitAtMs) <= 2000L) {
                             finishAffinity()
                             finishAndRemoveTask()
                             if (confirmExitEnabled) {
@@ -1367,6 +1370,7 @@ open class MainActivity : ComponentActivity() {
                             }
                         } else {
                             backPressedOnce = true
+                            lastBackExitAtMs = nowMs
                             Toast.makeText(this@MainActivity, getString(R.string.confirm_exit_toast), Toast.LENGTH_SHORT).show()
                         }
                     }
