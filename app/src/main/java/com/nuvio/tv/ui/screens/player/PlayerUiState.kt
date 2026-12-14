@@ -274,7 +274,7 @@ data class PlayerUiState(
     val showTorrentStats: Boolean = false,
     // When true, suppress all torrent stats text (buffer, seeds, peers, speed)
     // from loading overlay, rebuffering indicator, and corner overlay.
-    val hideTorrentStats: Boolean = true,
+    val hideTorrentStats: Boolean = false,
     val isLive: Boolean = false
 ) {
     /** Subtitle style to render with, after applying the HDR override for the current video. */

@@ -7,7 +7,6 @@ import com.nuvio.tv.R
 import com.nuvio.tv.core.torrent.TorrentModeCoordinator
 import com.nuvio.tv.core.torrent.TorrServerAddonConfig
 import com.nuvio.tv.core.torrent.TorrServerRemoteApi
-import com.nuvio.tv.core.torrent.TorrentSettings
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,7 +20,6 @@ import javax.inject.Inject
 data class TorrServerSettingsUiState(
     val enabled: Boolean = false,
     val useEmbeddedServer: Boolean = false,
-    val hideTorrentStats: Boolean = false,
     val serverUrl: String = "http://127.0.0.1:8090",
     val authUsername: String = "",
     val authPassword: String = "",
@@ -39,7 +37,6 @@ data class TorrServerSettingsUiState(
 sealed class TorrServerSettingsEvent {
     data class ToggleEnabled(val enabled: Boolean) : TorrServerSettingsEvent()
     data class ToggleUseEmbeddedServer(val enabled: Boolean) : TorrServerSettingsEvent()
-    data class ToggleHideTorrentStats(val enabled: Boolean) : TorrServerSettingsEvent()
     data class UpdateServerUrl(val url: String) : TorrServerSettingsEvent()
     data class UpdateCredentials(val user: String, val pass: String) : TorrServerSettingsEvent()
     data class TogglePreload(val enabled: Boolean) : TorrServerSettingsEvent()
@@ -54,7 +51,6 @@ class TorrServerSettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val addonConfig: TorrServerAddonConfig,
     private val remoteApi: TorrServerRemoteApi,
-    private val torrentSettings: TorrentSettings,
     private val torrentModeCoordinator: TorrentModeCoordinator
 ) : ViewModel() {
 
@@ -78,13 +74,6 @@ class TorrServerSettingsViewModel @Inject constructor(
                 }
             }
         }
-        viewModelScope.launch {
-            torrentSettings.settings.collectLatest { settings ->
-                _uiState.update {
-                    it.copy(hideTorrentStats = settings.hideTorrentStats)
-                }
-            }
-        }
     }
 
     fun onEvent(event: TorrServerSettingsEvent) {
@@ -95,9 +84,6 @@ class TorrServerSettingsViewModel @Inject constructor(
             is TorrServerSettingsEvent.ToggleUseEmbeddedServer -> {
                 addonConfig.setUseEmbeddedServer(event.enabled)
                 _uiState.update { it.copy(serverStatusMessage = null, serverStatusSuccess = null) }
-            }
-            is TorrServerSettingsEvent.ToggleHideTorrentStats -> {
-                torrentSettings.setHideTorrentStats(event.enabled)
             }
             is TorrServerSettingsEvent.UpdateServerUrl -> {
                 val normalized = TorrServerRemoteApi.normalizeServerUrl(event.url)

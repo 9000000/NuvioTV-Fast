@@ -206,16 +206,6 @@ fun TorrServerSettingsContent(
                             onToggle = { viewModel.onEvent(TorrServerSettingsEvent.ToggleGst(!uiState.gst)) }
                         )
                     }
-
-                    // Hide Torrent Stats (UI Overlay)
-                    item(key = "torrserver_hide_stats") {
-                        SettingsToggleRow(
-                            title = stringResource(R.string.settings_p2p_hide_stats_title),
-                            subtitle = stringResource(R.string.settings_p2p_hide_stats_subtitle),
-                            checked = uiState.hideTorrentStats,
-                            onToggle = { viewModel.onEvent(TorrServerSettingsEvent.ToggleHideTorrentStats(!uiState.hideTorrentStats)) }
-                        )
-                    }
                 }
 
                 SettingsVerticalScrollIndicators(state = listState)

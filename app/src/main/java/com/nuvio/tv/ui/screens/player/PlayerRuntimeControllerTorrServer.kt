@@ -54,7 +54,7 @@ internal fun PlayerRuntimeController.startRemoteTorrServerStatsPolling(
             try {
                 val stats = torrServerRemoteApi.getTorrentDetails(hash, serverUrlOverride = serverUrl)
                 if (stats != null) {
-                    val statsHidden = _uiState.value.hideTorrentStats
+                    val statsHidden = false
                     val speed = formatSpeed(context, stats.downloadSpeed)
                     val peerInfo = context.getString(
                         R.string.player_torrent_peer_info,

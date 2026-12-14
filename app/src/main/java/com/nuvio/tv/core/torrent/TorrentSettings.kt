@@ -37,7 +37,7 @@ enum class TorrentCacheSize(val bytes: Long) {
 data class TorrentSettingsData(
     val p2pEnabled: Boolean = false,
     val enableUpload: Boolean = true,
-    val hideTorrentStats: Boolean = true,
+    val hideTorrentStats: Boolean = false,
     val torrentProfile: TorrentProfile = TorrentProfile.BALANCED,
     val cacheSize: TorrentCacheSize = TorrentCacheSize.GB_2
 )
@@ -60,7 +60,7 @@ class TorrentSettings @Inject constructor(
         TorrentSettingsData(
             p2pEnabled = prefs[Keys.P2P_ENABLED] ?: false,
             enableUpload = prefs[Keys.ENABLE_UPLOAD] ?: true,
-            hideTorrentStats = prefs[Keys.HIDE_TORRENT_STATS] ?: true,
+            hideTorrentStats = prefs[Keys.HIDE_TORRENT_STATS] ?: false,
             torrentProfile = prefs[Keys.TORRENT_PROFILE]
                 ?.let { stored -> TorrentProfile.entries.firstOrNull { it.name == stored } }
                 ?: TorrentProfile.BALANCED,

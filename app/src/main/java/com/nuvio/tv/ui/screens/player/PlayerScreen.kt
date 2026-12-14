@@ -1381,7 +1381,7 @@ fun PlayerScreen(
         // Torrent stats overlay (top-right corner) — isolated recomposition scope.
         PlayerTorrentOverlayHost(
             visible = uiState.isTorrentStream && uiState.showTorrentStats &&
-                !uiState.hideTorrentStats && uiState.error == null && !postPlayRecommendationState.isVisible,
+                (!uiState.hideTorrentStats || uiState.isTorrServerStream) && uiState.error == null && !postPlayRecommendationState.isVisible,
             viewModel = viewModel,
             modifier = Modifier
                 .align(Alignment.TopEnd)

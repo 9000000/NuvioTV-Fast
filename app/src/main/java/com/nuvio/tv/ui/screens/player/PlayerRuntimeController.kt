@@ -988,7 +988,7 @@ class PlayerRuntimeController(
     private fun observeTorrentSettings() {
         scope.launch {
             torrentSettings.settings.collect { settings ->
-                _uiState.update { it.copy(hideTorrentStats = settings.hideTorrentStats) }
+                _uiState.update { it.copy(hideTorrentStats = if (it.isTorrServerStream) false else settings.hideTorrentStats) }
             }
         }
     }

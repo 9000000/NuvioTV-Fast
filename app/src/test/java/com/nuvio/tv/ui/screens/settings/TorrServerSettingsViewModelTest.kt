@@ -6,7 +6,6 @@ import com.nuvio.tv.core.torrent.TorrentModeCoordinator
 import com.nuvio.tv.core.torrent.TorrServerAddonConfig
 import com.nuvio.tv.core.torrent.TorrServerAddonConfigData
 import com.nuvio.tv.core.torrent.TorrServerRemoteApi
-import com.nuvio.tv.core.torrent.TorrentSettings
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -33,7 +32,6 @@ class TorrServerSettingsViewModelTest {
         coEvery { checkGStreamerSupport(any(), any(), any()) } returns Result.success(true)
         coEvery { healthCheck(any(), any(), any()) } returns Result.success("MatriX.134")
     }
-    private val torrentSettings = mockk<TorrentSettings>(relaxed = true)
     private val torrentModeCoordinator = mockk<TorrentModeCoordinator>(relaxed = true)
     private val context = mockk<Context>(relaxed = true)
 
@@ -42,7 +40,6 @@ class TorrServerSettingsViewModelTest {
             context = context,
             addonConfig = addonConfig,
             remoteApi = remoteApi,
-            torrentSettings = torrentSettings,
             torrentModeCoordinator = torrentModeCoordinator
         )
     }
@@ -61,17 +58,6 @@ class TorrServerSettingsViewModelTest {
         runCurrent()
 
         verify { torrentModeCoordinator.onTorrServerEnabledChanged(false) }
-    }
-
-    @Test
-    fun togglesHideTorrentStats() = runTest {
-        val viewModel = createViewModel()
-        runCurrent()
-
-        viewModel.onEvent(TorrServerSettingsEvent.ToggleHideTorrentStats(true))
-        runCurrent()
-
-        verify { torrentSettings.setHideTorrentStats(true) }
     }
 
     @Test

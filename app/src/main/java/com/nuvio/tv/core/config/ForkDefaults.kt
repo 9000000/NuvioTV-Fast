@@ -15,7 +15,7 @@ object ForkDefaults {
 
     // Decision 4A: preserve upstream legal/consent safety defaults for Native P2P
     const val P2P_ENABLED: Boolean = false
-    const val HIDE_TORRENT_STATS: Boolean = true
+    const val HIDE_TORRENT_STATS: Boolean = false
 
     // Subtitle defaults
     val SUBTITLE_TEXT_COLOR_ARGB: Int = Color.Yellow.toArgb()
