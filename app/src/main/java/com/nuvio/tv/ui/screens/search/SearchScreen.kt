@@ -1397,19 +1397,24 @@ private fun SearchInputField(
         var fieldValue by remember {
             mutableStateOf(TextFieldValue(text = query, selection = TextRange(query.length)))
         }
-        if (fieldValue.text != query) {
-            // External change (voice, recent search, clear): keep the cursor at the end.
-            fieldValue = TextFieldValue(text = query, selection = TextRange(query.length))
+        val effectiveFieldValue = reconcileSearchFieldValue(fieldValue, query)
+        // Reconcile state outside the composition body so selection never exceeds text bounds
+        // during focus bounces or rapid clears (fixes NUVIOTV-FAST-M).
+        LaunchedEffect(query) {
+            if (fieldValue != effectiveFieldValue) {
+                fieldValue = effectiveFieldValue
+            }
         }
 
         OutlinedTextField(
-            value = fieldValue,
+            value = effectiveFieldValue,
             onValueChange = { newValue ->
-                val isImeResetOnFocus = newValue.text.isEmpty() && fieldValue.text.isNotEmpty() &&
+                val isImeResetOnFocus = newValue.text.isEmpty() && effectiveFieldValue.text.isNotEmpty() &&
                     SystemClock.uptimeMillis() - focusGainedAtMs < IME_FOCUS_RESET_WINDOW_MS
                 if (!isImeResetOnFocus) {
-                    fieldValue = newValue
-                    if (newValue.text != query) onQueryChanged(newValue.text)
+                    val safeValue = clampTextFieldValue(newValue)
+                    fieldValue = safeValue
+                    if (safeValue.text != query) onQueryChanged(safeValue.text)
                 }
             },
             modifier = Modifier
@@ -1563,5 +1568,32 @@ private fun SearchInputField(
                 tint = NuvioTheme.colors.TextPrimary
             )
         }
+    }
+}
+
+internal fun clampTextFieldValue(value: TextFieldValue): TextFieldValue {
+    val maxOffset = value.text.length
+    val clampedSelection = TextRange(
+        start = value.selection.start.coerceIn(0, maxOffset),
+        end = value.selection.end.coerceIn(0, maxOffset)
+    )
+    val clampedComposition = value.composition?.let { comp ->
+        val start = comp.start.coerceIn(0, maxOffset)
+        val end = comp.end.coerceIn(0, maxOffset)
+        if (start == end) null else TextRange(start, end)
+    }
+    return if (clampedSelection == value.selection && clampedComposition == value.composition) {
+        value
+    } else {
+        value.copy(selection = clampedSelection, composition = clampedComposition)
+    }
+}
+
+internal fun reconcileSearchFieldValue(current: TextFieldValue, query: String): TextFieldValue {
+    val safeCurrent = clampTextFieldValue(current)
+    return if (safeCurrent.text == query) {
+        safeCurrent
+    } else {
+        TextFieldValue(text = query, selection = TextRange(query.length))
     }
 }
