@@ -32,17 +32,24 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
 
     private var initialized = false
     private val playbackFailure = AtomicReference<String?>(null)
+    private val observedPlaybackState = MpvObservedPlaybackState()
     private val failureObserver = object : MPV.EventObserver {
         override fun event(eventId: Int, data: MPVNode) {
             if (eventId == MPV.mpvEvent.MPV_EVENT_END_FILE) {
                 mpvPlaybackFailure(data)?.let(playbackFailure::set)
             }
         }
-        override fun eventProperty(property: String) = Unit
+        override fun eventProperty(property: String) {
+            observedPlaybackState.onPropertyUnavailable(property)
+        }
         override fun eventProperty(property: String, value: Long) = Unit
-        override fun eventProperty(property: String, value: Boolean) = Unit
+        override fun eventProperty(property: String, value: Boolean) {
+            observedPlaybackState.onBooleanProperty(property, value)
+        }
         override fun eventProperty(property: String, value: String) = Unit
-        override fun eventProperty(property: String, value: Double) = Unit
+        override fun eventProperty(property: String, value: Double) {
+            observedPlaybackState.onDoubleProperty(property, value)
+        }
         override fun eventProperty(property: String, value: MPVNode) = Unit
     }
 
@@ -118,6 +125,7 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
                     if (hi10pGnextSoftwareFallbackActive) add("hr-seek=no")
                 }.joinToString(",")
             }
+        observedPlaybackState.resetForNewMedia()
         if (startOption != null && holder.surface?.isValid == true) {
             ensureSurfaceAttachedIfAlreadyAvailable()
             loadFileWithOptions(url, startOption)
@@ -181,6 +189,7 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
         ensureInitialized()
         val requestKey = buildMediaRequestKey(url = url, headers = headers)
         markMediaRequested(url)
+        observedPlaybackState.resetForNewMedia()
         applyHeaders(url, headers)
         pendingInitialMediaUrl = null
         pendingInitialStartOption = null
@@ -225,17 +234,18 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
 
     fun setPaused(paused: Boolean) {
         if (!initialized) return
+        observedPlaybackState.onOptimisticPause(paused)
         mpv.setPropertyBoolean("pause", paused)
     }
 
     fun isPlayingNow(): Boolean {
         if (!initialized) return false
-        return mpv.getPropertyBoolean("pause") == false
+        return observedPlaybackState.isPlayingNow()
     }
 
     fun isPausedForCacheNow(): Boolean {
         if (!initialized) return false
-        return mpv.getPropertyBoolean("paused-for-cache") == true
+        return observedPlaybackState.isPausedForCacheNow()
     }
 
     fun demuxerCacheDurationSec(): Double {
@@ -261,7 +271,7 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
 
     fun isCoreIdleNow(): Boolean {
         if (!initialized) return false
-        return mpv.getPropertyBoolean("core-idle") == true
+        return observedPlaybackState.isCoreIdleNow()
     }
 
     fun markMediaRequested(url: String) {
@@ -291,13 +301,16 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
     fun seekToMs(positionMs: Long) {
         if (!initialized) return
         val seconds = (positionMs.coerceAtLeast(0L) / 1000.0)
+        observedPlaybackState.onOptimisticSeek(seconds)
         mpv.setPropertyDouble("time-pos", seconds)
     }
 
     /** Exact even when the file was loaded with `hr-seek=no`, where [seekToMs] lands on a keyframe. */
     fun seekToMsExact(positionMs: Long) {
         if (!initialized) return
-        val seconds = String.format(Locale.US, "%.3f", positionMs.coerceAtLeast(0L) / 1000.0)
+        val clampedSeconds = positionMs.coerceAtLeast(0L) / 1000.0
+        val seconds = String.format(Locale.US, "%.3f", clampedSeconds)
+        observedPlaybackState.onOptimisticSeek(clampedSeconds)
         runCatching { mpv.command("seek", seconds, "absolute+exact") }
             .onFailure { Log.w(TAG, "Exact seek failed: ${it.message}") }
     }
@@ -331,22 +344,12 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
 
     fun currentPositionMs(): Long {
         if (!initialized) return 0L
-        val timePos = mpv.getPropertyDouble("time-pos/full")
-            ?: mpv.getPropertyDouble("time-pos")
-            ?: 0.0
-        val seconds = mpvPlaybackPositionSec(
-            timePosSec = timePos,
-            audioPtsSec = mpv.getPropertyDouble("audio-pts"),
-            seeking = mpv.getPropertyBoolean("seeking") == true,
-            audioDelaySec = mpv.getPropertyDouble("audio-delay") ?: 0.0
-        )
-        return (seconds * 1000.0).roundToLong().coerceAtLeast(0L)
+        return observedPlaybackState.currentPositionMs()
     }
 
     fun durationMs(): Long {
         if (!initialized) return 0L
-        val seconds = mpv.getPropertyDouble("duration/full") ?: 0.0
-        return (seconds * 1000.0).roundToLong().coerceAtLeast(0L)
+        return observedPlaybackState.durationMs()
     }
 
     /** Live HLS/DASH in mpv is typically reported as not seekable. VOD HLS is seekable. */
@@ -511,8 +514,10 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
 
     fun setAudioDelayMs(delayMs: Int) {
         if (!initialized) return
+        val delaySec = audioDelayMsToSeconds(delayMs)
+        observedPlaybackState.onOptimisticAudioDelay(delaySec)
         runCatching {
-            mpv.setPropertyDouble("audio-delay", audioDelayMsToSeconds(delayMs))
+            mpv.setPropertyDouble("audio-delay", delaySec)
         }.onFailure {
             Log.w(TAG, "Failed to set audio delay on mpv (delayMs=$delayMs): ${it.message}")
         }
@@ -1096,12 +1101,20 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
     }
 
     override fun observeProperties() {
-        // Progress is polled by PlayerRuntimeController. Track-list and chapter-list changes are
-        // pushed so the poll can skip re-reading unchanged lists.
+        // Track-list/chapter-list and playback state are pushed asynchronously on mpv's event
+        // thread so main-thread progress polls never block in synchronous JNI property reads (NUVIOTV-FAST-J).
         mpv.observeProperty(MPV_TRACK_LIST_PROPERTY, MPV.mpvFormat.MPV_FORMAT_NONE)
         mpv.observeProperty(MPV_CHAPTER_LIST_PROPERTY, MPV.mpvFormat.MPV_FORMAT_NONE)
         mpv.observeProperty(MPV_SID_PROPERTY, MPV.mpvFormat.MPV_FORMAT_STRING)
         mpv.observeProperty(MPV_SUB_TEXT_PROPERTY, MPV.mpvFormat.MPV_FORMAT_STRING)
+        mpv.observeProperty(MPV_TIME_POS_PROPERTY, MPV.mpvFormat.MPV_FORMAT_DOUBLE)
+        mpv.observeProperty(MPV_AUDIO_PTS_PROPERTY, MPV.mpvFormat.MPV_FORMAT_DOUBLE)
+        mpv.observeProperty(MPV_SEEKING_PROPERTY, MPV.mpvFormat.MPV_FORMAT_FLAG)
+        mpv.observeProperty(MPV_AUDIO_DELAY_PROPERTY, MPV.mpvFormat.MPV_FORMAT_DOUBLE)
+        mpv.observeProperty(MPV_DURATION_PROPERTY, MPV.mpvFormat.MPV_FORMAT_DOUBLE)
+        mpv.observeProperty(MPV_PAUSE_PROPERTY, MPV.mpvFormat.MPV_FORMAT_FLAG)
+        mpv.observeProperty(MPV_PAUSED_FOR_CACHE_PROPERTY, MPV.mpvFormat.MPV_FORMAT_FLAG)
+        mpv.observeProperty(MPV_CORE_IDLE_PROPERTY, MPV.mpvFormat.MPV_FORMAT_FLAG)
     }
 
     /**
@@ -1339,4 +1352,103 @@ internal fun extractMpvUserAgentAndHeaders(
         }
     }
     return (userAgent ?: PlayerMediaSourceFactory.DEFAULT_USER_AGENT) to otherHeaders
+}
+
+internal const val MPV_TIME_POS_PROPERTY = "time-pos"
+internal const val MPV_AUDIO_PTS_PROPERTY = "audio-pts"
+internal const val MPV_SEEKING_PROPERTY = "seeking"
+internal const val MPV_AUDIO_DELAY_PROPERTY = "audio-delay"
+internal const val MPV_DURATION_PROPERTY = "duration"
+internal const val MPV_PAUSE_PROPERTY = "pause"
+internal const val MPV_PAUSED_FOR_CACHE_PROPERTY = "paused-for-cache"
+internal const val MPV_CORE_IDLE_PROPERTY = "core-idle"
+
+/**
+ * Lock-free cache of libmpv playback properties pushed on mpv's event thread so main-thread
+ * progress polls avoid blocking JNI calls while libmpv holds its internal lock.
+ */
+internal class MpvObservedPlaybackState {
+    @Volatile private var timePosSec: Double = 0.0
+    @Volatile private var audioPtsSec: Double? = null
+    @Volatile private var seeking: Boolean = false
+    @Volatile private var audioDelaySec: Double = 0.0
+    @Volatile private var durationSec: Double = 0.0
+    @Volatile private var paused: Boolean? = null
+    @Volatile private var pausedForCache: Boolean = false
+    @Volatile private var coreIdle: Boolean = false
+
+    fun onDoubleProperty(property: String, value: Double) {
+        if (!value.isFinite()) return
+        when (property) {
+            MPV_TIME_POS_PROPERTY -> timePosSec = value.coerceAtLeast(0.0)
+            MPV_AUDIO_PTS_PROPERTY -> audioPtsSec = value.coerceAtLeast(0.0)
+            MPV_AUDIO_DELAY_PROPERTY -> audioDelaySec = value
+            MPV_DURATION_PROPERTY -> durationSec = value.coerceAtLeast(0.0)
+        }
+    }
+
+    fun onBooleanProperty(property: String, value: Boolean) {
+        when (property) {
+            MPV_SEEKING_PROPERTY -> seeking = value
+            MPV_PAUSE_PROPERTY -> paused = value
+            MPV_PAUSED_FOR_CACHE_PROPERTY -> pausedForCache = value
+            MPV_CORE_IDLE_PROPERTY -> coreIdle = value
+        }
+    }
+
+    fun onPropertyUnavailable(property: String) {
+        when (property) {
+            MPV_TIME_POS_PROPERTY -> timePosSec = 0.0
+            MPV_AUDIO_PTS_PROPERTY -> audioPtsSec = null
+            MPV_SEEKING_PROPERTY -> seeking = false
+            MPV_AUDIO_DELAY_PROPERTY -> audioDelaySec = 0.0
+            MPV_DURATION_PROPERTY -> durationSec = 0.0
+            MPV_PAUSE_PROPERTY -> paused = null
+            MPV_PAUSED_FOR_CACHE_PROPERTY -> pausedForCache = false
+            MPV_CORE_IDLE_PROPERTY -> coreIdle = false
+        }
+    }
+
+    fun onOptimisticSeek(seconds: Double) {
+        if (!seconds.isFinite()) return
+        timePosSec = seconds.coerceAtLeast(0.0)
+        seeking = true
+    }
+
+    fun onOptimisticPause(paused: Boolean) {
+        this.paused = paused
+    }
+
+    fun onOptimisticAudioDelay(seconds: Double) {
+        if (!seconds.isFinite()) return
+        audioDelaySec = seconds
+    }
+
+    fun resetForNewMedia() {
+        timePosSec = 0.0
+        audioPtsSec = null
+        seeking = false
+        durationSec = 0.0
+        paused = null
+        pausedForCache = false
+        coreIdle = false
+    }
+
+    fun currentPositionMs(): Long {
+        val seconds = mpvPlaybackPositionSec(
+            timePosSec = timePosSec,
+            audioPtsSec = audioPtsSec,
+            seeking = seeking,
+            audioDelaySec = audioDelaySec
+        )
+        return (seconds * 1000.0).roundToLong().coerceAtLeast(0L)
+    }
+
+    fun durationMs(): Long = (durationSec * 1000.0).roundToLong().coerceAtLeast(0L)
+
+    fun isPlayingNow(): Boolean = paused == false
+
+    fun isPausedForCacheNow(): Boolean = pausedForCache
+
+    fun isCoreIdleNow(): Boolean = coreIdle
 }
