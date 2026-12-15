@@ -185,8 +185,8 @@ internal fun buildSidecarTtsTimingContext(
  */
 internal fun PlayerRuntimeController.revertSidecarAutoSyncTimeline(): Boolean {
     val activeKey = activeSidecarSubtitleKey ?: return false
-    val originalKey = originalSidecarSubtitleKey ?: return false
-    val originalCues = originalSidecarTimedCues
+    val originalKey = sidecarOriginalSubtitleKey ?: return false
+    val originalCues = sidecarOriginalTimedCues
     if (originalCues.isEmpty() || activeKey != originalKey) return false
     if (sidecarTimedCues === originalCues) return false
 

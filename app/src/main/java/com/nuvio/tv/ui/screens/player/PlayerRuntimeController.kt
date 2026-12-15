@@ -528,6 +528,11 @@ class PlayerRuntimeController(
     internal var hideSubtitleDelayOverlayJob: Job? = null
     internal var subtitleAutoSyncLoadJob: Job? = null
     internal var automaticSubtitleSyncJob: Job? = null // AutoSync hook
+    internal var autoSyncRunIdCounter: Long = 0L // AutoSync hook
+    internal var autoSyncPlaybackGeneration: Long = 0L // AutoSync hook
+    internal var autoSyncUserIntentGeneration: Long = 0L // AutoSync hook
+    internal var activeMpvAutoSyncTrackId: Int? = null // AutoSync hook
+    internal var activeLibassAutoSyncTrackId: String? = null // AutoSync hook
     /** mpv: the add-on subtitle download and sub-add in flight, which AutoSync lets land first. */
     internal var mpvAddonSubtitleSelectionJob: Job? = null // AutoSync hook
     /** ExoPlayer sidecar path: external addon cues without setMediaSource (preserves buffer). */
@@ -537,8 +542,9 @@ class PlayerRuntimeController(
     internal var activeSidecarSubtitleKey: String? = null
     // [CUSTOM-HOOK: sidecar-subtitles]
     internal var sidecarCuePrefixMaxEndUs: LongArray = LongArray(0)
-    internal var originalSidecarSubtitleKey: String? = null
-    internal var originalSidecarTimedCues: List<androidx.media3.extractor.text.CuesWithTiming> = emptyList()
+    /** Original un-retimed cues for the active sidecar URL so repeated upgrades never double-retime. */
+    internal var sidecarOriginalTimedCues: List<androidx.media3.extractor.text.CuesWithTiming> = emptyList() // AutoSync hook
+    internal var sidecarOriginalSubtitleKey: String? = null // AutoSync hook
     internal var sidecarTimedCues: List<androidx.media3.extractor.text.CuesWithTiming> = emptyList()
         set(value) {
             field = value

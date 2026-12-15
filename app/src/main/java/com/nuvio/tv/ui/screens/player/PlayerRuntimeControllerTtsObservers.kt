@@ -104,7 +104,7 @@ internal fun PlayerRuntimeController.observeSubtitleTts() {
         AutoSyncPreferences.enabled
             .collect { enabled ->
                 if (!enabled) {
-                    cancelAutomaticSubtitleSync()
+                    invalidateAutomaticSubtitleSyncUserIntent()
                     revertSidecarAutoSyncTimeline()
                 }
             }

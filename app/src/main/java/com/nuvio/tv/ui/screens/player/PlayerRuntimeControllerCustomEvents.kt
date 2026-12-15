@@ -11,7 +11,7 @@ import kotlinx.coroutines.launch
 internal fun PlayerRuntimeController.handleCustomPlayerEvent(event: PlayerEvent): Boolean {
     when (event) {
         PlayerEvent.OnRevertAutoSyncSubtitle -> {
-            cancelAutomaticSubtitleSync()
+            invalidateAutomaticSubtitleSyncUserIntent()
             if (revertSidecarAutoSyncTimeline()) {
                 setSubtitleDelayMs(targetMs = 0, showOverlay = false)
             }
