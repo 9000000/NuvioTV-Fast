@@ -58,6 +58,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -486,6 +487,11 @@ class ProfileSettingsSyncService @Inject constructor(
                 val serialized = buildJsonObject {
                     prefs.asMap().forEach { (key, rawValue) ->
                         if (shouldExcludePreferenceFromProfileSettingsSync(feature, key.name)) return@forEach
+                        if (isOversizedCloudPreferenceValue(rawValue)) {
+                            val length = (rawValue as String).length
+                            Log.w(TAG, "Skipping oversized preference from cloud export: $feature.${key.name} ($length chars)")
+                            return@forEach
+                        }
                         val encoded = encodePreferenceValue(rawValue) ?: return@forEach
                         put(key.name, encoded)
                     }
@@ -682,23 +688,26 @@ class ProfileSettingsSyncService @Inject constructor(
     }
 
     private fun buildFeatureSignature(prefs: Preferences, feature: String = ""): String {
-        return prefs.asMap()
+        val entries = prefs.asMap()
             .entries
             .mapNotNull { (key, rawValue) ->
                 if (shouldExcludePreferenceFromProfileSettingsSync(feature, key.name)) return@mapNotNull null
+                if (isOversizedCloudPreferenceValue(rawValue)) return@mapNotNull null
                 encodePreferenceValue(rawValue)?.let { encoded ->
-                    key.name to encoded.toString()
+                    key.name to encoded
                 }
             }
-            .sortedBy { it.first }
-            .joinToString(separator = "|") { (key, value) -> "$key=$value" }
+        return hashFeatureSignatureEntries(entries)
     }
 
     private fun buildFeatureSignature(featureJson: JsonObject, feature: String = ""): String {
-        return featureJson.entries
-            .filterNot { (key, _) -> shouldExcludePreferenceFromProfileSettingsSync(feature, key) }
-            .sortedBy { it.key }
-            .joinToString(separator = "|") { (key, value) -> "$key=$value" }
+        val entries = featureJson.entries
+            .filterNot { (key, value) ->
+                shouldExcludePreferenceFromProfileSettingsSync(feature, key) ||
+                    isOversizedCloudEncodedValue(value)
+            }
+            .map { (key, value) -> key to value }
+        return hashFeatureSignatureEntries(entries)
     }
 
     private fun captureLocalOnlyPreferenceEntries(
@@ -843,5 +852,170 @@ class ProfileSettingsSyncService @Inject constructor(
                 mutablePrefs[stringSetPreferencesKey(keyName)] = parsed
             }
         }
+    }
+}
+
+internal const val MAX_SYNCED_PREFERENCE_STRING_CHARS = 256 * 1024
+
+internal fun isOversizedCloudPreferenceValue(rawValue: Any?): Boolean =
+    rawValue is String && rawValue.length > MAX_SYNCED_PREFERENCE_STRING_CHARS
+
+internal fun isOversizedCloudEncodedValue(element: JsonElement): Boolean {
+    val obj = element as? JsonObject ?: return false
+    val type = (obj["type"] as? JsonPrimitive)?.contentOrNull ?: return false
+    if (type != "string") return false
+    val content = (obj["value"] as? JsonPrimitive)?.contentOrNull ?: return false
+    return content.length > MAX_SYNCED_PREFERENCE_STRING_CHARS
+}
+
+/**
+ * Computes a deterministic SHA-256 hex digest for a feature's preference entries without
+ * materializing giant intermediate JSON strings (prevents OOM on low-RAM TVs).
+ */
+internal fun hashFeatureSignatureEntries(entries: List<Pair<String, JsonElement>>): String {
+    val sink = Sha256DigestSink()
+    val sorted = entries.sortedBy { it.first }
+    sorted.forEachIndexed { index, (key, value) ->
+        if (index > 0) sink.writeAsciiByte('|'.code)
+        sink.writeRawString(key)
+        sink.writeAsciiByte('='.code)
+        sink.writeJsonElement(value)
+    }
+    return sink.finishHex()
+}
+
+private class Sha256DigestSink {
+    private val digest = MessageDigest.getInstance("SHA-256")
+    private val buffer = ByteArray(1024)
+    private var position = 0
+
+    fun writeAsciiByte(byte: Int) {
+        if (position == buffer.size) flush()
+        buffer[position++] = byte.toByte()
+    }
+
+    fun writeRawString(value: String) {
+        var i = 0
+        while (i < value.length) {
+            val ch = value[i]
+            if (ch.isHighSurrogate() && i + 1 < value.length && value[i + 1].isLowSurrogate()) {
+                writeCodePoint(Character.toCodePoint(ch, value[i + 1]))
+                i += 2
+            } else {
+                writeCodePoint(ch.code)
+                i++
+            }
+        }
+    }
+
+    fun writeJsonElement(element: JsonElement) {
+        when (element) {
+            is JsonNull -> writeAscii("null")
+            is JsonPrimitive -> {
+                if (element.isString) {
+                    writeJsonString(element.content)
+                } else {
+                    writeRawString(element.content)
+                }
+            }
+            is JsonArray -> {
+                writeAsciiByte('['.code)
+                element.forEachIndexed { index, item ->
+                    if (index > 0) writeAsciiByte(','.code)
+                    writeJsonElement(item)
+                }
+                writeAsciiByte(']'.code)
+            }
+            is JsonObject -> {
+                writeAsciiByte('{'.code)
+                element.entries.sortedBy { it.key }.forEachIndexed { index, (k, v) ->
+                    if (index > 0) writeAsciiByte(','.code)
+                    writeJsonString(k)
+                    writeAsciiByte(':'.code)
+                    writeJsonElement(v)
+                }
+                writeAsciiByte('}'.code)
+            }
+        }
+    }
+
+    private fun writeJsonString(value: String) {
+        writeAsciiByte('"'.code)
+        var i = 0
+        while (i < value.length) {
+            val ch = value[i]
+            when {
+                ch == '"' -> writeAscii("\\\"")
+                ch == '\\' -> writeAscii("\\\\")
+                ch == '\b' -> writeAscii("\\b")
+                ch == '\u000C' -> writeAscii("\\f")
+                ch == '\n' -> writeAscii("\\n")
+                ch == '\r' -> writeAscii("\\r")
+                ch == '\t' -> writeAscii("\\t")
+                ch.code < 0x20 -> {
+                    writeAscii("\\u00")
+                    val hex = HEX_DIGITS
+                    writeAsciiByte(hex[(ch.code ushr 4) and 0xF].code)
+                    writeAsciiByte(hex[ch.code and 0xF].code)
+                }
+                ch.isHighSurrogate() && i + 1 < value.length && value[i + 1].isLowSurrogate() -> {
+                    writeCodePoint(Character.toCodePoint(ch, value[i + 1]))
+                    i++
+                }
+                else -> writeCodePoint(ch.code)
+            }
+            i++
+        }
+        writeAsciiByte('"'.code)
+    }
+
+    private fun writeAscii(text: String) {
+        for (i in text.indices) {
+            writeAsciiByte(text[i].code)
+        }
+    }
+
+    private fun writeCodePoint(codePoint: Int) {
+        when {
+            codePoint < 0x80 -> writeAsciiByte(codePoint)
+            codePoint < 0x800 -> {
+                writeAsciiByte(0xC0 or (codePoint shr 6))
+                writeAsciiByte(0x80 or (codePoint and 0x3F))
+            }
+            codePoint < 0x10000 -> {
+                writeAsciiByte(0xE0 or (codePoint shr 12))
+                writeAsciiByte(0x80 or ((codePoint shr 6) and 0x3F))
+                writeAsciiByte(0x80 or (codePoint and 0x3F))
+            }
+            else -> {
+                writeAsciiByte(0xF0 or (codePoint shr 18))
+                writeAsciiByte(0x80 or ((codePoint shr 12) and 0x3F))
+                writeAsciiByte(0x80 or ((codePoint shr 6) and 0x3F))
+                writeAsciiByte(0x80 or (codePoint and 0x3F))
+            }
+        }
+    }
+
+    private fun flush() {
+        if (position > 0) {
+            digest.update(buffer, 0, position)
+            position = 0
+        }
+    }
+
+    fun finishHex(): String {
+        flush()
+        val hash = digest.digest()
+        val chars = CharArray(hash.size * 2)
+        for (i in hash.indices) {
+            val v = hash[i].toInt() and 0xFF
+            chars[i * 2] = HEX_DIGITS[v ushr 4]
+            chars[i * 2 + 1] = HEX_DIGITS[v and 0x0F]
+        }
+        return String(chars)
+    }
+
+    private companion object {
+        const val HEX_DIGITS = "0123456789abcdef"
     }
 }

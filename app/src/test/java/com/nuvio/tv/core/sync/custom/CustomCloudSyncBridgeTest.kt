@@ -4,7 +4,9 @@ import com.nuvio.tv.core.sync.shouldExcludePreferenceFromProfileSettingsSync
 import com.nuvio.tv.data.local.custom.CustomUiPreferencesDataStore
 import com.nuvio.tv.data.local.custom.SurroundForkDataStore
 import com.nuvio.tv.data.local.custom.TtsSettingsDataStore
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -107,5 +109,18 @@ class CustomCloudSyncBridgeTest {
                 "migrated_from_player_settings_v1"
             )
         )
+    }
+
+    @Test
+    fun `sanitizeCloudPlaylistsBlob rejects oversized inline M3U blobs and keeps normal blobs`() {
+        val normal = """[{"id":"p1","source":"https://example.com/list.m3u"}]"""
+        assertEquals(normal, CustomCloudSyncBridge.sanitizeCloudPlaylistsBlob(normal))
+
+        val atLimit = "a".repeat(CustomCloudSyncBridge.MAX_CLOUD_PLAYLISTS_BLOB_CHARS)
+        assertEquals(atLimit, CustomCloudSyncBridge.sanitizeCloudPlaylistsBlob(atLimit))
+
+        val oversized = "a".repeat(CustomCloudSyncBridge.MAX_CLOUD_PLAYLISTS_BLOB_CHARS + 1)
+        assertNull(CustomCloudSyncBridge.sanitizeCloudPlaylistsBlob(oversized))
+        assertNull(CustomCloudSyncBridge.sanitizeCloudPlaylistsBlob(null))
     }
 }

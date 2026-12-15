@@ -32,6 +32,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object CustomCloudSyncBridge {
     const val FEATURE = "custom_extra_settings"
+    internal const val MAX_CLOUD_PLAYLISTS_BLOB_CHARS = 256 * 1024
+
+    internal fun sanitizeCloudPlaylistsBlob(blob: String?): String? =
+        blob?.takeIf { it.length <= MAX_CLOUD_PLAYLISTS_BLOB_CHARS }
 
     /**
      * Device-local custom preference keys that stay strictly local and are never
@@ -133,7 +137,17 @@ object CustomCloudSyncBridge {
             val dns = ArcDns.choice.value
             val navEnabled = LiveTvStorage.loadNavigationEnabled()
             val playlistUrl = LiveTvStorage.loadPlaylistUrl()
-            val playlistsBlob = LiveTvStorage.loadPlaylistsBlob()
+            val rawPlaylistsBlob = LiveTvStorage.loadPlaylistsBlob()
+            val playlistsBlob = sanitizeCloudPlaylistsBlob(rawPlaylistsBlob)
+            val dropOversizedBlob = rawPlaylistsBlob != null && playlistsBlob == null
+            if (dropOversizedBlob) {
+                runCatching {
+                    android.util.Log.w(
+                        "CustomCloudSyncBridge",
+                        "Skipping oversized livetv_playlists_blob from cloud snapshot (${rawPlaylistsBlob.length} chars)"
+                    )
+                }
+            }
             val favoritesBlob = LiveTvStorage.loadFavoriteChannelIdsBlob()
             val liveTvSettingsJson = runCatching { gson.toJson(LiveTvStorage.loadLiveTvSettings()) }.getOrNull()
             val stalkerJson = runCatching { gson.toJson(LiveTvStorage.loadStalkerSettings()) }.getOrNull()
@@ -148,6 +162,7 @@ object CustomCloudSyncBridge {
                 (navEnabled != null && cur[keyLiveTvNavEnabled] != navEnabled) ||
                 (playlistUrl != null && cur[keyLiveTvPlaylistUrl] != playlistUrl) ||
                 (playlistsBlob != null && cur[keyLiveTvPlaylistsBlob] != playlistsBlob) ||
+                (dropOversizedBlob && cur[keyLiveTvPlaylistsBlob] != null) ||
                 (favoritesBlob != null && cur[keyLiveTvFavoritesBlob] != favoritesBlob) ||
                 (liveTvSettingsJson != null && cur[keyLiveTvSettings] != liveTvSettingsJson) ||
                 (stalkerJson != null && cur[keyLiveTvStalker] != stalkerJson) ||
@@ -160,7 +175,11 @@ object CustomCloudSyncBridge {
                 dst[keyDnsCustomUrl] = dns.customUrl
                 navEnabled?.let { dst[keyLiveTvNavEnabled] = it }
                 playlistUrl?.let { dst[keyLiveTvPlaylistUrl] = it }
-                playlistsBlob?.let { dst[keyLiveTvPlaylistsBlob] = it }
+                if (dropOversizedBlob) {
+                    dst.remove(keyLiveTvPlaylistsBlob)
+                } else {
+                    playlistsBlob?.let { dst[keyLiveTvPlaylistsBlob] = it }
+                }
                 favoritesBlob?.let { dst[keyLiveTvFavoritesBlob] = it }
                 liveTvSettingsJson?.let { dst[keyLiveTvSettings] = it }
                 stalkerJson?.let { dst[keyLiveTvStalker] = it }
@@ -199,7 +218,7 @@ object CustomCloudSyncBridge {
                     LiveTvStorage.savePlaylistUrl(it)
                     touchedLiveTv = true
                 }
-                prefs[keyLiveTvPlaylistsBlob]?.let {
+                sanitizeCloudPlaylistsBlob(prefs[keyLiveTvPlaylistsBlob])?.let {
                     LiveTvStorage.savePlaylistsBlob(it)
                     touchedLiveTv = true
                 }
