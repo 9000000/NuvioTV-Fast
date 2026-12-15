@@ -1,6 +1,7 @@
 package com.nuvio.tv.features.livetv
 
 import android.view.KeyEvent as AndroidKeyEvent
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -129,6 +130,20 @@ fun LiveTvGuideScreen(
     val programs by viewModel.programs.collectAsStateWithLifecycle()
     val user by viewModel.userState.collectAsStateWithLifecycle()
     val now by viewModel.now.collectAsStateWithLifecycle()
+    val pendingChannelDeepLink by LiveTvRepository.pendingChannelDeepLink.collectAsStateWithLifecycle()
+    val topContext = LocalContext.current
+
+    LaunchedEffect(pendingChannelDeepLink, ui.isLoading, ui.hasPlaylist) {
+        val request = pendingChannelDeepLink ?: return@LaunchedEffect
+        if (!ui.isLoading && !ui.hasPlaylist) {
+            LiveTvRepository.consumeChannelDeepLink(request)
+            Toast.makeText(
+                topContext,
+                topContext.getString(R.string.livetv_deeplink_no_playlist),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
 
     // Stop playback immediately when leaving the screen or backgrounding the app.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -371,6 +386,58 @@ private fun LiveTvGuideContent(
                 selectedGroupId = null
                 hasSyncedInitialGroupDrawer = false
             }
+        }
+    }
+
+    val pendingChannelDeepLink by LiveTvRepository.pendingChannelDeepLink.collectAsStateWithLifecycle()
+
+    LaunchedEffect(pendingChannelDeepLink, rawChannels, ui.isLoading) {
+        val request = pendingChannelDeepLink ?: return@LaunchedEffect
+        if (rawChannels.isEmpty() && ui.isLoading) return@LaunchedEffect
+        val matched = findChannelForDeepLink(rawChannels, request)
+        if (matched == null) {
+            if (!ui.isLoading) {
+                LiveTvRepository.consumeChannelDeepLink(request)
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.livetv_deeplink_channel_not_found, request.displayLabel),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            return@LaunchedEffect
+        }
+        LiveTvRepository.consumeChannelDeepLink(request)
+        selectedPlaylistId = null
+        selectedGroupId = ChannelGroup.ALL
+        val allGroups = buildLiveTvChannelGroups(
+            scopedChannels = rawChannels,
+            favoriteIds = favoriteSet,
+            recentIds = recentIds,
+            favoritesLabel = favLabel,
+            recentLabel = recentLabel,
+            allLabel = allChannelsLabel,
+            allChannels = rawChannels,
+            showRecent = settings.showRecentGroup
+        )
+        val allGroupChannels = filterChannelsForGroup(
+            scopedChannels = rawChannels,
+            groupId = ChannelGroup.ALL,
+            favoriteIds = favoriteSet,
+            recentIds = recentIds,
+            allChannels = rawChannels
+        )
+        drawerIndex = (allGroups.indexOfFirst { it.id == ChannelGroup.ALL }.coerceAtLeast(0)) + 1
+        channelIndex = allGroupChannels.indexOfFirst { it.key == matched.key }.coerceAtLeast(0)
+        focusArea = GuideFocusArea.CHANNEL_GRID
+        showPlaylistPicker = false
+        showQuickChannels = false
+        hasSyncedInitialGroupDrawer = true
+        if (playback.channelKey != matched.key) {
+            viewModel.play(matched, ChannelGroup.ALL)
+        }
+        isFullscreen = request.fullscreen
+        if (request.fullscreen) {
+            triggerOsd()
         }
     }
 

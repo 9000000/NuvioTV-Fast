@@ -96,5 +96,7 @@
     <string name="livetv_stalker_dialog_subtitle">Kết nối tới cổng MAG Stalker Portal bằng URL Portal và địa chỉ MAC</string>
     <string name="livetv_xtream_connected_toast">Kết nối Xtream thành công! (%1$d kênh)</string>
     <string name="livetv_xtream_dialog_subtitle">Kết nối Xtream Codes IPTV bằng thông tin máy chủ của bạn</string>
+    <string name="livetv_deeplink_channel_not_found">Không tìm thấy kênh: %1$s</string>
+    <string name="livetv_deeplink_no_playlist">Chưa cấu hình danh sách kênh Live TV.</string>
     <string name="settings_livetv_title">Live TV</string>
 </resources>

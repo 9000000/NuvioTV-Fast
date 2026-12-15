@@ -80,6 +80,19 @@ object LiveTvRepository {
         _navigationResetEvent.value = System.currentTimeMillis()
     }
 
+    private val _pendingChannelDeepLink = MutableStateFlow<LiveTvChannelDeepLinkRequest?>(null)
+    val pendingChannelDeepLink: StateFlow<LiveTvChannelDeepLinkRequest?> = _pendingChannelDeepLink.asStateFlow()
+
+    fun requestChannelDeepLink(request: LiveTvChannelDeepLinkRequest) {
+        _pendingChannelDeepLink.value = request
+    }
+
+    fun consumeChannelDeepLink(request: LiveTvChannelDeepLinkRequest) {
+        if (_pendingChannelDeepLink.value === request) {
+            _pendingChannelDeepLink.value = null
+        }
+    }
+
     @Volatile
     private var hasLoaded = false
     private var liveTvConfigServer: LiveTvConfigServer? = null
@@ -1013,3 +1026,79 @@ private fun unescapePlaylistField(value: String): String =
 
 private fun stablePlaylistId(source: String, index: Int): String =
     "playlist_${source.hashCode()}_$index"
+
+data class LiveTvChannelDeepLinkRequest(
+    val channel: String? = null,
+    val id: String? = null,
+    val tvgId: String? = null,
+    val name: String? = null,
+    val streamUrl: String? = null,
+    val playlist: String? = null,
+    val fullscreen: Boolean = true,
+    val requestedAtMs: Long = System.currentTimeMillis(),
+) {
+    val displayLabel: String
+        get() = name?.takeIf(String::isNotBlank)
+            ?: tvgId?.takeIf(String::isNotBlank)
+            ?: channel?.takeIf(String::isNotBlank)
+            ?: id?.takeIf(String::isNotBlank)
+            ?: streamUrl?.takeIf(String::isNotBlank)
+            ?: ""
+}
+
+private val deepLinkWhitespaceRegex = Regex("\\s+")
+
+private fun normalizeChannelLabel(value: String): String =
+    value.trim().lowercase().replace(deepLinkWhitespaceRegex, " ")
+
+/**
+ * Resolves an external Live TV deep-link target against loaded playlist channels.
+ * Prioritizes stable identifiers (`tvgId`, `name`) so dynamic M3U playlists keep working
+ * even when tokenized stream URLs change on refresh.
+ */
+internal fun findChannelForDeepLink(
+    channels: List<LiveTvChannel>,
+    request: LiveTvChannelDeepLinkRequest,
+): LiveTvChannel? {
+    if (channels.isEmpty()) return null
+    val playlistFilter = request.playlist?.trim()?.takeIf(String::isNotBlank)
+    val candidates = if (playlistFilter != null) {
+        channels.filter { ch ->
+            ch.playlistId == playlistFilter ||
+                ch.playlistName?.trim().equals(playlistFilter, ignoreCase = true)
+        }
+    } else {
+        channels
+    }
+    if (candidates.isEmpty()) return null
+
+    fun matchById(value: String): LiveTvChannel? =
+        candidates.firstOrNull { it.id == value }
+
+    fun matchByTvgId(value: String): LiveTvChannel? =
+        candidates.firstOrNull { it.tvgId?.trim().equals(value, ignoreCase = true) }
+
+    fun matchByName(value: String): LiveTvChannel? {
+        candidates.firstOrNull { it.name == value || it.tvgName == value }?.let { return it }
+        val normalized = normalizeChannelLabel(value)
+        return candidates.firstOrNull { ch ->
+            normalizeChannelLabel(ch.name) == normalized ||
+                ch.tvgName?.let(::normalizeChannelLabel) == normalized
+        }
+    }
+
+    fun matchByUrl(value: String): LiveTvChannel? =
+        candidates.firstOrNull { it.streamUrl == value }
+
+    request.id?.trim()?.takeIf(String::isNotBlank)?.let(::matchById)?.let { return it }
+    request.tvgId?.trim()?.takeIf(String::isNotBlank)?.let(::matchByTvgId)?.let { return it }
+    request.name?.trim()?.takeIf(String::isNotBlank)?.let(::matchByName)?.let { return it }
+    request.streamUrl?.trim()?.takeIf(String::isNotBlank)?.let(::matchByUrl)?.let { return it }
+    request.channel?.trim()?.takeIf(String::isNotBlank)?.let { value ->
+        matchById(value)?.let { return it }
+        matchByTvgId(value)?.let { return it }
+        matchByName(value)?.let { return it }
+        matchByUrl(value)?.let { return it }
+    }
+    return null
+}

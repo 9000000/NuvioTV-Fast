@@ -96,5 +96,7 @@
     <string name="livetv_stalker_dialog_subtitle">Connect to MAG Stalker Portal using your Portal URL and MAC Address</string>
     <string name="livetv_xtream_connected_toast">Connected to Xtream! (%1$d channels)</string>
     <string name="livetv_xtream_dialog_subtitle">Connect to Xtream Codes IPTV with your server credentials</string>
+    <string name="livetv_deeplink_channel_not_found">Channel not found: %1$s</string>
+    <string name="livetv_deeplink_no_playlist">No Live TV playlist configured.</string>
     <string name="settings_livetv_title">Live TV</string>
 </resources>

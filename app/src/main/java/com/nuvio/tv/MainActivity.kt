@@ -188,6 +188,8 @@ import com.nuvio.tv.domain.model.SettingsUiStyle
 import com.nuvio.tv.domain.model.resolveAppTheme
 import com.nuvio.tv.domain.model.resolveCustomThemeColors
 import com.nuvio.tv.domain.deeplink.AppDeepLink
+import com.nuvio.tv.features.livetv.LiveTvChannelDeepLinkRequest
+import com.nuvio.tv.features.livetv.LiveTvRepository
 import com.nuvio.tv.domain.repository.AddonRepository
 import com.nuvio.tv.ui.components.NuvioScrollDefaults
 import com.nuvio.tv.ui.components.BrandWordmark
@@ -1197,6 +1199,25 @@ open class MainActivity : ComponentActivity() {
                             is AppDeepLink.Party -> {
                                 pendingDeepLinkUrl.value = null
                                 navController.navigate(Screen.WatchParty.createRoute(deepLink.code)) {
+                                    launchSingleTop = true
+                                }
+                            }
+                            is AppDeepLink.LiveTv -> {
+                                pendingDeepLinkUrl.value = null
+                                if (deepLink.hasChannelTarget) {
+                                    LiveTvRepository.requestChannelDeepLink(
+                                        LiveTvChannelDeepLinkRequest(
+                                            channel = deepLink.channel,
+                                            id = deepLink.id,
+                                            tvgId = deepLink.tvgId,
+                                            name = deepLink.name,
+                                            streamUrl = deepLink.streamUrl,
+                                            playlist = deepLink.playlist,
+                                            fullscreen = deepLink.fullscreen,
+                                        )
+                                    )
+                                }
+                                navController.navigate(Screen.LiveTv.route) {
                                     launchSingleTop = true
                                 }
                             }

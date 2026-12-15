@@ -39,6 +39,7 @@ object DeepLinkParser {
                 ?.let(::normalizePartyCode)
                 ?.takeIf { it.length == PARTY_CODE_LENGTH }
                 ?.let(AppDeepLink::Party)
+            "livetv" -> parseLiveTvDeepLink(pathSegments, parsedUrl)
             "auth" -> null
             else -> {
                 if (looksLikeAddonHost(host)) {
@@ -68,6 +69,32 @@ object DeepLinkParser {
         val type = normalizeMediaType(pathSegments[0])
         val id = normalizeId(pathSegments[1])
         return if (type.isBlank() || id.isBlank()) null else AppDeepLink.Meta(type = type, id = id)
+    }
+
+    private fun parseLiveTvDeepLink(
+        pathSegments: List<String>,
+        parsedUrl: URI,
+    ): AppDeepLink.LiveTv? {
+        val pathChannel = when {
+            pathSegments.isEmpty() -> null
+            pathSegments[0].equals("channel", ignoreCase = true) && pathSegments.size >= 2 -> pathSegments[1]
+            else -> return null
+        }
+        val parameters = queryParameters(parsedUrl)
+        val fullscreenRaw = firstParameter(parameters, "fullscreen")
+        val fullscreen = when (fullscreenRaw?.lowercase()) {
+            "false", "0", "no" -> false
+            else -> true
+        }
+        return AppDeepLink.LiveTv(
+            channel = pathChannel ?: firstParameter(parameters, "channel"),
+            id = firstParameter(parameters, "id"),
+            tvgId = firstParameter(parameters, "tvgId", "tvg_id", "tvgid"),
+            name = firstParameter(parameters, "name", "title"),
+            streamUrl = firstParameter(parameters, "url", "streamUrl", "stream_url"),
+            playlist = firstParameter(parameters, "playlist", "playlistId", "playlist_id"),
+            fullscreen = fullscreen,
+        )
     }
 
     private fun parseProviderMetaDeepLink(

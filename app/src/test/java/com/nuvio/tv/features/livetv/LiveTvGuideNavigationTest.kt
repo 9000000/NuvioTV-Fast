@@ -495,4 +495,68 @@ class LiveTvGuideNavigationTest {
             )
         )
     }
+
+    @Test
+    fun `findChannelForDeepLink resolves by id, tvgId, normalized name, url, and playlist`() {
+        val channels = listOf(
+            LiveTvChannel(
+                id = "channel_p1_100",
+                name = "VTV1 HD",
+                streamUrl = "https://cdn.example/vtv1?token=new",
+                playlistId = "p1",
+                playlistName = "VN IPTV",
+                tvgId = "vtv1.vn",
+                tvgName = "VTV1 Official"
+            ),
+            LiveTvChannel(
+                id = "channel_p2_200",
+                name = "HBO",
+                streamUrl = "https://cdn2.example/hbo.m3u8",
+                playlistId = "p2",
+                playlistName = "Movies",
+                tvgId = "hbo.asia"
+            ),
+            LiveTvChannel(
+                id = "channel_p2_300",
+                name = "VTV1 HD",
+                streamUrl = "https://cdn2.example/vtv1-backup.m3u8",
+                playlistId = "p2",
+                playlistName = "Backup"
+            )
+        )
+
+        // Exact ID
+        assertEquals(
+            "channel_p2_200",
+            findChannelForDeepLink(channels, LiveTvChannelDeepLinkRequest(id = "channel_p2_200"))?.id
+        )
+        // Case-insensitive tvgId survives dynamic URL token rotation
+        assertEquals(
+            "channel_p1_100",
+            findChannelForDeepLink(channels, LiveTvChannelDeepLinkRequest(tvgId = "VTV1.VN"))?.id
+        )
+        // Normalized whitespace & case-insensitive name / tvgName
+        assertEquals(
+            "channel_p1_100",
+            findChannelForDeepLink(channels, LiveTvChannelDeepLinkRequest(name = "  vtv1   official "))?.id
+        )
+        // Exact stream URL
+        assertEquals(
+            "channel_p2_200",
+            findChannelForDeepLink(channels, LiveTvChannelDeepLinkRequest(streamUrl = "https://cdn2.example/hbo.m3u8"))?.id
+        )
+        // Generic /channel/<value> checks id -> tvgId -> name -> streamUrl
+        assertEquals(
+            "channel_p1_100",
+            findChannelForDeepLink(channels, LiveTvChannelDeepLinkRequest(channel = "vtv1.vn"))?.id
+        )
+        // Playlist filter disambiguates duplicate channel names and returns null when playlist mismatches
+        assertEquals(
+            "channel_p2_300",
+            findChannelForDeepLink(channels, LiveTvChannelDeepLinkRequest(name = "VTV1 HD", playlist = "Backup"))?.id
+        )
+        assertNull(
+            findChannelForDeepLink(channels, LiveTvChannelDeepLinkRequest(name = "VTV1 HD", playlist = "NonExistent"))
+        )
+    }
 }

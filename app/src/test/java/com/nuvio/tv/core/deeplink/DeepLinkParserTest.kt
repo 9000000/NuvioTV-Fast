@@ -70,4 +70,46 @@ class DeepLinkParserTest {
     fun doesNotTreatNonHostStremioLinkAsAddonInstall() {
         assertNull(DeepLinkParser.parse("stremio://detail/series/tt0944947"))
     }
+
+    @Test
+    fun parsesBareLiveTvDeepLink() {
+        val parsed = DeepLinkParser.parse("nuvio://livetv")
+        assertEquals(AppDeepLink.LiveTv(), parsed)
+        assertEquals(false, (parsed as AppDeepLink.LiveTv).hasChannelTarget)
+    }
+
+    @Test
+    fun parsesLiveTvChannelPathDeepLink() {
+        assertEquals(
+            AppDeepLink.LiveTv(channel = "VTV1 HD"),
+            DeepLinkParser.parse("nuvio://livetv/channel/VTV1%20HD")
+        )
+        assertEquals(
+            AppDeepLink.LiveTv(channel = "http://example.com/live.m3u8"),
+            DeepLinkParser.parse("nuvio://livetv/channel/http%3A%2F%2Fexample.com%2Flive.m3u8")
+        )
+    }
+
+    @Test
+    fun parsesLiveTvQueryDeepLink() {
+        val parsed = DeepLinkParser.parse(
+            "nuvio://livetv?tvgId=vtv1.vn&name=VTV1%20HD&playlist=VN%20IPTV&fullscreen=false"
+        )
+        assertEquals(
+            AppDeepLink.LiveTv(
+                tvgId = "vtv1.vn",
+                name = "VTV1 HD",
+                playlist = "VN IPTV",
+                fullscreen = false,
+            ),
+            parsed
+        )
+        assertEquals(true, (parsed as AppDeepLink.LiveTv).hasChannelTarget)
+    }
+
+    @Test
+    fun rejectsMalformedLiveTvPaths() {
+        assertNull(DeepLinkParser.parse("nuvio://livetv/invalid"))
+        assertNull(DeepLinkParser.parse("nuvio://livetv/channel"))
+    }
 }
