@@ -281,6 +281,9 @@ fun LeanbackNativeGrid(
             adapter.submitItems(items)
         },
         onRelease = { gridView ->
+            if (gridView.hasFocus()) {
+                gridView.clearFocus()
+            }
             if (gridViewRef === gridView) {
                 gridViewRef = null
             }

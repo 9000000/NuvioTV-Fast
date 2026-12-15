@@ -12,6 +12,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -37,6 +38,7 @@ class NativeSidebarView @JvmOverloads constructor(
     var onNavigateRight: (() -> Unit)? = null
     var onNavigateBack: (() -> Boolean)? = null
     var onSwitchProfile: (() -> Unit)? = null
+    var onFocusStateChanged: ((Boolean) -> Unit)? = null
 
     var isFloating: Boolean = true
         set(value) {
@@ -63,19 +65,53 @@ class NativeSidebarView @JvmOverloads constructor(
     private val textNormal = Color.parseColor("#E0E0E0")
     private val iconNormal = Color.parseColor("#B0B3B8")
     private var isSidebarClosing = false
+    private var lastReportedFocus = false
     private val pendingFocusRunnables = mutableListOf<Runnable>()
+
+    private val globalFocusChangeListener = ViewTreeObserver.OnGlobalFocusChangeListener { _, _ ->
+        reportFocusStateIfChanged()
+    }
+
+    private fun reportFocusStateIfChanged(force: Boolean = false) {
+        val focusedNow = isAttachedToWindow && hasFocus()
+        if (force || focusedNow != lastReportedFocus) {
+            lastReportedFocus = focusedNow
+            onFocusStateChanged?.invoke(focusedNow)
+        }
+    }
 
     private fun cancelPendingFocusRequests() {
         pendingFocusRunnables.forEach { removeCallbacks(it) }
         pendingFocusRunnables.clear()
     }
 
-    private fun notifyClose(isRight: Boolean) {
-        if (isSidebarClosing) return
+    fun resetClosingState() {
+        isSidebarClosing = false
+        descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+    }
+
+    /**
+     * Synchronously cancels pending focus retries and clears View focus before Compose
+     * detaches this AndroidView (prevents rootViewRequestFocus -> subcompose crashes).
+     */
+    fun prepareForDetach() {
         isSidebarClosing = true
         cancelPendingFocusRequests()
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-        clearFocus()
+        if (hasFocus()) {
+            clearFocus()
+        }
+        reportFocusStateIfChanged()
+    }
+
+    private fun notifyClose(isRight: Boolean) {
+        if (isSidebarClosing) {
+            if (isRight) {
+                onNavigateRight?.invoke()
+            }
+            return
+        }
+        prepareForDetach()
         if (isRight) {
             onNavigateRight?.invoke()
         }
@@ -200,6 +236,7 @@ class NativeSidebarView @JvmOverloads constructor(
         currentProfileName = profileName
         currentAvatarColorHex = avatarColorHex
         currentShowProfile = showProfile
+        val headerHadFocus = headerContainer.hasFocus()
         headerContainer.removeAllViews()
         if (showProfile && !profileName.isNullOrBlank()) {
             val profileLayout = LinearLayout(context).apply {
@@ -279,6 +316,9 @@ class NativeSidebarView @JvmOverloads constructor(
                 }
             }
             headerContainer.addView(profileLayout)
+            if (!isSidebarClosing && headerHadFocus) {
+                profileLayout.requestFocus()
+            }
         } else {
             // Nuvio Logo Header
             val logoImage = ImageView(context).apply {
@@ -298,6 +338,7 @@ class NativeSidebarView @JvmOverloads constructor(
             setSelectedRoute(selectedRoute)
             return
         }
+        val focusedRouteBeforeRebuild = itemViews.entries.firstOrNull { (_, v) -> v.hasFocus() }?.key
         currentItems = items
         currentSelectedRoute = selectedRoute
         itemsContainer.removeAllViews()
@@ -308,6 +349,13 @@ class NativeSidebarView @JvmOverloads constructor(
             itemViews[item.route] = itemView
             itemsContainer.addView(itemView)
         }
+        if (!isSidebarClosing && focusedRouteBeforeRebuild != null) {
+            val restoreView = itemViews[focusedRouteBeforeRebuild]
+                ?: selectedRoute?.let { itemViews[it] }
+                ?: itemViews.values.firstOrNull()
+            restoreView?.requestFocus()
+        }
+        reportFocusStateIfChanged()
     }
 
     fun setSelectedRoute(route: String?) {
@@ -320,38 +368,50 @@ class NativeSidebarView @JvmOverloads constructor(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        viewTreeObserver.removeOnGlobalFocusChangeListener(globalFocusChangeListener)
+        viewTreeObserver.addOnGlobalFocusChangeListener(globalFocusChangeListener)
         if (!isSidebarClosing && visibility == View.VISIBLE && !hasFocus()) {
             requestSidebarFocus()
         }
+        reportFocusStateIfChanged(force = true)
     }
 
     override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnGlobalFocusChangeListener(globalFocusChangeListener)
         super.onDetachedFromWindow()
         cancelPendingFocusRequests()
+        reportFocusStateIfChanged(force = true)
     }
 
     fun requestSidebarFocus(targetRoute: String? = null) {
-        isSidebarClosing = false
-        descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-        if (hasFocus()) return
+        resetClosingState()
+        if (hasFocus()) {
+            reportFocusStateIfChanged(force = true)
+            return
+        }
         val target = targetRoute ?: currentSelectedRoute ?: currentItems.firstOrNull()?.route
         val targetView = target?.let { itemViews[it] } ?: itemViews.values.firstOrNull() ?: return
 
         cancelPendingFocusRequests()
 
         val tryFocus = Runnable {
-            if (!isSidebarClosing && !hasFocus() && isAttachedToWindow) {
-                targetView.requestFocus()
+            if (!isSidebarClosing && isAttachedToWindow) {
+                if (!hasFocus()) {
+                    targetView.requestFocus()
+                }
+                reportFocusStateIfChanged()
             }
         }
         pendingFocusRunnables.add(tryFocus)
 
         if (!hasFocus() && targetView.isAttachedToWindow && !targetView.isInLayout) {
             targetView.requestFocus()
+            reportFocusStateIfChanged()
         }
         post(tryFocus)
         postDelayed(tryFocus, 45L)
         postDelayed(tryFocus, 100L)
+        postDelayed(tryFocus, 200L)
     }
 
     private fun createNavigationItemView(

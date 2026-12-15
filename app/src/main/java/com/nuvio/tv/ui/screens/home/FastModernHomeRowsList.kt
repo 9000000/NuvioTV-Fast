@@ -624,8 +624,11 @@ internal fun FastModernHomeRowsList(
         val targetGrid = rowGrids[targetKey]
         if (targetGrid != null && targetGrid.isAttachedToWindow) {
             targetGrid.post {
-                // The user may have moved on before this post ran; never pull focus back.
-                if (targetGrid.isAttachedToWindow && navTargetRowKey.get() == targetKey) {
+                // The user may have moved on (or opened the sidebar) before this post ran; never pull focus back.
+                if (targetGrid.isAttachedToWindow &&
+                    !isSidebarExpandedState.value &&
+                    navTargetRowKey.get() == targetKey
+                ) {
                     (targetGrid as? ModernInteropHorizontalGridView)?.prepareForIncomingFocus()
                     targetGrid.setSelectedPosition(targetIdx)
                     targetGrid.requestFocus()
@@ -635,7 +638,10 @@ internal fun FastModernHomeRowsList(
                         (vh as? LeanbackCardViewHolder)?.updateFocusVisual(true)
                     } else {
                         targetGrid.post {
-                            if (targetGrid.isAttachedToWindow && navTargetRowKey.get() == targetKey) {
+                            if (targetGrid.isAttachedToWindow &&
+                                !isSidebarExpandedState.value &&
+                                navTargetRowKey.get() == targetKey
+                            ) {
                                 val deferredVh = targetGrid.findViewHolderForAdapterPosition(targetIdx)
                                 deferredVh?.itemView?.requestFocus()
                                 (deferredVh as? LeanbackCardViewHolder)?.updateFocusVisual(true)
@@ -2054,7 +2060,9 @@ internal fun FastModernHomeRowsList(
                             ?: knownKey(activeRowKey.value)
                         val now = System.currentTimeMillis()
 
-                        if (intendedKey != null && intendedKey != rowKey) {
+                        if (isSidebarExpandedState.value) {
+                            // Ignore stray row focus callbacks while the sidebar owns focus.
+                        } else if (intendedKey != null && intendedKey != rowKey) {
                             val activeGrid = rowGrids[intendedKey]
                             if (activeGrid != null && activeGrid.isAttachedToWindow) {
                                 val modernActiveGrid = activeGrid as? ModernInteropHorizontalGridView
@@ -2104,8 +2112,8 @@ internal fun FastModernHomeRowsList(
                 val isActiveRowLambda = remember(row.key) {
                     // Uses the same source of truth as the focus handoff, so the row we just
                     // left stops being treated as active the moment the key handler decides
-                    // to move.
-                    { row.key == effectiveActiveRowKey() }
+                    // to move (or while the sidebar owns focus).
+                    { !isSidebarExpandedState.value && row.key == effectiveActiveRowKey() }
                 }
                 val stableOnCatalogSelectionFocused = remember {
                     { selection: FocusedCatalogSelection ->

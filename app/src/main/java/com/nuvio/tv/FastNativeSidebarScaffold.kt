@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -119,12 +120,51 @@ internal fun FastNativeSidebarScaffold(
     var sidebarCollapsePending by remember { mutableStateOf(false) }
     var pendingContentFocusTransfer by remember { mutableStateOf(false) }
     var nativeSidebarRef by remember { mutableStateOf<NativeSidebarView?>(null) }
+    var sidebarHasFocus by remember { mutableStateOf(false) }
+    val sidebarFocusRequester = remember { FocusRequester() }
     var isFloatingPillIconOnly by remember { mutableStateOf(false) }
     var pillExpandRequestCount by remember { mutableIntStateOf(0) }
     val keepFloatingPillExpanded = false
 
+    val openSidebarNow: () -> Unit = {
+        isSidebarExpanded = true
+        sidebarCollapsePending = false
+        pendingContentFocusTransfer = false
+        nativeSidebarRef?.takeIf { it.isAttachedToWindow }?.let { view ->
+            view.resetClosingState()
+            runCatching { sidebarFocusRequester.requestFocus() }
+            view.requestSidebarFocus(selectedDrawerRoute)
+        }
+    }
+
+    val closeSidebarToContent: () -> Unit = {
+        nativeSidebarRef?.prepareForDetach()
+        sidebarHasFocus = false
+        isSidebarExpanded = false
+        sidebarCollapsePending = false
+        pendingContentFocusTransfer = true
+        runCatching { contentFocusRequester.requestFocus() }
+    }
+
+    val handleSidebarItemClick: (String) -> Unit = { targetRoute ->
+        nativeSidebarRef?.prepareForDetach()
+        sidebarHasFocus = false
+        keyboardController?.hide()
+        onNavigate(targetRoute)
+        navigateToDrawerRoute(
+            navController = navController,
+            currentRoute = currentRoute,
+            targetRoute = targetRoute
+        )
+        isSidebarExpanded = false
+        sidebarCollapsePending = false
+        pendingContentFocusTransfer = currentRoute == targetRoute
+    }
+
     LaunchedEffect(showSidebar) {
         if (!showSidebar) {
+            nativeSidebarRef?.prepareForDetach()
+            sidebarHasFocus = false
             isSidebarExpanded = false
             sidebarCollapsePending = false
             pendingContentFocusTransfer = false
@@ -154,9 +194,7 @@ internal fun FastNativeSidebarScaffold(
     // Standard upstream Back behavior (Decision 5A):
     // Closed -> open sidebar; Open -> trigger onExitApp (honoring confirmExitEnabled).
     BackHandler(enabled = currentRoute in rootRoutes && !isSidebarExpanded && !sidebarCollapsePending) {
-        isSidebarExpanded = true
-        sidebarCollapsePending = false
-        nativeSidebarRef?.requestSidebarFocus(selectedDrawerRoute)
+        openSidebarNow()
     }
 
     BackHandler(enabled = currentRoute in rootRoutes && isSidebarExpanded && !sidebarCollapsePending) {
@@ -173,6 +211,8 @@ internal fun FastNativeSidebarScaffold(
             return@LaunchedEffect
         }
         delay(95L)
+        nativeSidebarRef?.prepareForDetach()
+        sidebarHasFocus = false
         isSidebarExpanded = false
         sidebarCollapsePending = false
     }
@@ -222,7 +262,7 @@ internal fun FastNativeSidebarScaffold(
     val supportsRealtimeHazeBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val useRealtimeHazeBlur = modernSidebarBlurEnabled && supportsRealtimeHazeBlur
     val useLegacySnapshotBlur = modernSidebarBlurEnabled && !supportsRealtimeHazeBlur
-    val shouldApplySidebarHaze = showSidebar && useRealtimeHazeBlur && (isSidebarExpanded || sidebarShowExpandedPanel)
+    val shouldApplySidebarHaze = showSidebar && useRealtimeHazeBlur
     val sidebarTranslucent = modernSidebarBlurEnabled
 
     val hostContext = LocalContext.current
@@ -292,15 +332,36 @@ internal fun FastNativeSidebarScaffold(
         pendingContentFocusTransfer = false
     }
 
-    LaunchedEffect(isSidebarExpanded, showSidebar, selectedDrawerRoute) {
-        if (!showSidebar || !isSidebarExpanded) {
+    LaunchedEffect(
+        isSidebarExpanded,
+        sidebarCollapsePending,
+        showSidebar,
+        selectedDrawerRoute,
+        sidebarHasFocus,
+        nativeSidebarRef
+    ) {
+        if (!showSidebar || !isSidebarExpanded || sidebarCollapsePending) {
+            return@LaunchedEffect
+        }
+        val currentSidebar = nativeSidebarRef
+        if (sidebarHasFocus && currentSidebar != null && currentSidebar.isAttachedToWindow && currentSidebar.hasFocus()) {
             return@LaunchedEffect
         }
         val targetRoute = selectedDrawerRoute ?: drawerItems.firstOrNull()?.route
-        repeat(15) {
-            if (nativeSidebarRef?.hasFocus() == true) return@LaunchedEffect
-            nativeSidebarRef?.requestSidebarFocus(targetRoute)
-            delay(16)
+        var attempt = 0
+        while (isSidebarExpanded && !sidebarCollapsePending) {
+            val sidebar = nativeSidebarRef
+            if (sidebar != null && sidebar.isAttachedToWindow) {
+                if (sidebar.hasFocus()) {
+                    sidebarHasFocus = true
+                    return@LaunchedEffect
+                }
+                sidebar.resetClosingState()
+                runCatching { sidebarFocusRequester.requestFocus() }
+                sidebar.requestSidebarFocus(targetRoute)
+            }
+            attempt++
+            delay(if (attempt <= 15) 16L else 120L)
         }
     }
 
@@ -334,8 +395,7 @@ internal fun FastNativeSidebarScaffold(
                         ) {
                             if (!longPressBackHeld.value) {
                                 longPressBackHeld.value = true
-                                isSidebarExpanded = true
-                                sidebarCollapsePending = false
+                                openSidebarNow()
                             }
                             return@onPreviewKeyEvent true
                         }
@@ -350,10 +410,7 @@ internal fun FastNativeSidebarScaffold(
                         keyEvent.type == KeyEventType.KeyDown &&
                         keyEvent.key == closeKey
                     ) {
-                        isSidebarExpanded = false
-                        sidebarCollapsePending = false
-                        pendingContentFocusTransfer = true
-                        runCatching { contentFocusRequester.requestFocus() }
+                        closeSidebarToContent()
                         return@onPreviewKeyEvent true
                     }
                     if (
@@ -363,7 +420,18 @@ internal fun FastNativeSidebarScaffold(
                         keyEvent.type == KeyEventType.KeyDown &&
                         isBlockedContentKey(keyEvent.key)
                     ) {
-                        true
+                        val sidebar = nativeSidebarRef
+                        if (sidebar != null && sidebar.isAttachedToWindow) {
+                            if (!sidebar.hasFocus()) {
+                                sidebar.resetClosingState()
+                                runCatching { sidebarFocusRequester.requestFocus() }
+                                sidebar.requestSidebarFocus(selectedDrawerRoute)
+                            }
+                            true
+                        } else {
+                            // Never trap the user in dead silence if the native sidebar failed to attach.
+                            false
+                        }
                     } else {
                         false
                     }
@@ -385,9 +453,7 @@ internal fun FastNativeSidebarScaffold(
                             if (focusManager.moveFocus(if (isRtl) FocusDirection.Right else FocusDirection.Left)) {
                                 true
                             } else {
-                                isSidebarExpanded = true
-                                sidebarCollapsePending = false
-                                nativeSidebarRef?.requestSidebarFocus(selectedDrawerRoute)
+                                openSidebarNow()
                                 true
                             }
                         } else {
@@ -402,11 +468,7 @@ internal fun FastNativeSidebarScaffold(
                 LocalSidebarExpanded provides isSidebarExpanded,
                 LocalContentFocusRequester provides contentFocusRequester,
                 LocalOpenSidebar provides if (showSidebar) {
-                    {
-                        isSidebarExpanded = true
-                        sidebarCollapsePending = false
-                        nativeSidebarRef?.requestSidebarFocus(selectedDrawerRoute)
-                    }
+                    { openSidebarNow() }
                 } else null
             ) {
                 NuvioNavHost(
@@ -523,37 +585,28 @@ internal fun FastNativeSidebarScaffold(
                                 )
                         )
                         AndroidView(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .focusRequester(sidebarFocusRequester),
                             factory = { ctx ->
                                 NativeSidebarView(ctx).apply {
                                     this.isFloating = true
                                     this.panelCornerRadiusPx = panelCornerRadiusPx
                                     this.accentColor = sidebarAccentColor
                                     nativeSidebarRef = this
+                                    onFocusStateChanged = { focused ->
+                                        if (nativeSidebarRef === this) {
+                                            sidebarHasFocus = focused
+                                        }
+                                    }
                                     setHeader(
                                         profileName = activeProfileName,
                                         avatarColorHex = activeProfileColorHex,
                                         showProfile = showProfileSelector
                                     )
                                     setItems(drawerItems, selectedDrawerRoute)
-                                    onDrawerItemClick = { targetRoute ->
-                                        keyboardController?.hide()
-                                        onNavigate(targetRoute)
-                                        navigateToDrawerRoute(
-                                            navController = navController,
-                                            currentRoute = currentRoute,
-                                            targetRoute = targetRoute
-                                        )
-                                        isSidebarExpanded = false
-                                        sidebarCollapsePending = false
-                                        pendingContentFocusTransfer = currentRoute == targetRoute
-                                    }
-                                    onNavigateRight = {
-                                        isSidebarExpanded = false
-                                        sidebarCollapsePending = false
-                                        pendingContentFocusTransfer = true
-                                        runCatching { contentFocusRequester.requestFocus() }
-                                    }
+                                    onDrawerItemClick = handleSidebarItemClick
+                                    onNavigateRight = closeSidebarToContent
                                     onNavigateBack = {
                                         // Let Compose BackHandler in FastNativeSidebarScaffold handle KEYCODE_BACK
                                         // exactly once on ACTION_UP (prevents ACTION_DOWN + ACTION_UP double-fire).
@@ -564,6 +617,11 @@ internal fun FastNativeSidebarScaffold(
                             },
                             update = { view ->
                                 nativeSidebarRef = view
+                                view.onFocusStateChanged = { focused ->
+                                    if (nativeSidebarRef === view) {
+                                        sidebarHasFocus = focused
+                                    }
+                                }
                                 view.panelCornerRadiusPx = panelCornerRadiusPx
                                 view.accentColor = sidebarAccentColor
                                 view.setHeader(
@@ -573,28 +631,23 @@ internal fun FastNativeSidebarScaffold(
                                 )
                                 view.setItems(drawerItems, selectedDrawerRoute)
                                 view.setSelectedRoute(selectedDrawerRoute)
-                                view.onDrawerItemClick = { targetRoute ->
-                                    keyboardController?.hide()
-                                    onNavigate(targetRoute)
-                                    navigateToDrawerRoute(
-                                        navController = navController,
-                                        currentRoute = currentRoute,
-                                        targetRoute = targetRoute
-                                    )
-                                    isSidebarExpanded = false
-                                    sidebarCollapsePending = false
-                                    pendingContentFocusTransfer = currentRoute == targetRoute
-                                }
-                                view.onNavigateRight = {
-                                    isSidebarExpanded = false
-                                    sidebarCollapsePending = false
-                                    pendingContentFocusTransfer = true
-                                    runCatching { contentFocusRequester.requestFocus() }
-                                }
+                                view.onDrawerItemClick = handleSidebarItemClick
+                                view.onNavigateRight = closeSidebarToContent
                                 view.onNavigateBack = { false }
                                 view.onSwitchProfile = onSwitchProfile
-                                if (isSidebarExpanded && !view.hasFocus()) {
-                                    view.requestSidebarFocus(selectedDrawerRoute)
+                                if (isSidebarExpanded && !sidebarCollapsePending) {
+                                    view.resetClosingState()
+                                    if (!view.hasFocus()) {
+                                        view.requestSidebarFocus(selectedDrawerRoute)
+                                    }
+                                }
+                            },
+                            onRelease = { view ->
+                                view.onFocusStateChanged = null
+                                view.prepareForDetach()
+                                if (nativeSidebarRef === view) {
+                                    nativeSidebarRef = null
+                                    sidebarHasFocus = false
                                 }
                             }
                         )
@@ -626,10 +679,7 @@ internal fun FastNativeSidebarScaffold(
                         .graphicsLayer {
                             alpha = if (awaitingLegacyBlurSnapshot) 0f else (1f - sidebarExpandProgress)
                         },
-                    onExpand = {
-                        isSidebarExpanded = true
-                        sidebarCollapsePending = false
-                    }
+                    onExpand = openSidebarNow
                 )
             }
         }

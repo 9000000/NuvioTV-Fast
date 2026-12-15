@@ -454,6 +454,9 @@ fun LeanbackNativeRow(
             localGridViewRef = gridView
             if (gridView.configuredFocusEnabled != isFocusEnabled) {
                 if (!isFocusEnabled) {
+                    if (gridView.hasFocus()) {
+                        gridView.clearFocus()
+                    }
                     gridView.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
                     gridView.isFocusable = false
                     gridView.isFocusableInTouchMode = false
@@ -532,6 +535,9 @@ fun LeanbackNativeRow(
         },
         onRelease = { gridView ->
             adapter.collapseExpandedCardImmediate()
+            if (gridView.hasFocus()) {
+                gridView.clearFocus()
+            }
             if (localGridViewRef === gridView) {
                 localGridViewRef = null
             }
