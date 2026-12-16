@@ -1,0 +1,24 @@
+Plan
+Đồng bộ dev mới nhất vào tet1, giữ nguyên tùy chỉnh
+Tóm tắt
+Nhánh hiện tại là tet1 tại 356b123a5, working tree sạch. Hai remote origin/dev và upstream/dev hiện cùng trỏ tới 63adfb03a.
+Mốc sync trước là 7834d9328 vào sáng 15/12 giờ Việt Nam. Từ mốc đó đến head hiện tại có 55 commit, 84 tệp thay đổi; merge thử dự báo 3 conflict nội dung và 24 tệp được cả hai nhánh sửa.
+Gộp toàn bộ phần mới kể từ mốc sync này, kể cả commit có ngày tạo cũ nhưng chỉ được đưa vào dev trong đợt cập nhật hiện tại.
+Thay đổi khi thực hiện
+Fetch upstream/dev, xác nhận head vẫn là 63adfb03a, rồi tạo merge commit giữ nguyên lịch sử; không rebase, reset hoặc push.
+Giải quyết ba conflict theo hướng kết hợp:
+StreamAutoPlaySelector.kt: nhận ưu tiên addon đang phát của upstream; giữ bộ lọc nguồn/plugin, luật chế độ thủ công và các hook riêng của fork.
+LibraryPreferences.kt: thêm trạng thái library và snapshotVersion vào DataStore theo từng profile hiện có; giữ hàng đợi đồng bộ cloud, cursor và mutation revision. Dữ liệu cũ thiếu snapshotVersion mặc định là 0.
+PlayerRuntimeControllerInitialization.kt: nhận giải mã PGS theo track được chọn; giữ chuỗi audio TTS/Surround/HDMI/FFmpeg và điều kiện drmNeedsExoPlayer hiện có, gồm cả ClearKey.
+Rà thủ công các tệp hai nhánh cùng sửa, nhất là Home/focus, library, player/AutoSync và subtitle. Nhận các cải tiến tương thích như chọn next episode, PGS/ASS, HTTP 426, ghim redirect URL và sửa hiệu năng Home.
+Thay renderer khởi động Compottie bằng renderer Lottie trên surface/thread riêng của upstream; giữ tùy chọn hiển thị và hành vi khởi động riêng của fork. Cập nhật Nuvio engine và libass AAR tương ứng.
+Giữ nguyên các tính năng fork như Live TV/deep link, TorrServer, sync theo profile, TTS/Surround, sidebar/Back, updater và cấu hình build. Giữ version hiện tại 1.9.11/`1245`, không nhận version upstream 1.2.0-beta.6/`1085`.
+Báo cáo sau khi làm sẽ phân nhóm nội dung nhận từ upstream, giữ từ fork và ghép/sửa, kèm các conflict và commit/nhóm tính năng liên quan.
+Giao diện và kiểm chứng
+Giữ các API upstream cho trạng thái library (observeItems, setItemStatus, applyStatusChanges, getItem) và trường snapshot; thêm tham số ưu tiên addon cho orderAddonStreams.
+Kiểm tra không còn conflict marker và không mất file/tính năng fork; chạy compile cho Playstore và Full Debug, test mục tiêu cho library sync/status, autoplay, PGS, redirect/HTTP và AutoSync; chạy diff-budget gate.
+Kiểm tra thủ công trên TV: chọn next episode, cập nhật trạng thái library giữa các profile, PGS/ASS, DRM không chuyển nhầm sang MPV, startup animation và các luồng custom như Live TV, TorrServer, TTS/Surround, Back.
+Giả định
+Nguồn chuẩn là upstream/dev; tại thời điểm kiểm tra, origin/dev đồng bộ cùng head.
+Mốc bắt đầu là head đã sync 7834d9328, không lọc chỉ theo author date.
+Việc đồng bộ kết thúc bằng merge commit cục bộ; không phát hành hoặc push lên remote.
