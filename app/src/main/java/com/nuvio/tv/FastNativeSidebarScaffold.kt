@@ -77,6 +77,7 @@ import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
 
 private const val FAST_SIDEBAR_PILL_COLLAPSE_DELAY_MS = 3_000L
+private const val FAST_SIDEBAR_FOCUS_RECOVERY_TIMEOUT_MS = 3_000L
 
 /**
  * Isolated native-View TV sidebar host ([NativeSidebarView] + Android < 12 PixelCopy snapshot blur
@@ -349,6 +350,7 @@ internal fun FastNativeSidebarScaffold(
         }
         val targetRoute = selectedDrawerRoute ?: drawerItems.firstOrNull()?.route
         var attempt = 0
+        var recoveryElapsedMs = 0L
         while (isSidebarExpanded && !sidebarCollapsePending) {
             val sidebar = nativeSidebarRef
             if (sidebar != null && sidebar.isAttachedToWindow) {
@@ -360,8 +362,15 @@ internal fun FastNativeSidebarScaffold(
                 runCatching { sidebarFocusRequester.requestFocus() }
                 sidebar.requestSidebarFocus(targetRoute)
             }
+            if (recoveryElapsedMs >= FAST_SIDEBAR_FOCUS_RECOVERY_TIMEOUT_MS) {
+                // If focus cannot be restored, release the key trap so Home remains usable.
+                closeSidebarToContent()
+                return@LaunchedEffect
+            }
             attempt++
-            delay(if (attempt <= 15) 16L else 120L)
+            val retryDelayMs = if (attempt <= 15) 16L else 120L
+            delay(retryDelayMs)
+            recoveryElapsedMs += retryDelayMs
         }
     }
 
