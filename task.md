@@ -1,3 +1,87 @@
+# Danh Sách Task - Đồng Bộ `upstream/dev` → `tet2` (08-12-2026 → 21-12-2026) (`sync-dev-2026-12-21`)
+
+> **Kế hoạch tương ứng**: [PLAN-sync-dev-2026-12-21.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-sync-dev-2026-12-21.md)
+> **Phạm vi**: Hợp nhất **453 commits / 125 first-parent PRs** (`638f24ad0..7a344a8fb`, 511 tệp) từ `upstream/dev` (trùng `origin/dev`) sang `tet2`; giải quyết **71 tệp `CONFLICT`** (`67` content + `1` binary `.aar` + `3` modify/delete), kiểm toán **78 tệp auto-merge**, bảo toàn 100% tùy chỉnh `tet2` (TTS + TTS 5.1 AC-3 Mix, Live TV, TorrServer, Leanback Native, NativeSidebarView, PictureDiet, AudioPassthroughPolicy, SurroundFormatResolver, BufferSizing, `"Cài đặt Player"`), thay thế có kiểm soát các module mà code mới tốt hơn (`TraktProgressService`, `ImagePerformancePreferences`, `BlurTransformation`) và xuất **Báo cáo Đối chiếu Chi tiết**.
+
+---
+
+## 📋 Task Breakdown (`SYNC1221`)
+
+### Phase 0: Sao Lưu An Toàn & Khởi Tạo Merge
+- [x] **SYNC1221-01**: Tạo nhánh backup `tet2-backup-pre-merge-20261221` tại `25b3be4d4`, khởi tạo `git merge --no-commit --no-ff upstream/dev` (`7a344a8fb`) và xác minh đúng 71 tệp xung đột
+  - **Vai trò**: Git Release Architect
+
+### Phase 1: Build, Native AAR, App Entry & Core (7 tệp)
+- [x] **SYNC1221-02**: Giải quyết xung đột `app/build.gradle.kts`, bảo toàn `app/libs/lib-decoder-ffmpeg-release.aar` (TTS 5.1 AC-3) + giữ `--disable-armv5te` trong `build_ffmpeg.sh`, và cập nhật `StreamAutoPlaySelector.kt` (`#5142`)
+  - **Vai trò**: Build & Native Toolchain Engineer
+  - **Phụ thuộc**: `SYNC1221-01`
+  - **File**: [build.gradle.kts](file:///f:/MyGithub/NuvioTV-Fast/app/build.gradle.kts), [StreamAutoPlaySelector.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/core/player/StreamAutoPlaySelector.kt)
+
+- [x] **SYNC1221-03**: Giải quyết xung đột `MainActivity.kt`, `NuvioApplication.kt`, xử lý xóa `ModernSidebarBlurPanel.kt` (port fix RTL/blur sang `NativeSidebarView.kt` nếu có) và thay thế `BlurTransformation.kt` bằng bản tối ưu mới của `dev` (`#5139`)
+  - **Vai trò**: Android App Entry & Graphics Engineer
+  - **Phụ thuộc**: `SYNC1221-02`
+  - **File**: [MainActivity.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/MainActivity.kt), [NuvioApplication.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/NuvioApplication.kt), [BlurTransformation.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/util/BlurTransformation.kt)
+
+### Phase 2: DataStore, Cache, Repositories & Trakt Sync Engine (10 tệp)
+- [x] **SYNC1221-04**: Thay thế `ImagePerformancePreferences.kt` bằng bản lazy thread-safe của `dev`, hòa trộn `ProfileDataStoreFactory.kt` (`#5137`), `ContinueWatchingEnrichmentCache.kt`, `LibraryPreferences.kt` và chấp nhận xóa `TraktProgressService.kt` theo Trakt Snapshot Sync Engine (`#5132`)
+  - **Vai trò**: Storage & Tracking Sync Engineer
+  - **Phụ thuộc**: `SYNC1221-02`
+  - **File**: [ImagePerformancePreferences.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/data/local/ImagePerformancePreferences.kt), [ProfileDataStoreFactory.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/data/local/ProfileDataStoreFactory.kt), [ContinueWatchingEnrichmentCache.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/data/local/ContinueWatchingEnrichmentCache.kt), [LibraryPreferences.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/data/local/LibraryPreferences.kt)
+
+- [x] **SYNC1221-05**: Giải quyết xung đột `AddonRepositoryImpl.kt`, `CatalogRepositoryImpl.kt`, `StreamRepositoryImpl.kt`, `CatalogDescriptorExtensions.kt` và `AddonManifestPlaceholderTest.kt` (giữ `CatalogDiskStore`, `TorrServerStreamProvider`, `OpenFilesGuard`)
+  - **Vai trò**: Data & Repository Engineer
+  - **Phụ thuộc**: `SYNC1221-04`
+  - **File**: [AddonRepositoryImpl.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/data/repository/AddonRepositoryImpl.kt), [CatalogRepositoryImpl.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/data/repository/CatalogRepositoryImpl.kt), [StreamRepositoryImpl.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/data/repository/StreamRepositoryImpl.kt), [CatalogDescriptorExtensions.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/domain/model/CatalogDescriptorExtensions.kt)
+
+### Phase 3: Shared UI Components & Cards (6 tệp)
+- [x] **SYNC1221-06**: Giữ xóa `ContentCard.kt` (port `LibraryMarker`/RTL sang `GridContentCard`/`LeanbackUniversalAdapter` nếu cần) và hòa trộn `LightweightCard.kt`, `PlaceholderShimmer.kt`, `CatalogRowSection.kt`, `ContinueWatchingSection.kt`, `HeroCarousel.kt`
+  - **Vai trò**: TV UI Components & Leanback Engineer
+  - **Phụ thuộc**: `SYNC1221-05`
+  - **File**: [LightweightCard.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/components/LightweightCard.kt), [PlaceholderShimmer.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/components/PlaceholderShimmer.kt), [CatalogRowSection.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/components/CatalogRowSection.kt), [ContinueWatchingSection.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/components/ContinueWatchingSection.kt), [HeroCarousel.kt](file:///f:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/ui/components/HeroCarousel.kt)
+
+### Phase 4: Home Screen & HomeViewModel Pipelines (12 tệp)
+- [x] **SYNC1221-07**: Hòa trộn 5 tệp `HomeViewModel*` (`HomeViewModel.kt`, `CatalogPipeline`, `ContinueWatching`, `MdbListBatchPrefetch`, `PresentationPipeline`) tích hợp cold-start pipeline (`#5147`/`#5300`), `LibraryMarker` (`#5089`), profile isolation (`#5184`), watched series holder (`#5185`/`#5307`)
+  - **Vai trò**: Home State & Performance Engineer
+  - **Phụ thuộc**: `SYNC1221-05`
+
+- [x] **SYNC1221-08**: Hòa trộn 7 tệp UI Home (`HomeScreen`, `ClassicFocusGradientBackdrop`, `ClassicHomeContent`, `ModernHomeContent`, `ModernHomeHero`, `ModernHomeRows`, `ModernHomeRowsList`) bảo toàn 100% Leanback Native Rows & `animationsEnabled`, tích hợp fix backdrop/focus/RTL của `dev`
+  - **Vai trò**: Home UI & Motion Engineer
+  - **Phụ thuộc**: `SYNC1221-06`, `SYNC1221-07`
+
+### Phase 5: Detail Screen & Các Màn Hình Phụ (17 tệp)
+- [x] **SYNC1221-09**: Hòa trộn 8 tệp Detail (`MetaDetailsScreen`, `MetaDetailsViewModel`, `HeroSection`, `EpisodesSection`, `CastSection`, `CollectionSection`, `MoreLikeThisSection`, `TrailerSection`) bảo toàn Leanback Native & khóa focus tập phim `tet2`, tích hợp mở trực tiếp hàng tập (`#5343`/`#5363`), giảm recomposition (`#5337`) và `SeriesWatchedBadgeSync` (`#5307`)
+  - **Vai trò**: Detail Focus & Leanback Engineer
+  - **Phụ thuộc**: `SYNC1221-06`, `SYNC1221-08`
+
+- [x] **SYNC1221-10**: Hòa trộn 9 tệp màn hình phụ (`CatalogSeeAllScreen`, `AddonManagerScreen`, `CastDetailScreen`, `LibraryScreen`, `DiscoverScreen`, `SearchDiscoverSection`, `SearchScreen`, `ContentDiscoverySettingsContent`, `ProfileSettingsViewModel`)
+  - **Vai trò**: Secondary Screens & Settings Engineer
+  - **Phụ thuộc**: `SYNC1221-06`
+
+### Phase 6: Player, Subtitles, Libass, AutoSync & AudioSync (16 tệp)
+- [x] **SYNC1221-11**: Hòa trộn 8 tệp lõi Player (`PlayerRuntimeController`, `Initialization`, `Observers`, `PlaybackEvents`, `Streams`, `TrackSelection`, `PlayerMediaSourceFactory`, `NuvioMpvSurfaceView`) bảo toàn 100% TTS + TTS 5.1 AC-3 Mix, Live TV, Surround/Passthrough, BufferSizing, NextEpisode, TorrServer; tích hợp SubtitleSyncSidePanel (`#5150`), libass post-play (`#5348`), AFR HLS (`#5025`), DRM audio (`#5052`), PGS passthrough
+  - **Vai trò**: Player Runtime & Audio Engineer
+  - **Phụ thuộc**: `SYNC1221-05`
+
+- [x] **SYNC1221-12**: Hòa trộn 4 tệp UI Player/Subtitles (`PlayerScreen`, `PlayerSidecarSubtitles`, `StyledSubtitle`, `SubtitleSelectionOverlay`) và 4 tệp AutoSync/AudioSync (`PlayerRuntimeControllerAutomaticSubtitleSync`, `AutoSyncPreferences`, `AutomaticSubtitleSync`, `AudioSyncFallback` — giữ trì hoãn load ONNX/Sherpa đến `takeOver()`)
+  - **Vai trò**: Subtitles, Libass & AutoSync Engineer
+  - **Phụ thuộc**: `SYNC1221-11`
+
+### Phase 7: Tài Nguyên XML & Kiểm Toán 78 Tệp Auto-Merge
+- [x] **SYNC1221-13**: Giải quyết xung đột 3 tệp `strings.xml` (`values`, `values-vi`, `values-b+sr+Latn`), dịch đầy đủ key mới sang tiếng Việt, giữ `"Cài đặt Player"` + toàn bộ chuỗi TTS/LiveTV/TorrServer, và kiểm toán ngữ nghĩa nhóm 78 tệp auto-merge trọng yếu (`PlayerSettingsDataStore`, `NuvioNavHost`, `Screen`, `FrameRateUtils`, `PlayerUiState`, `PlayerViewModel`, `SettingsScreen`, `TrackingSettings*`, v.v.)
+  - **Vai trò**: Localization & Semantic Auditor
+  - **Phụ thuộc**: `SYNC1221-09`, `SYNC1221-10`, `SYNC1221-12`
+
+### Phase 8: Kiểm Chứng Tự Động, Hoàn Tất Merge & Báo Cáo Chi Tiết
+- [x] **SYNC1221-14**: Xác minh 0 conflict marker / 0 lỗi XML / 0 tham chiếu mồ côi; biên dịch đa biến thể (`compileFullDebugKotlin`, `compileFullDebugJavaWithJavac`, `hiltJavaCompileFullDebug`, `compilePlaystoreDebugKotlin`, `mergeFullDebugNativeLibs`); chạy kiểm chứng toàn bộ Unit Test và vá 100% lỗi hồi quy sau merge
+  - **Vai trò**: QA & Build Verification Engineer
+  - **Phụ thuộc**: `SYNC1221-13`
+
+- [x] **SYNC1221-15**: Tạo merge commit hoàn chỉnh trên `tet2` và lập **Báo cáo Đối chiếu Chi tiết** (liệt kê đầy đủ từng nhóm PR, các tùy chỉnh giữ nguyên, các điểm hòa trộn và mọi điểm thay thế bằng code mới của `dev`)
+  - **Vai trò**: Release Coordinator
+  - **Phụ thuộc**: `SYNC1221-14`
+
+---
+
 # Danh Sách Task - Xử Lý Xung Đột Âm Thanh TTS (Bảo Toàn 100% Cài Đặt Gốc) & Đổi Tên Menu "Cài đặt Player" (`audit-audio-settings-conflicts`)
 
 > **Kế hoạch tương ứng**: [PLAN-audit-audio-settings-conflicts.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-audit-audio-settings-conflicts.md)
