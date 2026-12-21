@@ -1365,6 +1365,11 @@ class LeanbackRowAdapter(
         onItemFocused(position, item)
     }
 
+    fun clearPendingFocusedItem() {
+        pendingFocusedPosition = RecyclerView.NO_POSITION
+        pendingFocusedItem = null
+    }
+
     fun flushPendingFocusedItem() {
         val pos = pendingFocusedPosition
         val pending = pendingFocusedItem
