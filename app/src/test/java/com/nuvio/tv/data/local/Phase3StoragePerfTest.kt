@@ -7,12 +7,12 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -38,14 +38,17 @@ class Phase3StoragePerfTest {
         val initial = preferencesOf(key to "v")
         val fake = FakeDataStore(initial)
         val writeCount = AtomicInteger(0)
+        val factory = mockk<ProfileDataStoreFactory>()
+        every { factory.writeShadowCopy("layout_settings", true) } answers {
+            writeCount.incrementAndGet()
+            true
+        }
 
         val shadow = ShadowCopyDataStore(
             delegate = fake,
             fileName = "layout_settings",
             scope = this,
-            shadowWriter = { _, _ -> writeCount.incrementAndGet() },
-            debounceMs = 100L,
-            ioDispatcher = StandardTestDispatcher(testScheduler)
+            factory = factory
         )
 
         // Simulate 20 concurrent cold-start subscriptions reading .data
@@ -56,32 +59,33 @@ class Phase3StoragePerfTest {
     }
 
     @Test
-    fun shadowCopyDataStore_coalescesRapidEditsIntoSingleShadowWrite() = runTest {
+    fun shadowCopyDataStore_skipsRedundantShadowWritesForUnchangedEdits() = runTest {
         val key = intPreferencesKey("counter")
-        val fake = FakeDataStore()
+        val fake = FakeDataStore(preferencesOf(key to 1))
         val writeCount = AtomicInteger(0)
-        var lastWrittenValue: Int? = null
+        val factory = mockk<ProfileDataStoreFactory>()
+        every { factory.writeShadowCopy("watch_progress", any()) } answers {
+            writeCount.incrementAndGet()
+            true
+        }
 
         val shadow = ShadowCopyDataStore(
             delegate = fake,
             fileName = "watch_progress",
-            scope = backgroundScope,
-            shadowWriter = { _, prefs ->
-                writeCount.incrementAndGet()
-                lastWrittenValue = prefs[key]
-            },
-            debounceMs = 200L,
-            ioDispatcher = StandardTestDispatcher(testScheduler)
+            scope = this,
+            factory = factory
         )
 
-        repeat(5) { idx ->
-            shadow.edit { it[key] = idx + 1 }
-            advanceTimeBy(50L)
+        // First read seeds shadow copy once (skipIfUpToDate = true).
+        shadow.data.first()
+        advanceUntilIdle()
+
+        // Repeated no-op edits must not trigger extra disk writes once shadowWritten == true.
+        repeat(5) {
+            shadow.edit { it[key] = 1 }
         }
-        advanceTimeBy(250L)
         advanceUntilIdle()
 
         assertEquals(1, writeCount.get())
-        assertEquals(5, lastWrittenValue)
     }
 }

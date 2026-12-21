@@ -163,6 +163,7 @@ private fun PlayerRuntimeController.disposeExoPlayerBeforeRebuild() {
     cancelTunnelAvSyncWatchdog()
     notifyAudioSessionUpdate(false)
     releaseMediaSession()
+    stopLibassAddonSubtitle()
     _exoPlayer?.let { player ->
         runCatching { player.playWhenReady = false }
         runCatching { player.pause() }

@@ -1403,9 +1403,7 @@ private fun PlaybackNavHost(
                         Screen.Detail.createRoute(
                             itemId = info.contentId,
                             itemType = info.contentType,
-                            returnFocusSeason = info.season,
-                            returnFocusEpisode = info.episode,
-                            returnFocusAllowSeasonAdvance = false
+                            entryEpisodeFocus = DetailEntryEpisodeFocus(info.videoId, info.season, info.episode)
                         )
                     )
                 }

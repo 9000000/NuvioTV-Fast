@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -122,7 +123,7 @@ internal fun SubtitleLiftStateCoordinator(
     controlsTitleRightPx: Float,
     fallbackSubtitleLiftPx: Float,
     skipButtonActuallyVisible: Boolean,
-    skipClearancePx: Float,
+    skipClearancePx: FloatState,
     postPlayOverlayVisible: Boolean,
     postPlayClearancePx: Float,
     seekOverlayVisible: Boolean,
@@ -190,7 +191,7 @@ internal fun SubtitleLiftStateCoordinator(
         controlsClearancePx = maxOf(heldControlsClearancePx, effectiveControlsClearancePx),
         fallbackControlsLiftPx = fallbackSubtitleLiftPx,
         skipVisible = skipButtonActuallyVisible,
-        skipClearancePx = skipClearancePx,
+        skipClearancePx = skipClearancePx.floatValue,
         postPlayVisible = postPlayOverlayVisible,
         postPlayClearancePx = postPlayClearancePx,
         seekVisible = seekOverlayVisible,

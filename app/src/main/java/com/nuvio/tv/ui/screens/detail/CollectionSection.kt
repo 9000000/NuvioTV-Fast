@@ -50,7 +50,7 @@ fun CollectionSection(
     restoreItemId: String? = null,
     restoreFocusToken: Int = 0,
     blockDefaultRestore: Boolean = false,
-    lastFocusedItemId: String? = null,
+    lastFocusedItemId: () -> String? = { null },
     onLastFocusedItemIdChange: (String) -> Unit = {},
     onRestoreFocusHandled: () -> Unit = {},
     onItemFocused: (MetaPreview) -> Unit = {},
@@ -74,7 +74,9 @@ fun CollectionSection(
             restoreItemId = restoreItemId,
             restoreFocusToken = restoreFocusToken,
             blockDefaultRestore = blockDefaultRestore,
-            lastFocusedItemId = lastFocusedItemId,
+            lastFocusedItemId = androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
+                lastFocusedItemId()
+            },
             onLastFocusedItemIdChange = onLastFocusedItemIdChange,
             onRestoreFocusHandled = onRestoreFocusHandled,
             onItemFocused = onItemFocused,
@@ -99,12 +101,13 @@ fun CollectionSection(
     val firstItemFocusRequester = remember { FocusRequester() }
     val restoreFocusRequester = remember { FocusRequester() }
     val itemFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
-    val lastFocusedRequester = remember(lastFocusedItemId, items, restoreItemId) {
-        when {
-            lastFocusedItemId == null -> firstItemFocusRequester
-            lastFocusedItemId == restoreItemId -> restoreFocusRequester
-            lastFocusedItemId == items.firstOrNull()?.id -> firstItemFocusRequester
-            else -> itemFocusRequesters.getOrPut(lastFocusedItemId) { FocusRequester() }
+    fun lastFocusedRequester(): FocusRequester {
+        val lastFocusedId = lastFocusedItemId()
+        return when {
+            lastFocusedId == null -> firstItemFocusRequester
+            lastFocusedId == restoreItemId -> restoreFocusRequester
+            lastFocusedId == items.firstOrNull()?.id -> firstItemFocusRequester
+            else -> itemFocusRequesters.getOrPut(lastFocusedId) { FocusRequester() }
         }
     }
 
@@ -165,7 +168,7 @@ fun CollectionSection(
                     when {
                         restorePending -> restoreFocusRequester
                         blockDefaultRestore -> FocusRequester.Cancel
-                        else -> lastFocusedRequester
+                        else -> lastFocusedRequester()
                     }
                 }
                 .focusGroup(),
