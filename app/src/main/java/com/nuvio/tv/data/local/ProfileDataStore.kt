@@ -70,7 +70,7 @@ class ProfileDataStore @Inject constructor(
     }
 
     val startupSplashEnabled: Flow<Boolean> = dataStore.data.map { prefs ->
-        prefs[startupSplashEnabledKey] ?: true
+        prefs[startupSplashEnabledKey] ?: false
     }
 
     suspend fun setActiveProfile(id: Int) {

@@ -86,7 +86,7 @@ class ProfileManager internal constructor(
         .stateIn(scope, SharingStarted.Eagerly, false)
 
     val startupSplashEnabled: StateFlow<Boolean> = profileDataStore.startupSplashEnabled
-        .stateIn(scope, SharingStarted.Eagerly, true)
+        .stateIn(scope, SharingStarted.Eagerly, false)
 
     val profiles: StateFlow<List<UserProfile>> = profileDataStore.profilesList
         .stateIn(scope, SharingStarted.Eagerly, listOf(

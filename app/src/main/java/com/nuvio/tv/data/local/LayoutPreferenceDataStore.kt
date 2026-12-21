@@ -377,7 +377,7 @@ class LayoutPreferenceDataStore @Inject constructor(
         factory.get(profileId, FEATURE).data.map { it[randomEpisodeEnabledKey] ?: false }
 
     val startupSplashEnabled: Flow<Boolean> = profileFlow { prefs ->
-        prefs[startupSplashEnabledKey] ?: true
+        prefs[startupSplashEnabledKey] ?: false
     }
 
     val alwaysShowLandscapeClearlogo: Flow<Boolean> = profileFlow { prefs ->

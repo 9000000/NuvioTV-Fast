@@ -437,8 +437,11 @@ open class MainActivity : ComponentActivity() {
             intentFlags = intent?.flags ?: 0
         )
         val launchContentId = intent?.getStringExtra("contentId")?.takeIf { isFreshLaunch }
+        val startupSplashCachedEnabled = getSharedPreferences("startup_splash", MODE_PRIVATE)
+            .getBoolean("enabled", false)
         if (isFreshLaunch && launchContentId == null && animationRes != 0 &&
-            intent?.action != Intent.ACTION_VIEW && intent?.data == null
+            intent?.action != Intent.ACTION_VIEW && intent?.data == null &&
+            startupSplashCachedEnabled
         ) {
             launchAnimation = LaunchAnimationState(animationRes, iconRes)
             splashScreen.setOnExitAnimationListener { it.remove() }
@@ -770,13 +773,15 @@ open class MainActivity : ComponentActivity() {
                     activeProfile,
                     profileBgSelection,
                     resolvedProfileBgUrl,
-                    mainUiPrefs.theme
+                    mainUiPrefs.theme,
+                    startupSplashEnabled
                 ) {
                     if (!splashPreferencesReady) return@LaunchedEffect
                     val colorHex = activeProfile?.avatarColorHex
                     val activeTheme = mainUiPrefs.theme
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         val editor = splashPrefs.edit()
+                        editor.putBoolean("enabled", startupSplashEnabled)
                         if (colorHex != null) {
                             editor.putString("color_$activeProfileId", colorHex)
                         }
