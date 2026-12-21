@@ -33,7 +33,7 @@ fun MoreLikeThisSection(
     restoreItemId: String? = null,
     restoreFocusToken: Int = 0,
     blockDefaultRestore: Boolean = false,
-    lastFocusedItemId: String? = null,
+    lastFocusedItemId: () -> String? = { null },
     onLastFocusedItemIdChange: (String) -> Unit = {},
     onRestoreFocusHandled: () -> Unit = {},
     onItemFocused: (MetaPreview) -> Unit = {},
@@ -59,8 +59,8 @@ fun MoreLikeThisSection(
         }
     }
 
-    val initialIndex = remember(items, restoreItemId, lastFocusedItemId) {
-        val targetId = restoreItemId ?: lastFocusedItemId
+    val initialIndex = remember(items, restoreItemId, restoreFocusToken) {
+        val targetId = restoreItemId ?: lastFocusedItemId()
         if (!targetId.isNullOrBlank()) items.indexOfFirst { it.id == targetId }.coerceAtLeast(0) else 0
     }
 

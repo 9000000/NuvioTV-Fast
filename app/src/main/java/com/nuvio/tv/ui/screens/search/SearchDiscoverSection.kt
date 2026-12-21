@@ -36,7 +36,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +79,7 @@ import com.nuvio.tv.ui.components.LoadingIndicator
 import com.nuvio.tv.ui.components.PosterCardStyle
 import com.nuvio.tv.ui.util.localizedContentType
 import com.nuvio.tv.ui.util.localizedGenreLabel
+import com.nuvio.tv.ui.util.restoreGridFocus
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -88,7 +91,7 @@ internal fun DiscoverSection(
     focusResults: Boolean,
     showBuiltInHeader: Boolean = true,
     firstItemFocusRequester: FocusRequester,
-    focusedItemIndex: Int,
+    focusedItemIndexProvider: () -> Int,
     shouldRestoreFocusedItem: Boolean,
     blockFilterFocus: Boolean = false,
     onRestoreFocusedItemHandled: () -> Unit,
@@ -281,7 +284,7 @@ internal fun DiscoverSection(
                             watchedSeriesIds = watchedSeriesIds,
                             focusResults = focusResults,
                             firstItemFocusRequester = firstItemFocusRequester,
-                            focusedItemIndex = focusedItemIndex,
+                            focusedItemIndexProvider = focusedItemIndexProvider,
                             shouldRestoreFocusedItem = shouldRestoreFocusedItem,
                             filterFocusRequester = filterFocusRequester,
                             onRestoreFocusedItemHandled = onRestoreFocusedItemHandled,
@@ -529,7 +532,7 @@ internal fun DiscoverGrid(
     watchedSeriesIds: Set<String> = emptySet(),
     focusResults: Boolean,
     firstItemFocusRequester: FocusRequester,
-    focusedItemIndex: Int,
+    focusedItemIndexProvider: () -> Int,
     shouldRestoreFocusedItem: Boolean,
     onRestoreFocusedItemHandled: () -> Unit,
     onItemFocused: (Int) -> Unit,
@@ -564,9 +567,9 @@ internal fun DiscoverGrid(
     }
 
     val initialPos = when {
-        shouldRestoreFocusedItem && focusedItemIndex in items.indices -> focusedItemIndex
+        shouldRestoreFocusedItem -> focusedItemIndexProvider().coerceIn(0, (items.size - 1).coerceAtLeast(0))
         focusResults && items.isNotEmpty() -> 0
-        else -> focusedItemIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        else -> 0
     }
 
     LaunchedEffect(shouldRestoreFocusedItem) {

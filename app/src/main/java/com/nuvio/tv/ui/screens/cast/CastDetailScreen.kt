@@ -287,6 +287,7 @@ private fun CastDetailContent(
                     person = person,
                     isBiographyExpanded = isBiographyExpanded,
                     isBiographyTruncated = isBiographyTruncated,
+                    portraitFocusBlocked = pendingRestoreItemId != null && !isBiographyExpanded,
                     onBiographyTruncationChanged = { isBiographyTruncated = it },
                     onPortraitClick = {
                         if (isBiographyExpanded || isBiographyTruncated) {
@@ -380,7 +381,8 @@ private fun HeroSection(
     onPortraitClick: () -> Unit,
     portraitFocusRequester: FocusRequester,
     onNavigateDownToFilmography: () -> Boolean = { false },
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    portraitFocusBlocked: Boolean = false
 ) {
     val biographyScrollState = rememberScrollState()
     val coroutineScope = rememberCoroutineScope()
@@ -406,7 +408,7 @@ private fun HeroSection(
                 .height(240.dp)
                 .focusRequester(portraitFocusRequester)
                 .focusProperties {
-                    canFocus = isBiographyExpanded || isBiographyTruncated
+                    canFocus = !portraitFocusBlocked && (isBiographyExpanded || isBiographyTruncated)
                 }
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) {

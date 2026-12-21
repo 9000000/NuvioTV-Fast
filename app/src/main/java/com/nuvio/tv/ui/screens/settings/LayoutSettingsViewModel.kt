@@ -95,6 +95,7 @@ data class LayoutSettingsUiState(
     val nextUpFromFurthestEpisode: Boolean = true,
     val showUnairedNextUp: Boolean = true,
     val showPremieresInCw: Boolean = true,
+    val showLibraryBadge: Boolean = true,
     val hideCalendar: Boolean = false,
     val continueWatchingEnabled: Boolean = true,
     val continueWatchingSortMode: ContinueWatchingSortMode = ContinueWatchingSortMode.DEFAULT,
@@ -168,6 +169,7 @@ sealed class LayoutSettingsEvent {
     data class SetNextUpFromFurthestEpisode(val enabled: Boolean) : LayoutSettingsEvent()
     data class SetShowUnairedNextUp(val enabled: Boolean) : LayoutSettingsEvent()
     data class SetShowPremieresInCw(val enabled: Boolean) : LayoutSettingsEvent()
+    data class SetShowLibraryBadge(val enabled: Boolean) : LayoutSettingsEvent()
     data class SetHideCalendar(val hidden: Boolean) : LayoutSettingsEvent()
     data class SetContinueWatchingEnabled(val enabled: Boolean) : LayoutSettingsEvent()
     data class SetContinueWatchingSortMode(val mode: ContinueWatchingSortMode) : LayoutSettingsEvent()
@@ -450,6 +452,11 @@ class LayoutSettingsViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            layoutPreferenceDataStore.showLibraryBadge.distinctUntilChanged().collectLatest { enabled ->
+                updateUiStateIfChanged { it.copy(showLibraryBadge = enabled) }
+            }
+        }
+        viewModelScope.launch {
             layoutPreferenceDataStore.hideCalendar.distinctUntilChanged().collectLatest { hidden ->
                 updateUiStateIfChanged { it.copy(hideCalendar = hidden) }
             }
@@ -566,6 +573,7 @@ class LayoutSettingsViewModel @Inject constructor(
             is LayoutSettingsEvent.SetNextUpFromFurthestEpisode -> setNextUpFromFurthestEpisode(event.enabled)
             is LayoutSettingsEvent.SetShowUnairedNextUp -> setShowUnairedNextUp(event.enabled)
             is LayoutSettingsEvent.SetShowPremieresInCw -> setShowPremieresInCw(event.enabled)
+            is LayoutSettingsEvent.SetShowLibraryBadge -> setShowLibraryBadge(event.enabled)
             is LayoutSettingsEvent.SetHideCalendar -> setHideCalendar(event.hidden)
             is LayoutSettingsEvent.SetContinueWatchingEnabled -> setContinueWatchingEnabled(event.enabled)
             is LayoutSettingsEvent.SetContinueWatchingSortMode -> setContinueWatchingSortMode(event.mode)
@@ -1001,6 +1009,13 @@ class LayoutSettingsViewModel @Inject constructor(
         if (_uiState.value.showPremieresInCw == enabled) return
         viewModelScope.launch {
             layoutPreferenceDataStore.setShowPremieresInCw(enabled)
+        }
+    }
+
+    private fun setShowLibraryBadge(enabled: Boolean) {
+        if (_uiState.value.showLibraryBadge == enabled) return
+        viewModelScope.launch {
+            layoutPreferenceDataStore.setShowLibraryBadge(enabled)
         }
     }
 

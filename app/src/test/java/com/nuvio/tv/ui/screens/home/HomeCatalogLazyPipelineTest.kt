@@ -78,7 +78,8 @@ class HomeCatalogLazyPipelineTest {
                     skipStep = any(),
                     extraArgs = any(),
                     supportsSkip = any(),
-                    posterScreen = any()
+                    posterScreen = any(),
+                    bypassPrefetch = any()
                 )
             } returns flow {
                 emit(NetworkResult.Loading)
@@ -96,7 +97,8 @@ class HomeCatalogLazyPipelineTest {
                     skipStep = any(),
                     extraArgs = any(),
                     supportsSkip = any(),
-                    posterScreen = any()
+                    posterScreen = any(),
+                    bypassPrefetch = any()
                 )
             } returns flow {
                 emit(NetworkResult.Loading)
@@ -174,7 +176,8 @@ class HomeCatalogLazyPipelineTest {
                     skipStep = any(),
                     extraArgs = any(),
                     supportsSkip = any(),
-                    posterScreen = any()
+                    posterScreen = any(),
+                    bypassPrefetch = any()
                 )
             } answers {
                 val id = arg<String>(3)
@@ -232,7 +235,8 @@ class HomeCatalogLazyPipelineTest {
                     skipStep = any(),
                     extraArgs = any(),
                     supportsSkip = any(),
-                    posterScreen = any()
+                    posterScreen = any(),
+                    bypassPrefetch = any()
                 )
             } answers {
                 val catalogId = arg<String>(3)
@@ -297,7 +301,8 @@ class HomeCatalogLazyPipelineTest {
                     skipStep = any(),
                     extraArgs = any(),
                     supportsSkip = any(),
-                    posterScreen = any()
+                    posterScreen = any(),
+                    bypassPrefetch = any()
                 )
             } answers {
                 val catalogId = arg<String>(3)
@@ -438,9 +443,12 @@ class HomeCatalogLazyPipelineTest {
             every { continueWatchingDaysCap } returns MutableStateFlow(0)
             every { dismissedNextUpKeys } returns MutableStateFlow(emptySet())
         }
+        val addonRepository = mockk<com.nuvio.tv.domain.repository.AddonRepository>(relaxed = true) {
+            every { installedAddonsLoaded } returns MutableStateFlow(true)
+        }
         val viewModel = HomeViewModel(
             appContext = mockk(relaxed = true),
-            addonRepository = mockk(relaxed = true),
+            addonRepository = addonRepository,
             startupSyncService = mockk(relaxed = true),
             catalogRepository = catalogRepository,
             watchProgressRepository = watchProgressRepository,

@@ -1,5 +1,7 @@
 package com.nuvio.tv.ui.screens.detail
 
+import androidx.compose.ui.res.stringResource
+import com.nuvio.tv.R
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,7 +38,7 @@ fun CastSection(
     restorePersonId: Int? = null,
     restoreFocusToken: Int = 0,
     blockDefaultRestore: Boolean = false,
-    lastFocusedPersonKey: String? = null,
+    lastFocusedPersonKey: () -> String? = { null },
     onLastFocusedPersonKeyChange: (String) -> Unit = {},
     onRestoreFocusHandled: () -> Unit = {},
     onCastMemberFocused: (MetaCastMember) -> Unit = {},
@@ -57,24 +59,37 @@ fun CastSection(
         result
     }
 
-    val leanbackItems = remember(allMembers) {
+    val creatorRoleLabel = stringResource(R.string.cast_role_creator)
+    val directorRoleLabel = stringResource(R.string.cast_role_director)
+    val writerRoleLabel = stringResource(R.string.cast_role_writer)
+
+    val leanbackItems = remember(allMembers, creatorRoleLabel, directorRoleLabel, writerRoleLabel) {
         allMembers.map { member ->
             val key = "cast_${member.tmdbId ?: member.name}_${member.character.orEmpty()}"
+            val displayCharacter = member.character?.takeIf { it.isNotBlank() }?.let { character ->
+                when {
+                    character.equals("Creator", ignoreCase = true) -> creatorRoleLabel
+                    character.equals("Director", ignoreCase = true) -> directorRoleLabel
+                    character.equals("Writer", ignoreCase = true) -> writerRoleLabel
+                    else -> character
+                }
+            }
             LeanbackCardItem.Avatar(
                 key = key,
                 title = member.name,
                 imageUrl = member.photo,
-                subtitle = member.character,
+                subtitle = displayCharacter,
                 payload = member
             )
         }
     }
 
     val hasTitle = title.isNotBlank()
-    val initialIndex = remember(leanbackItems, restorePersonId, lastFocusedPersonKey) {
+    val initialIndex = remember(leanbackItems, restorePersonId, restoreFocusToken, entryFocusNonce) {
+        val lastKey = lastFocusedPersonKey()
         when {
             restorePersonId != null -> allMembers.indexOfFirst { it.tmdbId == restorePersonId }.coerceAtLeast(0)
-            !lastFocusedPersonKey.isNullOrBlank() -> leanbackItems.indexOfFirst { it.key == lastFocusedPersonKey }.coerceAtLeast(0)
+            !lastKey.isNullOrBlank() -> leanbackItems.indexOfFirst { it.key == lastKey }.coerceAtLeast(0)
             else -> 0
         }
     }

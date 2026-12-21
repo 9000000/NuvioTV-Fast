@@ -12,6 +12,7 @@ import android.util.Log
 import android.view.accessibility.CaptioningManager
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Timeline
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -57,6 +58,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.nuvio.tv.R
 import com.nuvio.tv.core.player.AudioPassthroughPolicy
+import com.nuvio.tv.core.player.decodeRawPgs
 import com.nuvio.tv.core.player.DolbyVisionCodecFallback
 import com.nuvio.tv.core.player.DolbyVisionBaseLayerPolicy
 import com.nuvio.tv.core.player.BitrateAwareLoadControl
@@ -157,6 +159,7 @@ private fun PlayerRuntimeController.disposeExoPlayerBeforeRebuild() {
     cancelTunnelAvSyncWatchdog()
     notifyAudioSessionUpdate(false)
     releaseMediaSession()
+    stopLibassAddonSubtitle()
     _exoPlayer?.let { player ->
         runCatching { player.playWhenReady = false }
         runCatching { player.pause() }
@@ -233,6 +236,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                 )
             }
             resetLoadingOverlayForNewStream()
+            _uiState.update { it.copy(canPlayWithoutAudio = false) }
             if (startPaused) {
                 userPausedManually = true
                 shouldEnforceAutoplayOnFirstReady = false
@@ -1141,6 +1145,16 @@ internal fun PlayerRuntimeController.initializePlayer(
                 isBuiltInSubtitleProvider = {
                     _uiState.value.selectedAddonSubtitle == null
                 },
+                subtitleTrackKeyProvider = {
+                    val state = _uiState.value
+                    val addonUrl = state.selectedAddonSubtitle?.url
+                    if (addonUrl != null) {
+                        "addon:$addonUrl"
+                    } else {
+                        val track = state.subtitleTracks.getOrNull(state.selectedSubtitleTrackIndex)
+                        "internal:${state.currentStreamUrl.orEmpty()}:${state.selectedSubtitleTrackIndex}:${track?.trackId.orEmpty()}:${track?.language.orEmpty()}:${track?.name.orEmpty()}"
+                    }
+                },
                 isSidecarAddonSubtitleActiveProvider = {
                     isSidecarAddonSubtitleActive()
                 },
@@ -1466,6 +1480,13 @@ internal fun PlayerRuntimeController.initializePlayer(
                         }
                     }
 
+                    override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                        if (isReleasingPlayer) return
+                        if (pendingResumeProgress?.isPercentOnlyResume() == true && duration > 0L) {
+                            tryApplyPendingResumeProgress(this@apply)
+                        }
+                    }
+
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (isReleasingPlayer) return
                         logScrobbleDiagnostic(
@@ -1758,25 +1779,33 @@ internal fun PlayerRuntimeController.initializePlayer(
                             _uiState.update { it.copy(postPlayDismissedForCurrentEpisode = false) }
                         }
                         updateAudioControlAvailability()
-                        // Start playback now that the first video frame is
-                        // visible: audio and video begin in sync.
-                        if (!startPaused && !userPausedManually) {
-                            playWhenReady = true
-                            play()
+                        val revealFirstFrame = {
+                            // Start playback now that the first video frame is
+                            // visible: audio and video begin in sync.
+                            if (!startPaused && !userPausedManually) {
+                                playWhenReady = true
+                                play()
+                            }
+                            _uiState.update {
+                                it.copy(
+                                    showLoadingOverlay = false,
+                                    loadingMessage = null,
+                                    loadingProgress = if (it.loadingProgress != null) 1f else null,
+                                    loadingIssueReportVisible = false,
+                                    loadingIssueElapsedMs = 0L,
+                                    showPlayerEngineSwitchInfo = false
+                                )
+                            }
+                        }
+                        if (pendingResumeProgress?.isPercentOnlyResume() == true) {
+                            heldPercentResumeFrameRelease = revealFirstFrame
+                        } else {
+                            heldPercentResumeFrameRelease = null
+                            revealFirstFrame()
                         }
                         syncTtsPlaybackActive()
                         refreshStableProgressResetGate()
                         cancelFirstFrameWatchdog()
-                        _uiState.update {
-                            it.copy(
-                                showLoadingOverlay = false,
-                                loadingMessage = null,
-                                loadingProgress = if (it.loadingProgress != null) 1f else null,
-                                loadingIssueReportVisible = false,
-                                loadingIssueElapsedMs = 0L,
-                                showPlayerEngineSwitchInfo = false
-                            )
-                        }
                         finishLoadingDiagnostics("first_frame_rendered")
 
                         if (isFirstFrame) {
@@ -1792,6 +1821,8 @@ internal fun PlayerRuntimeController.initializePlayer(
                         if (isReleasingPlayer && error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT) return
                         cancelFirstFrameWatchdog()
                         val detailedError = error.toDisplayMessage(context)
+                        val audioDrmFailure = error.isAudioDrmFailure() &&
+                            !isAudioDisabledForCurrentPlayback
                         if (returnToFeatureAfterExtraFailure(detailedError)) return
                         val usenetResponse = error.findInvalidResponseCodeException()
                         val permanentUsenetFailure = com.nuvio.tv.core.player.isPermanentUsenetHttpFailure(
@@ -1979,7 +2010,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                         }
 
                         // ── Main Engine Failover ──
-                        if (!permanentUsenetFailure && maybeAutoSwitchInternalPlayerOnStartupError(detailedError = detailedError, allowEngineFailover = allowEngineFailover)) {
+                        if (!audioDrmFailure && !permanentUsenetFailure && maybeAutoSwitchInternalPlayerOnStartupError(detailedError = detailedError, allowEngineFailover = allowEngineFailover)) {
                             return
                         }
                         if (attemptAutoRetry(error, detailedError)) {
@@ -1988,7 +2019,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                         if (tryServerFallback()) {
                             return
                         }
-                        if (tryNextStream(detailedError)) return
+                        if (!audioDrmFailure && tryNextStream(detailedError)) return
 
                         if (rebufferStartedAtMs != 0L) {
                             val lastRebufferMs = (SystemClock.elapsedRealtime() - rebufferStartedAtMs).coerceAtLeast(0L)
@@ -2029,9 +2060,11 @@ internal fun PlayerRuntimeController.initializePlayer(
                              error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ||
                              error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
                              error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED)
+                        val audioHint = context.getString(R.string.player_audio_unavailable_hint)
                         _uiState.update {
                             it.copy(
-                                error = detailedError,
+                                error = if (audioDrmFailure) "$detailedError\n\n$audioHint" else detailedError,
+                                canPlayWithoutAudio = audioDrmFailure,
                                 showSwitchToMpvErrorAction = canSwitchToMpvOnFatal,
                                 showLoadingOverlay = false,
                                 showPauseOverlay = false,
@@ -2459,6 +2492,7 @@ internal fun PlayerRuntimeController.resetLoadingOverlayForNewStream() {
         progress = null
     )
     hasRenderedFirstFrame = false
+    heldPercentResumeFrameRelease = null
     tunneledFirstFrameAssumed = false
     endDetectionArmed = false
     mpvEofSeenClear = false
@@ -2524,6 +2558,7 @@ private class SubtitleOffsetRenderersFactory(
     private val shouldNormalizeCuePositionProvider: () -> Boolean,
     private val shouldStripSdhProvider: () -> Boolean,
     private val isBuiltInSubtitleProvider: () -> Boolean,
+    private val subtitleTrackKeyProvider: () -> Any? = { null },
     private val isSidecarAddonSubtitleActiveProvider: () -> Boolean = { false },
     private val videoBoundsFractionProvider: () -> RectF?,
     private val ttsStereoDownmixAudioProcessor: TtsStereoDownmixAudioProcessor,
@@ -2786,12 +2821,16 @@ private class SubtitleOffsetRenderersFactory(
             ),
             shouldNormalizeCuePositionProvider = shouldNormalizeCuePositionProvider,
             isBuiltInSubtitleProvider = isBuiltInSubtitleProvider,
+            subtitleTrackKeyProvider = subtitleTrackKeyProvider,
             isSidecarAddonSubtitleActiveProvider = isSidecarAddonSubtitleActiveProvider,
             videoBoundsFractionProvider = videoBoundsFractionProvider
         )
         val startIndex = out.size
         super.buildTextRenderers(context, normalizingOutput, outputLooper, extensionRendererMode, out)
         for (index in startIndex until out.size) {
+            // PGS reaches the renderer raw (PgsPassthroughSubtitleParserFactory), so it decodes
+            // only the selected track.
+            out[index].decodeRawPgs()
             out[index] = SubtitleOffsetRenderer(
                 baseRenderer = out[index],
                 subtitleDelayUsProvider = subtitleDelayUsProvider,
@@ -2860,9 +2899,14 @@ private class CueNormalizingTextOutput(
     private val delegate: TextOutput,
     private val shouldNormalizeCuePositionProvider: () -> Boolean,
     private val isBuiltInSubtitleProvider: () -> Boolean,
+    private val subtitleTrackKeyProvider: () -> Any?,
     private val isSidecarAddonSubtitleActiveProvider: () -> Boolean,
     private val videoBoundsFractionProvider: () -> RectF?
 ) : TextOutput {
+
+    private val rtlSession = PlayerSubtitleRtlFix.newSession()
+    private var lastRtlTrackKey: Any? = null
+    private var lastRtlBuiltIn: Boolean? = null
 
     override fun onCues(cueGroup: CueGroup) {
         if (isSidecarAddonSubtitleActiveProvider()) {
@@ -2928,7 +2972,18 @@ private class CueNormalizingTextOutput(
 
     private fun processCue(cue: Cue): Cue {
         var processed = SubtitleMojibakeSanitizer.sanitizeCue(cue)
-        processed = PlayerSubtitleRtlFix.fixCueText(processed, isBuiltInSubtitleProvider())
+        val isBuiltIn = isBuiltInSubtitleProvider()
+        val trackKey = subtitleTrackKeyProvider()
+        if (trackKey != lastRtlTrackKey || isBuiltIn != lastRtlBuiltIn) {
+            lastRtlTrackKey = trackKey
+            lastRtlBuiltIn = isBuiltIn
+            rtlSession.reset()
+        }
+        processed = if (isBuiltIn) {
+            rtlSession.fixCue(processed)
+        } else {
+            PlayerSubtitleRtlFix.fixCueText(processed)
+        }
         if (shouldNormalizeCuePositionProvider()) {
             processed = PlayerSubtitleUtils.normalizeBottomCuePosition(processed)
         }
@@ -3014,6 +3069,19 @@ private fun PlaybackException.isAudioTrackFailure(): Boolean {
         append(cause?.cause?.message ?: "")
     }
     return isAudioTrackFailure(errorCode, details)
+}
+
+private fun PlaybackException.isAudioDrmFailure(): Boolean {
+    val failingMime = (this as? androidx.media3.exoplayer.ExoPlaybackException)
+        ?.rendererFormat?.sampleMimeType
+    val details = buildString {
+        append(message ?: "")
+        append(' ')
+        append(cause?.message ?: "")
+        append(' ')
+        append(cause?.cause?.message ?: "")
+    }
+    return isAudioDrmFailure(errorCode, failingMime, details)
 }
 
 private fun PlaybackException.isStuckPlayingNoProgress(): Boolean {

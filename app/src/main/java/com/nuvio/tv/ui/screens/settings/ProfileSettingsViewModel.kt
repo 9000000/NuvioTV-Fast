@@ -7,14 +7,18 @@ import com.nuvio.tv.core.sync.ProfileSyncService
 import com.nuvio.tv.data.local.LayoutPreferenceDataStore
 import com.nuvio.tv.domain.model.StartupTab
 import com.nuvio.tv.domain.model.UserProfile
+import com.nuvio.tv.ui.screens.addon.AddonManagementAccess
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
@@ -35,6 +39,13 @@ class ProfileSettingsViewModel @Inject constructor(
 
     val startupTab: StateFlow<StartupTab> = layoutPreferenceDataStore.startupTab
         .stateIn(viewModelScope, SharingStarted.Eagerly, StartupTab.HOME)
+
+    val isAddonManagementReadOnly: StateFlow<Boolean> = combine(
+        profileManager.activeProfileId,
+        profileManager.profiles
+    ) { activeId, profiles ->
+        AddonManagementAccess.isReadOnly(profiles.firstOrNull { it.id == activeId })
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, AddonManagementAccess.isReadOnly(profileManager.activeProfile))
 
     fun setRememberLastProfileEnabled(enabled: Boolean) {
         viewModelScope.launch {
@@ -93,9 +104,13 @@ class ProfileSettingsViewModel @Inject constructor(
 
     fun deleteProfile(id: Int) {
         viewModelScope.launch {
-            profileManager.deleteProfile(id)
-            profileSyncService.deleteProfileData(id)
-            profileSyncService.pushToRemote()
+            // Not cancellable as a whole: Back mid-delete cancels this scope, and a delete that stops after
+            // its local half leaves the profile on the server, so the next pull lists it again, empty.
+            withContext(NonCancellable) {
+                profileManager.deleteProfile(id)
+                profileSyncService.deleteProfileData(id)
+                profileSyncService.pushToRemote()
+            }
         }
     }
 }

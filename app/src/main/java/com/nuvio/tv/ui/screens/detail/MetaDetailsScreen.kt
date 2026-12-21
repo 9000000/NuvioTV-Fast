@@ -1,7 +1,9 @@
 package com.nuvio.tv.ui.screens.detail
 
+import com.nuvio.tv.core.tracking.providerId
 import com.nuvio.tv.ui.util.isRtlLayout
 import com.nuvio.tv.ui.components.LocalPlaybackAvailability
+import com.nuvio.tv.ui.navigation.DetailEntryEpisodeFocus
 import com.nuvio.tv.ui.navigation.LocalDetailChildClosedEpoch
 import com.nuvio.tv.ui.navigation.LocalDetailChildOverlayVisible
 import android.widget.Toast
@@ -14,6 +16,8 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -27,6 +31,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +49,8 @@ import androidx.compose.foundation.relocation.bringIntoViewResponder
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -74,6 +81,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
 import com.nuvio.tv.ui.components.BackgroundTrailerRequestEffect
 import com.nuvio.tv.core.player.LocalBackgroundTrailerController
@@ -108,6 +116,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.nuvio.tv.ui.util.localizedGenreLabel
 import com.nuvio.tv.ui.util.recompositionHighlighter
+import com.nuvio.tv.ui.util.towardEnd
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
 import androidx.compose.foundation.lazy.items
@@ -126,10 +135,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import com.nuvio.tv.domain.model.ContentType
+import com.nuvio.tv.domain.model.isSeriesLikeType
 import com.nuvio.tv.domain.model.DetailImdbRatingsVisibility
 import com.nuvio.tv.domain.model.EpisodeOptionsOverlayStyle
 import com.nuvio.tv.domain.model.HomeImdbRatingsVisibility
-import com.nuvio.tv.domain.model.LibraryListTab
 import com.nuvio.tv.domain.model.LibrarySourceMode
 import com.nuvio.tv.domain.model.Meta
 import com.nuvio.tv.domain.model.MetaCastMember
@@ -147,7 +156,6 @@ import com.nuvio.tv.ui.components.PlayManualOverrideDialog
 import com.nuvio.tv.ui.components.SynopsisOverlay
 import com.nuvio.tv.ui.components.TrailerPlayer
 import com.nuvio.tv.ui.components.posteroptions.TrackingRemovalConfirmationDialog
-import com.nuvio.tv.core.tracking.LOCAL_LIBRARY_LIST_KEY
 import com.nuvio.tv.core.tracking.supportsMembershipFor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -206,6 +214,7 @@ private class DetailTapScroll {
 }
 
 private const val RAPID_DOWN_TAP_MS = 280L
+private const val LOADING_SKELETON_DELAY_MS = 300L
 private const val LEFT_GRADIENT_FADE_FRACTION = 0.78f
 
 private enum class PeopleSectionTab {
@@ -221,6 +230,10 @@ private data class PeopleTabItem(
     val label: String,
     val focusRequester: FocusRequester
 )
+
+internal fun DetailEntryEpisodeFocus.resolveEpisode(videos: List<Video>): Video? =
+    videos.firstOrNull { videoId.isNotBlank() && it.id == videoId && it.season != null }
+        ?: videos.firstOrNull { it.season == season && it.episode == episode }
 
 private data class DetailReturnEpisodeFocusRequest(
     val season: Int?,
@@ -263,6 +276,40 @@ internal fun resolveVisibleEpisodeRestoreId(
     }
     return episodesForSeason.firstOrNull()?.id
 }
+
+internal fun resolveSeasonEpisodeFocusId(
+    episodesForSeason: List<Video>,
+    lastFocusedEpisodeId: String?,
+    nextToWatch: NextToWatch?,
+    defaultSeriesVideoId: String?,
+    isRestoringEpisode: Boolean
+): String? {
+    val nextEpisodeId = if (isRestoringEpisode) {
+        null
+    } else {
+        nextToWatch?.nextVideoId
+            ?: nextToWatch?.let { ntw -> episodesForSeason.firstOrNull { it.season == ntw.nextSeason && it.episode == ntw.nextEpisode }?.id }
+            ?: defaultSeriesVideoId?.takeIf { defaultId -> episodesForSeason.any { it.id == defaultId } }
+    }
+    val preferredEpisodeId = lastFocusedEpisodeId
+        ?: nextEpisodeId?.takeIf { episodesForSeason.any { ep -> ep.id == it } }
+    return preferredEpisodeId?.takeIf { id -> episodesForSeason.any { it.id == id } }
+        ?: episodesForSeason.firstOrNull()?.id
+}
+
+internal fun Modifier.episodeRowFocusLanding(
+    landingFocusRequester: FocusRequester,
+    isCurrentRow: Boolean,
+    resolveTarget: () -> FocusRequester?
+): Modifier = focusRequester(landingFocusRequester)
+    .focusProperties {
+        onEnter = {
+            if (isCurrentRow) {
+                resolveTarget()?.requestFocus()
+            }
+        }
+    }
+    .focusGroup()
 
 internal fun resolveReturnFocusSeason(
     playedSeason: Int?,
@@ -432,6 +479,7 @@ private fun formatDetailYearRange(releaseInfo: String?): String? {
 @Composable
 fun MetaDetailsScreen(
     viewModel: MetaDetailsViewModel = hiltViewModel(),
+    entryEpisodeFocus: DetailEntryEpisodeFocus? = null,
     returnFocusSeason: Int? = null,
     returnFocusEpisode: Int? = null,
     returnFocusAllowSeasonAdvance: Boolean = true,
@@ -725,10 +773,19 @@ fun MetaDetailsScreen(
                         }
                     )
                 }
+                var showLoadingSkeleton by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    delay(LOADING_SKELETON_DELAY_MS)
+                    showLoadingSkeleton = true
+                }
                 val loadingTrailerRendering = loadingTrailerUrl != null &&
                     rootBackgroundTrailerController?.isRendering(loadingTrailerUrl) == true
                 val loadingBackdropAlpha by animateFloatAsState(
-                    targetValue = if (loadingTrailerRendering) 0f else 1f,
+                    targetValue = when {
+                        loadingTrailerRendering -> 0f
+                        entryEpisodeFocus != null || returnFocusEpisode != null -> 0.15f
+                        else -> 1f
+                    },
                     animationSpec = tween(durationMillis = 800),
                     label = "loadingBackdropFade"
                 )
@@ -769,10 +826,21 @@ fun MetaDetailsScreen(
                                 .background(NuvioTheme.colors.Background)
                         )
                     }
-                    if (!(uiState.isTrailerPlaying && loadingTrailerRendering)) {
-                        MetaDetailsSkeleton(
-                            backdropAware = !heroBackdropUrl.isNullOrBlank() || loadingTrailerUrl != null
-                        )
+                    if (showLoadingSkeleton && !(uiState.isTrailerPlaying && loadingTrailerRendering)) {
+                        val skeletonAlpha = remember { Animatable(0f) }
+                        LaunchedEffect(Unit) {
+                            skeletonAlpha.animateTo(1f, tween(durationMillis = NuvioMotion.tokens.durations.overlay))
+                        }
+                        Box(
+                            modifier = Modifier.graphicsLayer {
+                                alpha = skeletonAlpha.value
+                                compositingStrategy = CompositingStrategy.ModulateAlpha
+                            }
+                        ) {
+                            MetaDetailsSkeleton(
+                                backdropAware = !heroBackdropUrl.isNullOrBlank() || loadingTrailerUrl != null
+                            )
+                        }
                     }
                 }
             }
@@ -942,6 +1010,7 @@ fun MetaDetailsScreen(
                     drawBackground = playOnLoad && !playOnLoadReturnContentRevealed,
                     heroBackdropUrl = heroBackdropUrl,
                     meta = meta,
+                    entryEpisodeFocus = entryEpisodeFocus,
                     detailReturnEpisodeFocusRequest = DetailReturnEpisodeFocusRequest(
                         season = returnFocusSeason,
                         episode = returnFocusEpisode,
@@ -996,6 +1065,7 @@ fun MetaDetailsScreen(
                     commentsEpisodeTarget = uiState.commentsEpisodeTarget,
                     selectedComment = uiState.selectedComment,
                     onSeasonSelected = { viewModel.onEvent(MetaDetailsEvent.OnSeasonSelected(it)) },
+                    onEntryEpisodeSeasonSelected = viewModel::selectEntryEpisodeSeason,
                     onEpisodeClick = playEpisode,
                     onEpisodeManualPlayClick = playEpisodeManually,
                     onPlayClick = playTitle,
@@ -1189,19 +1259,13 @@ fun MetaDetailsScreen(
         }
 
         if (uiState.showListPicker) {
-            val nuvioListTab = LibraryListTab(
-                key = LOCAL_LIBRARY_LIST_KEY,
-                title = stringResource(R.string.trakt_library_source_nuvio),
-                type = LibraryListTab.Type.WATCHLIST
-            )
             val contentType = uiState.meta?.apiType?.lowercase().orEmpty()
             val providerTabs = uiState.libraryListTabs.filter { tab ->
                 tab.supportsMembershipFor(contentType)
             }
-            val combinedTabs = listOf(nuvioListTab) + providerTabs
             PosterListPickerDialog(
                 title = uiState.meta?.name ?: stringResource(R.string.detail_lists_fallback),
-                tabs = combinedTabs,
+                tabs = providerTabs,
                 membership = uiState.pickerMembership,
                 isPending = uiState.pickerPending,
                 error = uiState.pickerError,
@@ -1209,7 +1273,8 @@ fun MetaDetailsScreen(
                     viewModel.onEvent(MetaDetailsEvent.OnPickerMembershipToggled(key))
                 },
                 onSave = { viewModel.onEvent(MetaDetailsEvent.OnPickerSave) },
-                onDismiss = { viewModel.onEvent(MetaDetailsEvent.OnPickerDismiss) }
+                onDismiss = { viewModel.onEvent(MetaDetailsEvent.OnPickerDismiss) },
+                preferredSourceId = uiState.librarySourceMode.providerId?.storageId
             )
         }
 
@@ -1298,6 +1363,7 @@ private fun MetaDetailsContent(
     drawBackground: Boolean = false,
     heroBackdropUrl: String? = null,
     meta: Meta,
+    entryEpisodeFocus: DetailEntryEpisodeFocus? = null,
     detailReturnEpisodeFocusRequest: DetailReturnEpisodeFocusRequest? = null,
     onDetailReturnEpisodeFocusConsumed: () -> Unit,
     lastFocusedEpisodeIdBySeason: MutableMap<Int, String>,
@@ -1348,6 +1414,7 @@ private fun MetaDetailsContent(
     commentsEpisodeTarget: Video?,
     selectedComment: TraktCommentReview?,
     onSeasonSelected: (Int) -> Unit,
+    onEntryEpisodeSeasonSelected: (Int) -> Unit,
     onEpisodeClick: (Video) -> Unit,
     onEpisodeManualPlayClick: (Video) -> Unit,
     onEpisodeStartFromBeginningClick: (Video) -> Unit = {},
@@ -1434,7 +1501,12 @@ private fun MetaDetailsContent(
     }
     val nestedPrefetchStrategy = remember { LazyListPrefetchStrategy(nestedPrefetchItemCount = 2) }
     val detailCacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 1f, behindFraction = 1f) }
-    val listState = rememberLazyListState(cacheWindow = detailCacheWindow)
+    val listState = rememberLazyListState(
+        cacheWindow = detailCacheWindow,
+        initialFirstVisibleItemIndex = if (
+            entryEpisodeFocus != null || detailReturnEpisodeFocusRequest?.episode != null
+        ) 1 else 0
+    )
     val castRowListState = rememberLazyListState(prefetchStrategy = nestedPrefetchStrategy)
     val moreLikeThisListState = rememberLazyListState(prefetchStrategy = nestedPrefetchStrategy)
     val trailerListState = rememberLazyListState(prefetchStrategy = nestedPrefetchStrategy)
@@ -1454,7 +1526,6 @@ private fun MetaDetailsContent(
     var pinnedPageOffset by remember { mutableIntStateOf(0) }
     var detailFastScrolling by remember { mutableStateOf(false) }
     var detailFastScrollToken by remember { mutableIntStateOf(0) }
-    val detailFastScrollingState = rememberUpdatedState(detailFastScrolling)
     // Suppress auto-scroll when hero buttons get focus
     val heroNoScrollResponder = remember {
         object : BringIntoViewResponder {
@@ -1500,6 +1571,15 @@ private fun MetaDetailsContent(
     var restoreOnNextResume by rememberSaveable { mutableStateOf(false) }
     var consumeReturnEpisodeFocusOnClear by rememberSaveable(meta.id) { mutableStateOf(false) }
     var initialHeroFocusRequested by rememberSaveable(meta.id) { mutableStateOf(false) }
+    var entryEpisodeFocusPending by rememberSaveable(entryEpisodeFocus) {
+        mutableStateOf(entryEpisodeFocus != null)
+    }
+    val entryFocusEpisode = remember(entryEpisodeFocus, meta.videos) {
+        entryEpisodeFocus?.resolveEpisode(meta.videos)
+    }
+    val entryFocusSeason = entryFocusEpisode?.season
+        ?.takeIf { isSeries && it in seasons }
+    val awaitingEntryEpisodeFocus = entryEpisodeFocusPending && entryFocusSeason != null
     var showHeroPlayOptionsDialog by rememberSaveable(meta.id) { mutableStateOf(false) }
     var showRatingDialog by rememberSaveable(meta.id) { mutableStateOf(false) }
     val titleRatingMedia = remember(meta) { meta.ratingReference() }
@@ -1538,10 +1618,22 @@ private fun MetaDetailsContent(
         resolvedReturnFocusTarget != null &&
         episodesForSeason.isNotEmpty() &&
         lastReturnFocusRestoreId == null
+    var returnEpisodeRowPending by remember(
+        meta.id,
+        detailReturnEpisodeFocusRequest?.season,
+        detailReturnEpisodeFocusRequest?.episode
+    ) {
+        mutableStateOf(
+            isSeries &&
+                detailReturnEpisodeFocusRequest?.season != null &&
+                detailReturnEpisodeFocusRequest.episode != null
+        )
+    }
     val hasPendingEpisodeFocusLock =
         pendingRestoreType == RestoreTarget.EPISODE ||
             hasUnresolvedEpisodeReturnRequest ||
-            pendingSeasonEdgeFocus != null
+            pendingSeasonEdgeFocus != null ||
+            awaitingEntryEpisodeFocus
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
@@ -1572,7 +1664,7 @@ private fun MetaDetailsContent(
                 size: Float,
                 containerSize: Float
             ): Float {
-                if (detailFastScrollingState.value) return 0f
+                if (detailFastScrolling) return 0f
                 return defaultBringIntoViewSpec.calculateScrollDistance(offset, size, containerSize)
             }
         }
@@ -1644,6 +1736,21 @@ private fun MetaDetailsContent(
             }
 
             override suspend fun bringChildIntoView(localRect: () -> Rect?) { }
+        }
+    }
+
+    suspend fun scrollToEpisodeRow() {
+        listState.scrollToItem(1)
+        val episodesItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "episodes_row" }
+        if (episodesItem != null && seasonTabsHeightPx > 0 && episodesRowHeightPx > 0) {
+            val distance = detailPageBringIntoViewSpec.calculateScrollDistance(
+                offset = (episodesItem.offset - seasonTabsHeightPx).toFloat(),
+                size = (seasonTabsHeightPx + episodesRowHeightPx).toFloat(),
+                containerSize = listState.layoutInfo.viewportSize.height.toFloat()
+            )
+            if (kotlin.math.abs(distance) > 1f) {
+                listState.scrollBy(distance)
+            }
         }
     }
 
@@ -1970,19 +2077,26 @@ private fun MetaDetailsContent(
         meta.videos.size
     ) {
         if (!isSeries || returnEpisodeFocusDismissed) {
+            returnEpisodeRowPending = false
             return@LaunchedEffect
         }
         val request = detailReturnEpisodeFocusRequest
         if (request?.season == null || request.episode == null) {
+            returnEpisodeRowPending = false
             return@LaunchedEffect
         }
         val targetEpisode = resolvedReturnFocusTarget
-        if (targetEpisode == null || episodesForSeason.isEmpty()) {
-            if (targetEpisode == null && meta.videos.isNotEmpty()) {
+        if (targetEpisode == null) {
+            returnEpisodeRowPending = false
+            if (meta.videos.isNotEmpty()) {
                 onDetailReturnEpisodeFocusConsumed()
                 heroPlayButtonFocusRequester.requestFocusAfterFrames()
                 initialHeroFocusRequested = true
             }
+            return@LaunchedEffect
+        }
+        if (episodesForSeason.isEmpty()) {
+            returnEpisodeRowPending = false
             return@LaunchedEffect
         }
 
@@ -2029,7 +2143,7 @@ private fun MetaDetailsContent(
                         // bumping restoreFocusToken (scroll to SeasonTabs first so both stay
                         // visible, then directly to episodes_row if SeasonTabs are tall).
                         val episodesRowItemIndex = if (currentShowSeasonTabsForResponder) 2 else 1
-                        listState.scrollToItem(1)
+                        scrollToEpisodeRow()
                         withFrameNanos { }
                         if (listState.layoutInfo.visibleItemsInfo.none { it.key == "episodes_row" }) {
                             listState.scrollToItem(episodesRowItemIndex)
@@ -2041,8 +2155,9 @@ private fun MetaDetailsContent(
                     // the restore in ReturnFocusStep.Idle with restoreFocusToken == 0.
                     lastReturnFocusRestoreId = step.episodeId
                     restoreFocusToken += 1
+                    returnEpisodeRowPending = false
                 }
-                ReturnFocusStep.Idle -> Unit
+                ReturnFocusStep.Idle -> returnEpisodeRowPending = false
             }
         }
 
@@ -2124,7 +2239,7 @@ private fun MetaDetailsContent(
     val isTvShow = remember(meta.type, meta.apiType) {
         meta.type == ContentType.SERIES ||
             meta.type == ContentType.TV ||
-            meta.apiType in listOf("series", "tv")
+            isSeriesLikeType(meta.apiType, includeAnime = false)
     }
     val hasCastSection = directorWriterMembers.isNotEmpty() || normalCastMembers.isNotEmpty()
     val hasMoreLikeThisSection = moreLikeThis.isNotEmpty()
@@ -2259,6 +2374,37 @@ private fun MetaDetailsContent(
     }
     // Tracks whether the initial auto-scroll to the "next to play" episode has fired per season.
     val initialEpisodeScrollDoneBySeason = remember(meta.id) { mutableStateMapOf<Int, Boolean>() }
+    LaunchedEffect(entryEpisodeFocusPending, entryFocusEpisode?.id, entryFocusSeason, selectedSeason, episodesForSeason) {
+        if (!entryEpisodeFocusPending) return@LaunchedEffect
+        val targetId = entryFocusEpisode?.id
+        if (targetId == null || entryFocusSeason == null) {
+            entryEpisodeFocusPending = false
+            return@LaunchedEffect
+        }
+        if (entryFocusSeason != selectedSeason) {
+            onEntryEpisodeSeasonSelected(entryFocusSeason)
+            return@LaunchedEffect
+        }
+        if (episodesForSeason.none { it.id == targetId }) {
+            entryEpisodeFocusPending = false
+            return@LaunchedEffect
+        }
+
+        // Keep late watch-progress updates from replacing the focused row on entry.
+        onEntryEpisodeSeasonSelected(entryFocusSeason)
+        val episodesRowItemIndex = if (currentShowSeasonTabsForResponder) 2 else 1
+        scrollToEpisodeRow()
+        withFrameNanos { }
+        if (listState.layoutInfo.visibleItemsInfo.none { it.key == "episodes_row" }) {
+            listState.scrollToItem(episodesRowItemIndex)
+            withFrameNanos { }
+        }
+        entryEpisodeFocusPending = false
+        initialHeroFocusRequested = true
+        initialEpisodeScrollDoneBySeason[entryFocusSeason] = true
+        markEpisodeRestore(targetId, restoreOnResume = false)
+        restoreFocusToken += 1
+    }
     val episodeFocusRequestersBySeason = remember(meta.id) { mutableMapOf<Int, MutableMap<String, FocusRequester>>() }
     val seasonEpisodeFocusRequesters = remember(selectedSeason, episodesForSeason) {
         val byEpisodeId = episodeFocusRequestersBySeason.getOrPut(selectedSeason) { mutableMapOf() }
@@ -2270,7 +2416,6 @@ private fun MetaDetailsContent(
         byEpisodeId.keys.retainAll(episodesForSeason.map { it.id }.toSet())
         byEpisodeId
     }
-
     val targetEpisodeForCurrentSeason = remember(
         selectedSeason,
         episodesForSeason,
@@ -2294,6 +2439,9 @@ private fun MetaDetailsContent(
     // FocusRequesterModifierNode (and bouncing focus back to SeasonTabs) whenever horizontal
     // navigation updates lastFocusedEpisodeIdBySeason.
     val episodesRowFocusRequester = remember { FocusRequester() }
+    val episodeRowLandingFocusRequesters = remember(meta.id) { mutableMapOf<Int, FocusRequester>() }
+    fun resolveSeasonEpisodeFocusRequester(): FocusRequester? =
+        if (episodesForSeason.isNotEmpty()) episodesRowFocusRequester else null
     val seasonDownFocusRequester = if (episodesForSeason.isNotEmpty()) episodesRowFocusRequester else null
     val episodesRowEntryFocusNonce = remember(meta.id) { mutableIntStateOf(0) }
     val castSectionEntryFocusNonce = remember(meta.id) { mutableIntStateOf(0) }
@@ -2468,6 +2616,7 @@ private fun MetaDetailsContent(
         pendingRestoreType,
         pendingRestoreEpisodeId,
         initialHeroFocusRequested,
+        awaitingEntryEpisodeFocus,
         isTrailerPlaying,
         detailReturnEpisodeFocusRequest?.season,
         detailReturnEpisodeFocusRequest?.episode,
@@ -2475,6 +2624,7 @@ private fun MetaDetailsContent(
     ) {
         if (
             !initialHeroFocusRequested &&
+            !awaitingEntryEpisodeFocus &&
             pendingRestoreType == null &&
             pendingRestoreEpisodeId == null &&
             detailReturnEpisodeFocusRequest?.season == null &&
@@ -2956,6 +3106,11 @@ private fun MetaDetailsContent(
                 .fillMaxSize()
                 .recompositionHighlighter()
                 .fadeBelowHero(listState, belowHeroAlpha)
+                .drawWithContent {
+                    if ((!entryEpisodeFocusPending || entryFocusSeason == null) && !returnEpisodeRowPending) {
+                        drawContent()
+                    }
+                }
                 .onPreviewKeyEvent { event ->
                     val native = event.nativeKeyEvent
                     if (native.action == KeyEvent.ACTION_DOWN) {
@@ -2964,6 +3119,11 @@ private fun MetaDetailsContent(
                             KeyEvent.KEYCODE_DPAD_DOWN,
                             KeyEvent.KEYCODE_DPAD_LEFT,
                             KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                if (awaitingEntryEpisodeFocus) {
+                                    entryEpisodeFocusPending = false
+                                    initialHeroFocusRequested = true
+                                }
+                                returnEpisodeRowPending = false
                                 lastDetailDpadKey = native.keyCode
                                 tapScroll.lastKey = native.keyCode
                                 if (native.keyCode != KeyEvent.KEYCODE_DPAD_UP) {
@@ -3233,18 +3393,23 @@ private fun MetaDetailsContent(
             if (showEpisodesRow) {
                 item(key = "episodes_row", contentType = "episodes") {
                     val seasonOrder = remember(seasons) { seasonTabOrder(seasons) }
+                    val seasonSlideRtl = isRtlLayout()
                     AnimatedContent(
                         targetState = SeasonEpisodes(selectedSeason, episodesForSeason),
                         contentKey = { it.season },
                         transitionSpec = {
-                            val from = seasonOrder.indexOf(initialState.season)
-                            val to = seasonOrder.indexOf(targetState.season)
-                            val direction = if (to >= from) 1 else -1
-                            val enter = slideInHorizontally(NuvioMotion.mediumTween()) { width -> direction * width / 4 } +
-                                fadeIn(NuvioMotion.mediumTween())
-                            val exit = slideOutHorizontally(NuvioMotion.mediumTween()) { width -> -direction * width / 4 } +
-                                fadeOut(NuvioMotion.focusTween())
-                            enter togetherWith exit using SizeTransform(clip = false)
+                            if (entryEpisodeFocusPending || returnEpisodeRowPending) {
+                                EnterTransition.None togetherWith ExitTransition.None
+                            } else {
+                                val from = seasonOrder.indexOf(initialState.season)
+                                val to = seasonOrder.indexOf(targetState.season)
+                                val direction = if (to >= from) 1 else -1
+                                val enter = slideInHorizontally(NuvioMotion.mediumTween()) { width -> (direction * width / 4).towardEnd(seasonSlideRtl) } +
+                                    fadeIn(NuvioMotion.mediumTween())
+                                val exit = slideOutHorizontally(NuvioMotion.mediumTween()) { width -> (-direction * width / 4).towardEnd(seasonSlideRtl) } +
+                                    fadeOut(NuvioMotion.focusTween())
+                                enter togetherWith exit using SizeTransform(clip = false)
+                            }
                         },
                         label = "seasonEpisodesSwitch"
                     ) { rowState ->
@@ -3269,6 +3434,9 @@ private fun MetaDetailsContent(
                         } else {
                             null
                         }
+                        val rowLandingFocusRequester = remember(rowSeason) {
+                            episodeRowLandingFocusRequesters.getOrPut(rowSeason) { FocusRequester() }
+                        }
                         Box(
                             modifier = Modifier
                                 .onSizeChanged { episodesRowHeightPx = it.height }
@@ -3281,6 +3449,11 @@ private fun MetaDetailsContent(
                                         native.repeatCount == 0 &&
                                         focusHeroFromOffscreen()
                                 }
+                                .episodeRowFocusLanding(
+                                    landingFocusRequester = rowLandingFocusRequester,
+                                    isCurrentRow = isCurrentRow,
+                                    resolveTarget = ::resolveSeasonEpisodeFocusRequester
+                                )
                         ) {
                             EpisodesRow(
                                 episodes = rowEpisodes,
@@ -3333,7 +3506,10 @@ private fun MetaDetailsContent(
                                     onSeasonSelected(targetSeason)
                                     true
                                 },
-                                restoreEpisodeId = visibleEpisodeRestoreId,
+                                restoreEpisodeId = visibleEpisodeRestoreId
+                                    ?: entryFocusEpisode?.id?.takeIf {
+                                        isCurrentRow && awaitingEntryEpisodeFocus && rowSeason == entryFocusSeason
+                                    },
                                 restoreFocusToken = if (isCurrentRow && pendingRestoreType == RestoreTarget.EPISODE) restoreFocusToken else 0,
                                 onRestoreFocusHandled = {
                                     val isStaleEpisodeRestore =
@@ -3358,7 +3534,7 @@ private fun MetaDetailsContent(
                                         }
                                     }
                                 },
-                                scrollToEpisodeId = if (!isCurrentRow || lastFocusedEpisodeIdBySeason[rowSeason] != null) {
+                                scrollToEpisodeId = if (!isCurrentRow || awaitingEntryEpisodeFocus || lastFocusedEpisodeIdBySeason[rowSeason] != null) {
                                     null
                                 } else if (initialEpisodeScrollDoneBySeason[rowSeason] != true && pendingRestoreType != RestoreTarget.EPISODE) {
                                     targetEpisodeForCurrentSeason?.id
@@ -3476,7 +3652,7 @@ private fun MetaDetailsContent(
                                         sectionTarget = RestoreTarget.CAST_MEMBER,
                                         hasPendingEpisodeFocusLock = hasPendingEpisodeFocusLock
                                     ),
-                                    lastFocusedPersonKey = lastFocusedCastKey,
+                                    lastFocusedPersonKey = { lastFocusedCastKey },
                                     onLastFocusedPersonKeyChange = { lastFocusedCastKey = it },
                                     onRestoreFocusHandled = {
                                         clearPendingRestore()
@@ -3516,7 +3692,7 @@ private fun MetaDetailsContent(
                                         sectionTarget = RestoreTarget.MORE_LIKE_THIS,
                                         hasPendingEpisodeFocusLock = hasPendingEpisodeFocusLock
                                     ),
-                                    lastFocusedItemId = lastFocusedMoreLikeItemId,
+                                    lastFocusedItemId = { lastFocusedMoreLikeItemId },
                                     onLastFocusedItemIdChange = { lastFocusedMoreLikeItemId = it },
                                     onRestoreFocusHandled = {
                                         clearPendingRestore()
@@ -3547,7 +3723,7 @@ private fun MetaDetailsContent(
                                     sectionFocusRequester = trailerSectionFocusRequester,
                                     restoreTrailerId = if (restoreSharedTrailerFocusToken > 0) selectedSharedTrailer?.playbackKey else null,
                                     restoreFocusToken = restoreSharedTrailerFocusToken,
-                                    lastFocusedTrailerId = lastFocusedTrailerId,
+                                    lastFocusedTrailerId = { lastFocusedTrailerId },
                                     onLastFocusedTrailerIdChange = { lastFocusedTrailerId = it },
                                     onRestoreFocusHandled = onSharedTrailerFocusRestored,
                                     windowResetKey = meta.id,
@@ -3573,7 +3749,7 @@ private fun MetaDetailsContent(
                                         sectionTarget = RestoreTarget.COLLECTION,
                                         hasPendingEpisodeFocusLock = hasPendingEpisodeFocusLock
                                     ),
-                                    lastFocusedItemId = lastFocusedCollectionItemId,
+                                    lastFocusedItemId = { lastFocusedCollectionItemId },
                                     onLastFocusedItemIdChange = { lastFocusedCollectionItemId = it },
                                     onRestoreFocusHandled = {
                                         clearPendingRestore()
@@ -3645,7 +3821,7 @@ private fun MetaDetailsContent(
                             sectionTarget = RestoreTarget.COLLECTION,
                             hasPendingEpisodeFocusLock = hasPendingEpisodeFocusLock
                         ),
-                        lastFocusedItemId = lastFocusedCollectionItemId,
+                        lastFocusedItemId = { lastFocusedCollectionItemId },
                         onLastFocusedItemIdChange = { lastFocusedCollectionItemId = it },
                         onRestoreFocusHandled = {
                             clearPendingRestore()
@@ -3710,7 +3886,7 @@ private fun MetaDetailsContent(
                             listState = networkLogosListState,
                             restoreCompanyId = if (!childOverlayVisible && pendingRestoreType == RestoreTarget.COMPANY_OR_NETWORK) pendingRestoreCompanyId else null,
                             restoreFocusToken = if (pendingRestoreType == RestoreTarget.COMPANY_OR_NETWORK) restoreFocusToken else 0,
-                            lastFocusedCompanyId = lastFocusedNetworkCompanyId,
+                            lastFocusedCompanyId = { lastFocusedNetworkCompanyId },
                             onLastFocusedCompanyIdChange = { lastFocusedNetworkCompanyId = it },
                             onRestoreFocusHandled = { clearPendingRestore() },
                             onCompanyFocused = { overflow -> onCompanyRowFocused(overflow) },
@@ -3741,7 +3917,7 @@ private fun MetaDetailsContent(
                             listState = productionLogosListState,
                             restoreCompanyId = if (!childOverlayVisible && pendingRestoreType == RestoreTarget.COMPANY_OR_NETWORK) pendingRestoreCompanyId else null,
                             restoreFocusToken = if (pendingRestoreType == RestoreTarget.COMPANY_OR_NETWORK) restoreFocusToken else 0,
-                            lastFocusedCompanyId = lastFocusedProductionCompanyId,
+                            lastFocusedCompanyId = { lastFocusedProductionCompanyId },
                             onLastFocusedCompanyIdChange = { lastFocusedProductionCompanyId = it },
                             onRestoreFocusHandled = { clearPendingRestore() },
                             onCompanyFocused = { overflow -> onCompanyRowFocused(overflow) },
@@ -3772,7 +3948,7 @@ private fun MetaDetailsContent(
                             listState = productionLogosListState,
                             restoreCompanyId = if (!childOverlayVisible && pendingRestoreType == RestoreTarget.COMPANY_OR_NETWORK) pendingRestoreCompanyId else null,
                             restoreFocusToken = if (pendingRestoreType == RestoreTarget.COMPANY_OR_NETWORK) restoreFocusToken else 0,
-                            lastFocusedCompanyId = lastFocusedProductionCompanyId,
+                            lastFocusedCompanyId = { lastFocusedProductionCompanyId },
                             onLastFocusedCompanyIdChange = { lastFocusedProductionCompanyId = it },
                             onRestoreFocusHandled = { clearPendingRestore() },
                             onCompanyFocused = { overflow -> onCompanyRowFocused(overflow) },
@@ -3803,7 +3979,7 @@ private fun MetaDetailsContent(
                             listState = networkLogosListState,
                             restoreCompanyId = if (!childOverlayVisible && pendingRestoreType == RestoreTarget.COMPANY_OR_NETWORK) pendingRestoreCompanyId else null,
                             restoreFocusToken = if (pendingRestoreType == RestoreTarget.COMPANY_OR_NETWORK) restoreFocusToken else 0,
-                            lastFocusedCompanyId = lastFocusedNetworkCompanyId,
+                            lastFocusedCompanyId = { lastFocusedNetworkCompanyId },
                             onLastFocusedCompanyIdChange = { lastFocusedNetworkCompanyId = it },
                             onRestoreFocusHandled = { clearPendingRestore() },
                             onCompanyFocused = { overflow -> onCompanyRowFocused(overflow) },
@@ -4103,7 +4279,10 @@ private fun BackdropLayer(
                 contentDescription = null,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = backdropAlphaState.value },
+                    .graphicsLayer {
+                        alpha = backdropAlphaState.value
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                    },
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopEnd
             )
@@ -4113,7 +4292,10 @@ private fun BackdropLayer(
             contentDescription = null,
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = backdropAlphaState.value },
+                .graphicsLayer {
+                    alpha = backdropAlphaState.value
+                    compositingStrategy = CompositingStrategy.ModulateAlpha
+                },
             onSuccess = { showHeroBackdropUnderlay = false },
             contentScale = ContentScale.Crop,
             alignment = Alignment.TopEnd

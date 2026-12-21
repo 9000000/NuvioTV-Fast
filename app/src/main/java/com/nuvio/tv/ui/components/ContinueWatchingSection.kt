@@ -56,7 +56,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.focusGroup
@@ -101,6 +101,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.text.TextStyle
 import com.nuvio.tv.domain.model.CardDepthStyle
 import kotlinx.coroutines.delay
+import com.nuvio.tv.ui.util.contentTextDirection
 
 private val BadgeShape = RoundedCornerShape(NuvioTheme.radii.xs)
 private val CwNewEpisodeBadgeColor = Color(0xFF1D4ED8)
@@ -123,6 +124,9 @@ internal fun TextStyle.posterTitleStyle(): TextStyle {
     val scaled = fontSize * POSTER_TITLE_SCALE
     return copy(fontSize = scaled, lineHeight = scaled * POSTER_TITLE_LINE_HEIGHT)
 }
+
+// Fixed height of the poster title row, sized for the two lines the mobile card allows.
+private val POSTER_TITLE_BLOCK_HEIGHT = 30.dp
 
 // Width to height ratio of poster art, used to size the wide card's artwork strip.
 private const val WIDE_POSTER_ASPECT = 2f / 3f
@@ -534,26 +538,39 @@ fun ContinueWatchingCard(
     val useShortLabels = isPosterStyle || isWideStyle
     val effectiveNextUpLabel = if (useShortLabels) strNextUpShort else strNextUp
     val effectiveNewEpisodeLabel = if (useShortLabels) strNewEpisodeShort else strNewEpisode
-    val nextUpBadgeText = nextUp?.let { info ->
-        if (info.isPremiere) {
-            if (info.hasAired) {
-                strPremiere
-            } else if (useShortLabels) {
-                computeAirDateBadgeTextShort(cardContext, info.released, info.airDateLabel) ?: strPremiere
+    val today = java.time.LocalDate.now()
+    val nextUpBadgeText = remember(
+        nextUp,
+        useShortLabels,
+        cardContext,
+        today,
+        strPremiere,
+        strNewSeason,
+        effectiveNewEpisodeLabel,
+        strUpcoming,
+        effectiveNextUpLabel
+    ) {
+        nextUp?.let { info ->
+            if (info.isPremiere) {
+                if (info.hasAired) {
+                    strPremiere
+                } else if (useShortLabels) {
+                    computeAirDateBadgeTextShort(cardContext, info.released, info.airDateLabel) ?: strPremiere
+                } else {
+                    computePremiereBadgeText(cardContext, info.released, info.airDateLabel) ?: strPremiere
+                }
+            } else if (info.isReleaseAlert) {
+                if (info.isNewSeasonRelease) strNewSeason else effectiveNewEpisodeLabel
+            } else if (!info.hasAired) {
+                val airDateText = if (useShortLabels) {
+                    computeAirDateBadgeTextShort(cardContext, info.released, info.airDateLabel)
+                } else {
+                    computeAirDateBadgeText(cardContext, info.released, info.airDateLabel)
+                }
+                airDateText ?: strUpcoming
             } else {
-                computePremiereBadgeText(cardContext, info.released, info.airDateLabel) ?: strPremiere
+                effectiveNextUpLabel
             }
-        } else if (info.isReleaseAlert) {
-            if (info.isNewSeasonRelease) strNewSeason else effectiveNewEpisodeLabel
-        } else if (!info.hasAired) {
-            val airDateText = if (useShortLabels) {
-                computeAirDateBadgeTextShort(cardContext, info.released, info.airDateLabel)
-            } else {
-                computeAirDateBadgeText(cardContext, info.released, info.airDateLabel)
-            }
-            airDateText ?: strUpcoming
-        } else {
-            effectiveNextUpLabel
         }
     }
     val remainingText = progress?.let {
@@ -603,22 +620,21 @@ fun ContinueWatchingCard(
             }
         }
     }
-    var usesFallbackImage by remember { mutableStateOf(false) }
     val rawLogoUrl = remember(item, useExpandedBackdropArt) { if (useExpandedBackdropArt) item.logoUrl else null }
     var logoLoadFailed by remember(rawLogoUrl) { mutableStateOf(false) }
     // Reset fallback state when the item changes
-    LaunchedEffect(imageModel) { usesFallbackImage = false }
+    var usesFallbackImage by remember(imageModel) { mutableStateOf(false) }
 
     val effectiveImageModel = if (usesFallbackImage) fallbackImageModel else imageModel
     val showExpandedOverlay = expandedArtwork == null || expandedArtwork.showOverlay || usesFallbackImage
     val expandedLogoUrl = rawLogoUrl?.takeIf { !logoLoadFailed }
     val titleText = remember(progress, nextUp) { progress?.name ?: nextUp?.name.orEmpty() }
     val context = LocalContext.current
-    val strAirsDateForEpisode = computeAirDateBadgeText(context, nextUp?.released, nextUp?.airDateLabel)
-    val episodeTitle = remember(progress, nextUp, context, strAirsDateForEpisode) {
+    val episodeTitle = remember(progress, nextUp, context, today) {
         when {
             progress != null -> progress.episodeTitle?.localizeEpisodeTitle(context)
-            nextUp != null && !nextUp.hasAired -> nextUp.episodeTitle?.localizeEpisodeTitle(context) ?: strAirsDateForEpisode
+            nextUp != null && !nextUp.hasAired -> nextUp.episodeTitle?.localizeEpisodeTitle(context)
+                ?: computeAirDateBadgeText(context, nextUp.released, nextUp.airDateLabel)
             else -> nextUp?.episodeTitle?.localizeEpisodeTitle(context)
         }
     }
@@ -649,10 +665,9 @@ fun ContinueWatchingCard(
     }
 
     // Hold the title still until focus has settled, then let it scroll if it overflows.
-    var titleMarqueeActive by remember { mutableStateOf(false) }
-    LaunchedEffect(effectivelyFocused, titleText) {
-        titleMarqueeActive = false
-        if (effectivelyFocused) {
+    var titleMarqueeActive by remember(effectivelyFocused, titleText) { mutableStateOf(false) }
+    if (effectivelyFocused) {
+        LaunchedEffect(titleText) {
             delay(TITLE_MARQUEE_DELAY_MS)
             titleMarqueeActive = true
         }
@@ -789,18 +804,43 @@ fun ContinueWatchingCard(
             return@LightweightCard
         }
         Column(
-            modifier = Modifier.nuvioCardDepth(
-                shape = cwCardShape,
-                surface = CardDepthSurface.CONTINUE_WATCHING,
-                style = cardDepthStyle
-            )
+            modifier = if (textBelowArtwork) {
+                Modifier
+            } else {
+                Modifier.nuvioCardDepth(
+                    shape = cwCardShape,
+                    surface = CardDepthSurface.CONTINUE_WATCHING,
+                    style = cardDepthStyle
+                )
+            }
         ) {
             // Thumbnail with progress overlay
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(imageHeight)
+                    .then(
+                        if (textBelowArtwork) {
+                            Modifier.nuvioCardDepth(
+                                shape = cwClipShape,
+                                surface = CardDepthSurface.CONTINUE_WATCHING,
+                                style = cardDepthStyle
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
                     .clip(cwClipShape)
+                    .then(
+                        if (textBelowArtwork && effectivelyFocused) {
+                            Modifier.border(
+                                border = focusRingStyle.border(focusRingBorderWidth, alpha = 1.0f),
+                                shape = cwClipShape
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
             ) {
                 // Background image with size hints for efficient decoding
                 if (effectiveImageModel.isNullOrBlank()) {
@@ -811,42 +851,47 @@ fun ContinueWatchingCard(
                         contentDescription = null,
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(cwClipShape)
-
                             // Gradient overlay matching expanded backdrop card (BOTTOM_TOP black fade) in Home mode,
-                            // or standard Continue Watching gradient in Calendar mode.
-                            .drawWithContent {
-                                drawContent()
-                                if (showExpandedOverlay) {
-                                    if (useExpandedBackdropArt) {
-                                        val expandedGradient = Brush.verticalGradient(
-                                            colorStops = arrayOf(
-                                                0.0f to Color.Transparent,
-                                                0.5f to Color.Black.copy(alpha = 60f / 255f),
-                                                1.0f to Color.Black.copy(alpha = 194f / 255f)
-                                            ),
-                                            startY = 0f,
-                                            endY = size.height
-                                        )
+                            // or standard Continue Watching gradient when text sits on the artwork.
+                            .drawWithCache {
+                                val startYPos = size.height * 0.45f
+                                val expandedGradient = if (showExpandedOverlay && useExpandedBackdropArt) {
+                                    Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color.Transparent,
+                                            0.5f to Color.Black.copy(alpha = 60f / 255f),
+                                            1.0f to Color.Black.copy(alpha = 194f / 255f)
+                                        ),
+                                        startY = 0f,
+                                        endY = size.height
+                                    )
+                                } else {
+                                    null
+                                }
+                                val standardGradient = if (showExpandedOverlay && !useExpandedBackdropArt && !textBelowArtwork) {
+                                    Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color.Transparent,
+                                            0.6f to bgColor.copy(alpha = 0.7f),
+                                            1.0f to bgColor.copy(alpha = 0.95f)
+                                        ),
+                                        startY = startYPos,
+                                        endY = size.height
+                                    )
+                                } else {
+                                    null
+                                }
+                                onDrawWithContent {
+                                    drawContent()
+                                    if (expandedGradient != null) {
                                         drawRect(
                                             brush = expandedGradient,
                                             topLeft = Offset.Zero,
                                             size = size
                                         )
-                                    } else {
-                                        val startYPos = size.height * 0.45f
-                                        val gradient = Brush.verticalGradient(
-                                            colorStops = arrayOf(
-                                                0.0f to Color.Transparent,
-                                                0.6f to bgColor.copy(alpha = 0.7f),
-                                                1.0f to bgColor.copy(alpha = 0.95f)
-                                            ),
-                                            startY = startYPos,
-                                            endY = size.height
-                                        )
-
+                                    } else if (standardGradient != null) {
                                         drawRect(
-                                            brush = gradient,
+                                            brush = standardGradient,
                                             topLeft = Offset(-2f, startYPos),
                                             size = Size(size.width + 4f, (size.height - startYPos) + 4f)
                                         )
@@ -884,7 +929,7 @@ fun ContinueWatchingCard(
                             onLogoError = { logoLoadFailed = true },
                             modifier = Modifier.align(Alignment.BottomStart)
                         )
-                    } else {
+                    } else if (!textBelowArtwork) {
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
@@ -942,6 +987,47 @@ fun ContinueWatchingCard(
                                     .background(NuvioTheme.colors.Secondary)
                             )
                         }
+                    }
+                }
+            }
+            if (textBelowArtwork) {
+                // The title wraps to two lines beside the episode code like the mobile poster card, and the
+                // row height is fixed so a one line title does not make its card shorter than the rest.
+                val titleBlockHeight = if (posterTitleOverride != null) 46.dp else POSTER_TITLE_BLOCK_HEIGHT
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            top = NuvioTheme.spacing.xxs,
+                            start = NuvioTheme.spacing.xs,
+                            end = NuvioTheme.spacing.xs
+                        )
+                        .height(titleBlockHeight),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = titleText,
+                            modifier = Modifier.fillMaxWidth(),
+                            style = titleStyle.copy(textDirection = titleText.contentTextDirection()),
+                            color = NuvioTheme.colors.TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (episodeStr != null) {
+                        Text(
+                            text = episodeStr,
+                            modifier = Modifier.padding(start = NuvioTheme.spacing.xs),
+                            style = if (posterTitleOverride != null) {
+                                MaterialTheme.typography.labelMedium
+                            } else {
+                                MaterialTheme.typography.labelSmall
+                            },
+                            color = NuvioTheme.extendedColors.textSecondary,
+                            maxLines = 1
+                        )
                     }
                 }
             }
@@ -1034,7 +1120,8 @@ private fun WideCardContent(
                         FocusMarqueeText(
                             text = titleText,
                             focused = titleMarqueeActive,
-                            style = titleStyle,
+                            modifier = Modifier.fillMaxWidth(),
+                            style = titleStyle.copy(textDirection = titleText.contentTextDirection()),
                             color = NuvioTheme.colors.TextPrimary
                         )
                     }
@@ -1070,7 +1157,10 @@ private fun WideCardContent(
                     FocusMarqueeText(
                         text = episodeTitle.orEmpty(),
                         focused = titleMarqueeActive,
-                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.fillMaxWidth(),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            textDirection = episodeTitle.orEmpty().contentTextDirection()
+                        ),
                         color = NuvioTheme.extendedColors.textSecondary
                     )
                 }
@@ -1181,14 +1271,16 @@ private fun ContinueWatchingCardText(
     FocusMarqueeText(
         text = titleText,
         focused = titleMarqueeActive,
-        style = titleStyle,
+        modifier = Modifier.fillMaxWidth(),
+        style = titleStyle.copy(textDirection = titleText.contentTextDirection()),
         color = NuvioTheme.colors.TextPrimary
     )
 
     episodeTitle?.let { title ->
         Text(
             text = title,
-            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.fillMaxWidth(),
+            style = MaterialTheme.typography.bodySmall.copy(textDirection = title.contentTextDirection()),
             color = NuvioTheme.extendedColors.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

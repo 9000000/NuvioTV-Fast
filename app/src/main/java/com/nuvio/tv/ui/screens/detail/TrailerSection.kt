@@ -29,7 +29,7 @@ fun TrailerSection(
     sectionFocusRequester: FocusRequester? = null,
     restoreTrailerId: String? = null,
     restoreFocusToken: Int = 0,
-    lastFocusedTrailerId: String? = null,
+    lastFocusedTrailerId: () -> String? = { null },
     onLastFocusedTrailerIdChange: (String) -> Unit = {},
     onRestoreFocusHandled: () -> Unit = {},
     onTrailerFocused: (MetaTrailer) -> Unit = {},
@@ -72,8 +72,8 @@ fun TrailerSection(
 
     if (leanbackItems.isEmpty()) return
 
-    val initialIndex = remember(leanbackItems, restoreTrailerId, lastFocusedTrailerId) {
-        val targetId = restoreTrailerId ?: lastFocusedTrailerId
+    val initialIndex = remember(leanbackItems, restoreTrailerId, restoreFocusToken) {
+        val targetId = restoreTrailerId ?: lastFocusedTrailerId()
         if (!targetId.isNullOrBlank()) leanbackItems.indexOfFirst { it.key == targetId }.coerceAtLeast(0) else 0
     }
 

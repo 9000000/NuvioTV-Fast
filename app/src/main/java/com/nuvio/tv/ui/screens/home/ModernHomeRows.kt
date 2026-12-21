@@ -19,12 +19,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.font.FontWeight
 import androidx.recyclerview.widget.RecyclerView
 import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.Text
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.isPlaceholder
 import com.nuvio.tv.ui.leanback.core.LeanbackExpandedTrailerHost
@@ -71,6 +70,7 @@ internal fun ModernRowSection(
     onContinueWatchingOptions: (ContinueWatchingItem) -> Unit,
     onCatalogItemLongPress: (MetaPreview, String) -> Unit,
     onItemFocus: (MetaPreview) -> Unit,
+    onPreloadAdjacentItem: (MetaPreview) -> Unit = {},
     onCatalogSelectionFocused: (FocusedCatalogSelection) -> Unit,
     onNavigateToDetail: (String, String, String) -> Unit,
     onNavigateToFolderDetail: (String, String) -> Unit,
@@ -139,9 +139,12 @@ internal fun ModernRowSection(
         val textModifier = remember(rowTitleBottom) {
             Modifier.padding(start = 52.dp, bottom = rowTitleBottom)
         }
-        Text(
+        val rowTitleStyleWithDir = remember(rowTitle, rowTitleStyle) {
+            rowTitleStyle.copy(textDirection = rowTitle.contentTextDirection())
+        }
+        NuvioFastText(
             text = rowTitle,
-            style = rowTitleStyle.copy(textDirection = rowTitle.contentTextDirection()),
+            style = rowTitleStyleWithDir,
             color = textColor,
             modifier = textModifier
         )
@@ -189,6 +192,7 @@ internal fun ModernRowSection(
         val latestOnRowItemFocused = rememberUpdatedState(onRowItemFocused)
         val latestIsActiveRow = rememberUpdatedState(isActiveRow)
         val latestOnItemFocus = rememberUpdatedState(onItemFocus)
+        val latestOnPreloadAdjacentItem = rememberUpdatedState(onPreloadAdjacentItem)
         val latestOnCatalogSelectionFocused = rememberUpdatedState(onCatalogSelectionFocused)
         val latestOnNavigateToDetail = rememberUpdatedState(onNavigateToDetail)
         val latestOnNavigateToFolderDetail = rememberUpdatedState(onNavigateToFolderDetail)
@@ -203,6 +207,9 @@ internal fun ModernRowSection(
                 // A stray focus event from a non-target row was rejected: don't update hero/selection.
                 if (latestIsActiveRow.value()) {
                     item.metaPreview?.let { latestOnItemFocus.value(it) }
+                    val itemsList = currentRowState.value.items.list
+                    itemsList.getOrNull(index + 1)?.metaPreview?.let { latestOnPreloadAdjacentItem.value(it) }
+                    itemsList.getOrNull(index - 1)?.metaPreview?.let { latestOnPreloadAdjacentItem.value(it) }
                     when (val p = item.payload) {
                         is ModernPayload.Catalog -> {
                             if (!p.itemId.startsWith("__placeholder_")) {

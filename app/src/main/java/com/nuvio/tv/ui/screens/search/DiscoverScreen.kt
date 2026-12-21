@@ -14,6 +14,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -45,8 +46,7 @@ fun DiscoverScreen(
     val watchedSeriesIds by viewModel.watchedSeriesIds.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     val discoverFirstItemFocusRequester = remember { FocusRequester() }
-    val currentFocusedIndexRef = remember { java.util.concurrent.atomic.AtomicInteger(0) }
-    var savedFocusedItemIndexForRestore by rememberSaveable { mutableStateOf(0) }
+    val discoverFocusedItemIndexState = rememberSaveable { mutableIntStateOf(0) }
     var restoreDiscoverFocus by rememberSaveable { mutableStateOf(false) }
     var pendingDiscoverRestoreOnResume by rememberSaveable { mutableStateOf(false) }
 
@@ -99,34 +99,30 @@ fun DiscoverScreen(
                 focusResults = false,
                 showBuiltInHeader = showBuiltInHeader,
                 firstItemFocusRequester = discoverFirstItemFocusRequester,
-                focusedItemIndex = savedFocusedItemIndexForRestore,
+                focusedItemIndexProvider = { discoverFocusedItemIndexState.intValue },
                 shouldRestoreFocusedItem = restoreDiscoverFocus,
                 blockFilterFocus = restoreDiscoverFocus || pendingDiscoverRestoreOnResume,
                 onRestoreFocusedItemHandled = { restoreDiscoverFocus = false },
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
-                    savedFocusedItemIndexForRestore = currentFocusedIndexRef.get()
                     pendingDiscoverRestoreOnResume = true
                     onNavigateToDetail(itemId, itemType, addonBaseUrl)
                 },
                 onDiscoverItemFocused = { index ->
-                    currentFocusedIndexRef.set(index)
+                    discoverFocusedItemIndexState.intValue = index
                     uiState.discoverResults.getOrNull(index)?.let { item ->
                         viewModel.prefetchMetaOnFocus(item.id, item.rawType)
                     }
                 },
                 onSelectType = {
-                    currentFocusedIndexRef.set(0)
-                    savedFocusedItemIndexForRestore = 0
+                    discoverFocusedItemIndexState.intValue = 0
                     viewModel.onEvent(SearchEvent.SelectDiscoverType(it))
                 },
                 onSelectCatalog = {
-                    currentFocusedIndexRef.set(0)
-                    savedFocusedItemIndexForRestore = 0
+                    discoverFocusedItemIndexState.intValue = 0
                     viewModel.onEvent(SearchEvent.SelectDiscoverCatalog(it))
                 },
                 onSelectGenre = {
-                    currentFocusedIndexRef.set(0)
-                    savedFocusedItemIndexForRestore = 0
+                    discoverFocusedItemIndexState.intValue = 0
                     viewModel.onEvent(SearchEvent.SelectDiscoverGenre(it))
                 },
                 onLoadMore = { viewModel.onEvent(SearchEvent.LoadNextDiscoverResults) },

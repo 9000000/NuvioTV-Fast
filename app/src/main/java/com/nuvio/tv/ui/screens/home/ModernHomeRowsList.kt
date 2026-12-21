@@ -38,14 +38,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Job
@@ -55,10 +55,12 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalFocusManager
@@ -469,7 +471,10 @@ internal fun ModernHomeRowsList(
     onCatalogItemLongPress: (MetaPreview, String) -> Unit,
     onItemFocus: (MetaPreview) -> Unit,
     onPreloadAdjacentItem: (MetaPreview) -> Unit,
-    enrichedPreviews: State<StableMap<String, MetaPreview>>,
+    @Suppress("UNUSED_PARAMETER") enrichedCardArtStore: EnrichedCardArtStore,
+    @Suppress("UNUSED_PARAMETER") targetFocusStore: TargetFocusStore,
+    enrichedPreviews: State<StableMap<String, MetaPreview>>? = null,
+    onRapidHorizontalNavChange: (Boolean) -> Unit,
     trailerPreviewUrls: StableMap<String, String>,
     trailerPreviewAudioUrls: StableMap<String, String>,
     useLandscapePosters: Boolean,
@@ -1046,7 +1051,6 @@ internal fun ModernHomeRowsList(
             }
         }
     }
-
     fun refreshAllVisibleRowImages(excludeGrid: androidx.leanback.widget.HorizontalGridView? = null) {
         rowGrids.values.forEach { grid ->
             if (grid !== excludeGrid && grid.isAttachedToWindow) {
@@ -1839,6 +1843,7 @@ internal fun ModernHomeRowsList(
         }
         wasSidebarExpanded = isSidebarExpanded
     }
+    val lastRapidNavRowKeyRef = remember { arrayOfNulls<String>(1) }
 
     CompositionLocalProvider(
         LocalBringIntoViewSpec provides verticalRowBringIntoViewSpec,
@@ -1978,7 +1983,11 @@ internal fun ModernHomeRowsList(
                 items = carouselRows.list,
                 key = { _, row -> row.key },
                 contentType = { _, row ->
-                    if (isContinueWatchingRowKey(row.key)) "modern_cw_row" else "modern_catalog_row"
+                    when {
+                        isContinueWatchingRowKey(row.key) -> "modern_cw_row"
+                        row.items.list.firstOrNull()?.payload is ModernPayload.CollectionFolder -> "modern_collection_row"
+                        else -> "modern_catalog_row"
+                    }
                 }
             ) { _, row ->
                 DisposableEffect(row.key) {
@@ -2142,14 +2151,20 @@ internal fun ModernHomeRowsList(
                             val rowStateChanged = activeRowKey.value != rowKey
 
                             if (rowStateChanged || itemChanged) {
-                                val timeSinceLastHeroNav = now - lastHeroNavigationAtMs.value
+                                val prevNavAtMs = lastHeroNavigationAtMs.value
+                                val timeSinceLastHeroNav = now - prevNavAtMs
+                                val isSameRowRapid = prevNavAtMs != 0L &&
+                                    timeSinceLastHeroNav in 1..300L &&
+                                    lastRapidNavRowKeyRef[0] == rowKey
+                                lastRapidNavRowKeyRef[0] = rowKey
                                 onHeroFocusSettleDelayChange(
-                                    if (lastHeroNavigationAtMs.value != 0L &&
+                                    if (prevNavAtMs != 0L &&
                                         timeSinceLastHeroNav in 1 until 130L // MODERN_HERO_RAPID_NAV_THRESHOLD_MS
                                     ) 400L // MODERN_HERO_RAPID_NAV_SETTLE_MS
                                     else 450L // MODERN_HERO_FOCUS_DEBOUNCE_MS
                                 )
                                 onLastHeroNavigationAtMsChange(now)
+                                onRapidHorizontalNavChange(isSameRowRapid)
                                 onActiveRowKeyChange(rowKey)
                                 onActiveItemIndexChange(index)
                             }
@@ -2211,6 +2226,7 @@ internal fun ModernHomeRowsList(
                     onContinueWatchingOptions = stableOnContinueWatchingOptions,
                     onCatalogItemLongPress = onCatalogItemLongPress,
                     onItemFocus = onItemFocus,
+                    onPreloadAdjacentItem = onPreloadAdjacentItem,
                     onCatalogSelectionFocused = stableOnCatalogSelectionFocused,
                     onNavigateToDetail = onNavigateToDetail,
                     onNavigateToFolderDetail = onNavigateToFolderDetail,

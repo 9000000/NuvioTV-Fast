@@ -30,7 +30,7 @@ fun CollectionSection(
     restoreItemId: String? = null,
     restoreFocusToken: Int = 0,
     blockDefaultRestore: Boolean = false,
-    lastFocusedItemId: String? = null,
+    lastFocusedItemId: () -> String? = { null },
     onLastFocusedItemIdChange: (String) -> Unit = {},
     onRestoreFocusHandled: () -> Unit = {},
     onItemFocused: (MetaPreview) -> Unit = {},
@@ -56,8 +56,8 @@ fun CollectionSection(
         }
     }
 
-    val initialIndex = remember(items, restoreItemId, lastFocusedItemId) {
-        val targetId = restoreItemId ?: lastFocusedItemId
+    val initialIndex = remember(items, restoreItemId, restoreFocusToken) {
+        val targetId = restoreItemId ?: lastFocusedItemId()
         if (!targetId.isNullOrBlank()) items.indexOfFirst { it.id == targetId }.coerceAtLeast(0) else 0
     }
 
@@ -82,7 +82,6 @@ fun CollectionSection(
                     .padding(start = NuvioTheme.spacing.xxxl, end = NuvioTheme.spacing.xxxl, bottom = NuvioTheme.spacing.sm)
             )
         }
-
         LeanbackNativeRow(
             rowKey = "collection_${windowResetKey ?: "default"}",
             items = leanbackItems,

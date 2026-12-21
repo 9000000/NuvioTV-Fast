@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -47,6 +48,7 @@ import com.nuvio.tv.ui.components.EmptyScreenState
 import com.nuvio.tv.ui.components.LoadingIndicator
 import com.nuvio.tv.ui.components.PosterCardDefaults
 import com.nuvio.tv.ui.components.PosterCardStyle
+import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
 import com.nuvio.tv.ui.screens.home.HomeEvent
 import com.nuvio.tv.ui.screens.home.HomeViewModel
 import com.nuvio.tv.ui.screens.search.SearchEvent
@@ -74,14 +76,16 @@ fun CatalogSeeAllScreen(
     val posterOptionsController = searchViewModel?.posterOptions ?: posterOptionsViewModel.controller
     val uiState by viewModel.uiState.collectAsState()
     val fullCatalogRows by viewModel.fullCatalogRows.collectAsState()
-    val computedHeightDp = (uiState.posterCardWidthDp * 1.5f).roundToInt()
-    val posterCardStyle = PosterCardStyle(
-        width = uiState.posterCardWidthDp.dp,
-        height = computedHeightDp.dp,
-        cornerRadius = uiState.posterCardCornerRadiusDp.dp,
-        focusedBorderWidth = PosterCardDefaults.Style.focusedBorderWidth,
-        focusedScale = PosterCardDefaults.Style.focusedScale
-    )
+    val posterCardStyle = remember(uiState.posterCardWidthDp, uiState.posterCardCornerRadiusDp) {
+        val computedHeightDp = (uiState.posterCardWidthDp * 1.5f).roundToInt()
+        PosterCardStyle(
+            width = uiState.posterCardWidthDp.dp,
+            height = computedHeightDp.dp,
+            cornerRadius = uiState.posterCardCornerRadiusDp.dp,
+            focusedBorderWidth = PosterCardDefaults.Style.focusedBorderWidth,
+            focusedScale = PosterCardDefaults.Style.focusedScale
+        )
+    }
 
     BackHandler { onBackPress() }
 
@@ -93,11 +97,12 @@ fun CatalogSeeAllScreen(
     val searchUiState = searchViewModel?.uiState?.collectAsState()
     val searchWatchedMovieIds = searchViewModel?.watchedMovieIds?.collectAsState()
     val searchWatchedSeriesIds = searchViewModel?.watchedSeriesIds?.collectAsState()
-    val searchCatalogRow = searchUiState?.value?.catalogRows?.find {
-        it.legacyKey() == catalogKey
+    val searchCatalogRows = searchUiState?.value?.catalogRows
+    val searchCatalogRow = remember(searchCatalogRows, catalogKey) {
+        searchCatalogRows?.find { it.legacyKey() == catalogKey }
     }
-    val homeCatalogRow = fullCatalogRows.find {
-        it.legacyKey() == catalogKey
+    val homeCatalogRow = remember(fullCatalogRows, catalogKey) {
+        fullCatalogRows.find { it.legacyKey() == catalogKey }
     }
     val serverRow = serverCatalog?.row?.collectAsState()
     val serverFailed = serverCatalog?.failed?.collectAsState()
@@ -119,10 +124,12 @@ fun CatalogSeeAllScreen(
     var restoreFocusNonce by rememberSaveable(catalogKey) { mutableStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    val focusedItemIndex = remember(catalogRow?.items, focusedItemKey) {
+    // Only resolve the saved key on initial load or return-from-Details resume,
+    // avoiding list scans and recomposition on every D-pad focus move.
+    val focusedItemIndex = remember(restoreFocusNonce, catalogRow?.items) {
         val items = catalogRow?.items.orEmpty()
         if (items.isEmpty()) return@remember 0
-        val key = focusedItemKey
+        val key = Snapshot.withoutReadObservation { focusedItemKey }
         if (key.isNullOrBlank()) return@remember 0
         items.indexOfFirst { catalogItemFocusKey(it) == key }.takeIf { it >= 0 } ?: 0
     }
@@ -138,7 +145,6 @@ fun CatalogSeeAllScreen(
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
-
     Column(
         modifier = Modifier
             .fillMaxSize()

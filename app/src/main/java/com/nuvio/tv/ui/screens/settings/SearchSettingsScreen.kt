@@ -124,7 +124,7 @@ internal fun SearchSettingsContent(
                             Spacer(modifier = Modifier.height(NuvioTheme.spacing.xs))
                             SettingsActionRow(
                                 title = stringResource(R.string.settings_search_open_addons),
-                                subtitle = stringResource(R.string.settings_content_discovery_addons_subtitle),
+                                subtitle = stringResource(R.string.settings_content_discovery_addons_list_subtitle),
                                 onClick = onNavigateToAddons,
                                 leadingIcon = Icons.Default.Extension,
                                 modifier = firstFocusModifier
