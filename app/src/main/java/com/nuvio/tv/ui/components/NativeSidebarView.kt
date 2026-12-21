@@ -3,6 +3,7 @@ package com.nuvio.tv.ui.components
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
 import android.util.TypedValue
@@ -21,6 +22,24 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import com.nuvio.tv.DrawerItem
 import com.nuvio.tv.R
+import java.util.ArrayList
+
+internal fun resolveSidebarFocusTargetRoute(
+    targetRoute: String?,
+    selectedRoute: String?,
+    availableRoutes: List<String>
+): String? {
+    if (availableRoutes.isEmpty()) return null
+    val available = availableRoutes.toSet()
+    return targetRoute?.takeIf { it in available }
+        ?: selectedRoute?.takeIf { it in available }
+        ?: availableRoutes.firstOrNull()
+}
+
+internal fun shouldDirectSidebarEntryFocusToActiveItem(
+    isClosing: Boolean,
+    hasFocus: Boolean
+): Boolean = !isClosing && !hasFocus
 
 /**
  * High-performance Native Android View Sidebar for TV.
@@ -218,6 +237,37 @@ class NativeSidebarView @JvmOverloads constructor(
         }
     }
 
+    override fun addFocusables(
+        views: ArrayList<View>,
+        direction: Int,
+        focusableMode: Int
+    ) {
+        if (isSidebarClosing) return
+        if (shouldDirectSidebarEntryFocusToActiveItem(isClosing = isSidebarClosing, hasFocus = hasFocus())) {
+            val targetView = resolveTargetItemView()
+            if (targetView != null && targetView.visibility == View.VISIBLE) {
+                val countBefore = views.size
+                targetView.addFocusables(views, direction, focusableMode)
+                if (views.size > countBefore) {
+                    return
+                }
+            }
+        }
+        super.addFocusables(views, direction, focusableMode)
+    }
+
+    override fun onRequestFocusInDescendants(
+        direction: Int,
+        previouslyFocusedRect: Rect?
+    ): Boolean {
+        if (isSidebarClosing) return false
+        val targetView = resolveTargetItemView()
+        if (targetView != null) {
+            return targetView.requestFocus(direction, previouslyFocusedRect)
+        }
+        return super.onRequestFocusInDescendants(direction, previouslyFocusedRect)
+    }
+
     override fun focusSearch(focused: View?, direction: Int): View? {
         if (direction == View.FOCUS_RIGHT) {
             notifyClose(isRight = true)
@@ -383,14 +433,22 @@ class NativeSidebarView @JvmOverloads constructor(
         reportFocusStateIfChanged(force = true)
     }
 
+    private fun resolveTargetItemView(targetRoute: String? = null): View? {
+        val resolvedRoute = resolveSidebarFocusTargetRoute(
+            targetRoute = targetRoute,
+            selectedRoute = currentSelectedRoute,
+            availableRoutes = currentItems.map(DrawerItem::route)
+        )
+        return resolvedRoute?.let { itemViews[it] } ?: itemViews.values.firstOrNull()
+    }
+
     fun requestSidebarFocus(targetRoute: String? = null) {
         resetClosingState()
         if (hasFocus()) {
             reportFocusStateIfChanged(force = true)
             return
         }
-        val target = targetRoute ?: currentSelectedRoute ?: currentItems.firstOrNull()?.route
-        val targetView = target?.let { itemViews[it] } ?: itemViews.values.firstOrNull() ?: return
+        val targetView = resolveTargetItemView(targetRoute) ?: return
 
         cancelPendingFocusRequests()
 

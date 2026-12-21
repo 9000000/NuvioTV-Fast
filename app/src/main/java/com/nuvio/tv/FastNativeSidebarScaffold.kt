@@ -133,6 +133,7 @@ internal fun FastNativeSidebarScaffold(
         pendingContentFocusTransfer = false
         nativeSidebarRef?.takeIf { it.isAttachedToWindow }?.let { view ->
             view.resetClosingState()
+            view.setSelectedRoute(selectedDrawerRoute)
             runCatching { sidebarFocusRequester.requestFocus() }
             view.requestSidebarFocus(selectedDrawerRoute)
         }
@@ -359,6 +360,7 @@ internal fun FastNativeSidebarScaffold(
                     return@LaunchedEffect
                 }
                 sidebar.resetClosingState()
+                sidebar.setSelectedRoute(selectedDrawerRoute)
                 runCatching { sidebarFocusRequester.requestFocus() }
                 sidebar.requestSidebarFocus(targetRoute)
             }
@@ -433,6 +435,7 @@ internal fun FastNativeSidebarScaffold(
                         if (sidebar != null && sidebar.isAttachedToWindow) {
                             if (!sidebar.hasFocus()) {
                                 sidebar.resetClosingState()
+                                sidebar.setSelectedRoute(selectedDrawerRoute)
                                 runCatching { sidebarFocusRequester.requestFocus() }
                                 sidebar.requestSidebarFocus(selectedDrawerRoute)
                             }
