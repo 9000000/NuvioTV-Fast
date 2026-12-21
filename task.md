@@ -1,3 +1,19 @@
+# Danh Sách Task - So Sánh `tet1` vs `tet2` & Port Bản Vá Quan Trọng (`PORT-T1`)
+
+> **Kế hoạch tương ứng**: [PLAN-compare-tet1-tet2.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-compare-tet1-tet2.md)
+> **Mục tiêu**: Giữ `tet2` làm nhánh chính (đi trước `tet1` 133 commits `upstream/dev`), port phẫu thuật các bản vá crash/ANR/focus và cải tiến TTS còn thiếu từ `tet1` (không merge đè kiến trúc).
+
+- [ ] **PORT-T1-01**: Port streaming SHA-256 signature & cap Live TV blob (`72572b952`) vào `ProfileSettingsSyncService.kt` + thêm `ProfileSettingsSignatureTest.kt` (**P0 OOM**)
+- [ ] **PORT-T1-02**: Port `clearFocus()` khi detach `AndroidView` trong `LeanbackNativeRow.kt` & `LeanbackNativeGrid.kt` (`783614a59`) (**P0 ComposeRuntimeError**)
+- [ ] **PORT-T1-03**: Port fix double-fire Back `NativeSidebarView.kt` (`1928356a0`, `63f0bf851`), timeout giải cứu focus `3s` (`356b123a5`) & double-back exit `2s` trong `MainActivity.kt` (**P0 Sidebar**)
+- [ ] **PORT-T1-04**: Port `MpvObservedPlaybackState` bất đồng bộ vào `NuvioMpvSurfaceView.kt` (`29c578120`) + `MpvObservedPlaybackStateTest.kt` (**P1 ANR**)
+- [ ] **PORT-T1-05**: Port reconcile/clamp `TextFieldValue` ngoài composition vào `SearchScreen.kt` (`7832dc196`) + `SearchFieldValueTest.kt` (**P1 Search**)
+- [ ] **PORT-T1-06**: Port thanh trượt TTS 5.1 Lead-Time & harden `GoogleOfflineTtsEngine.kt` (`8f7d81522`) (**P1 TTS**)
+- [ ] **PORT-T1-07**: *(Tùy chọn)* Port Live TV Deep Link (`c4ab476ca`) & `CustomCloudSyncBridge` (`b921c0156`, `0ee061621`) (**P2**)
+- [ ] **PORT-T1-08**: Verify build `FullDebug` / `PlaystoreDebug` / `AndroidTest` và chạy bộ unit test mục tiêu
+
+---
+
 # Danh Sách Task - Đồng Bộ `upstream/dev` → `tet2` (08-12-2026 → 21-12-2026) (`sync-dev-2026-12-21`)
 
 > **Kế hoạch tương ứng**: [PLAN-sync-dev-2026-12-21.md](file:///f:/MyGithub/NuvioTV-Fast/PLAN-sync-dev-2026-12-21.md)
