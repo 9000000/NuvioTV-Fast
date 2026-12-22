@@ -79,17 +79,7 @@ class PlayStoreGlowView @JvmOverloads constructor(
         }
 
     private val cardPath = Path()
-
-    private val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-    private val midPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
+    private val bloomPainter = SkiaFocusBloomPainter()
     private val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -132,21 +122,13 @@ class PlayStoreGlowView @JvmOverloads constructor(
     }
 
     private fun updateFilters() {
+        bloomPainter.updateSpread(glowSpreadPx)
         if (glowSpreadPx <= 0f) {
             corePaint.maskFilter = null
-            midPaint.maskFilter = null
-            auraPaint.maskFilter = null
             return
         }
         val rCore = (glowSpreadPx * 0.15f).coerceAtLeast(1f)
-        val rMid = (glowSpreadPx * 0.35f).coerceAtLeast(1f)
-        val rAura = (glowSpreadPx * 0.65f).coerceAtLeast(1f)
         corePaint.maskFilter = LeanbackBlurFilterCache.get(rCore)
-        midPaint.maskFilter = LeanbackBlurFilterCache.get(rMid)
-        auraPaint.maskFilter = LeanbackBlurFilterCache.get(rAura)
-
-        auraPaint.strokeWidth = (glowSpreadPx * 0.75f).coerceAtLeast(4f)
-        midPaint.strokeWidth = (glowSpreadPx * 0.40f).coerceAtLeast(2f)
         corePaint.strokeWidth = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP, 3.5f, resources.displayMetrics
         ).coerceAtLeast(2f)
@@ -156,8 +138,7 @@ class PlayStoreGlowView @JvmOverloads constructor(
         if (glowColor == 0) return
         val coreColor = ColorUtils.blendARGB(glowColor, Color.WHITE, 0.15f)
         corePaint.color = ColorUtils.setAlphaComponent(coreColor, 255)
-        midPaint.color = ColorUtils.setAlphaComponent(glowColor, 185)
-        auraPaint.color = ColorUtils.setAlphaComponent(glowColor, 85)
+        bloomPainter.updateColor(glowColor)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -186,12 +167,7 @@ class PlayStoreGlowView @JvmOverloads constructor(
             cardPath.addRect(cardLeft, cardTop, cardRight, cardBottom, Path.Direction.CW)
         }
 
-        if (auraPaint.maskFilter != null) {
-            canvas.drawPath(cardPath, auraPaint)
-        }
-        if (midPaint.maskFilter != null) {
-            canvas.drawPath(cardPath, midPaint)
-        }
+        bloomPainter.drawPath(canvas, cardPath)
         if (drawCore && corePaint.maskFilter != null) {
             canvas.drawPath(cardPath, corePaint)
         }

@@ -17,9 +17,9 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.core.graphics.ColorUtils
 import androidx.recyclerview.widget.RecyclerView
-import com.nuvio.tv.ui.leanback.core.LeanbackBlurFilterCache
 import com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec
 import com.nuvio.tv.ui.leanback.core.LeanbackThemeStyle
+import com.nuvio.tv.ui.leanback.core.SkiaFocusBloomPainter
 
 internal val DEFAULT_MODERN_FOCUS_COLOR: Int = Color.parseColor("#F59E0B")
 
@@ -121,16 +121,7 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
         strokeWidth = borderWidthPx
     }
 
-    private val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-    private val midPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
+    private val bloomPainter = SkiaFocusBloomPainter()
 
     private val ringPath = Path()
     private val tempRect = Rect()
@@ -222,10 +213,7 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
     }
 
     init {
-        midPaint.maskFilter = LeanbackBlurFilterCache.get((glowSpreadPx * 0.35f).coerceAtLeast(1f))
-        auraPaint.maskFilter = LeanbackBlurFilterCache.get((glowSpreadPx * 0.65f).coerceAtLeast(1f))
-        midPaint.strokeWidth = (glowSpreadPx * 0.40f).coerceAtLeast(2f)
-        auraPaint.strokeWidth = (glowSpreadPx * 0.75f).coerceAtLeast(4f)
+        bloomPainter.updateSpread(glowSpreadPx)
         updateGlowPaints()
         visibility = INVISIBLE
         isFocusable = false
@@ -429,8 +417,7 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
     }
 
     private fun updateGlowPaints() {
-        midPaint.color = ColorUtils.setAlphaComponent(glowColor, 185)
-        auraPaint.color = ColorUtils.setAlphaComponent(glowColor, 85)
+        bloomPainter.updateColor(glowColor)
     }
 
     private fun applyBufferLayoutParamsIfNeeded() {
@@ -516,8 +503,7 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
         }
 
         if (isGlowEnabled && !isAnimatingTargetSize) {
-            canvas.drawPath(ringPath, auraPaint)
-            canvas.drawPath(ringPath, midPaint)
+            bloomPainter.drawPath(canvas, ringPath)
         }
 
         if (strokeColor != Color.TRANSPARENT || themeStyle.isRainbowBorder) {

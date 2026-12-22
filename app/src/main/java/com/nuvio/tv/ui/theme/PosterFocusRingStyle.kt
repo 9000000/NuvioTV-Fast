@@ -95,6 +95,45 @@ fun createPosterFocusRingStyle(
     PosterBorderStyle.NONE -> NoBorderStyle
 }
 
+@Composable
+private fun rememberDominantPosterArgb(
+    imageUrl: String?,
+    shouldExtract: Boolean,
+    fallbackArgb: Int
+): Int {
+    val cleanUrl = imageUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return fallbackArgb
+    var dominantArgb by remember(cleanUrl, fallbackArgb) {
+        mutableIntStateOf(LeanbackColorEngine.getCachedColor(cleanUrl) ?: fallbackArgb)
+    }
+    val context = LocalContext.current
+    LaunchedEffect(cleanUrl, shouldExtract) {
+        val cached = LeanbackColorEngine.getCachedColor(cleanUrl)
+        if (cached != null) {
+            dominantArgb = cached
+            return@LaunchedEffect
+        }
+        if (!shouldExtract) return@LaunchedEffect
+        val extracted = withContext(Dispatchers.IO) {
+            LeanbackColorEngine.getCachedColor(cleanUrl)?.let { return@withContext it }
+            val request = ImageRequest.Builder(context)
+                .data(cleanUrl)
+                .allowHardware(false)
+                .size(Size(64, 64))
+                .build()
+            val result = runCatching { context.imageLoader.execute(request) }.getOrNull()
+            val bitmap = ((result as? SuccessResult)?.image as? BitmapImage)?.bitmap
+                ?: return@withContext fallbackArgb
+            val color = LeanbackColorEngine.extractDominantColor(bitmap)
+            LeanbackColorEngine.putCachedColor(cleanUrl, color)
+            color
+        }
+        if (extracted != 0) {
+            dominantArgb = extracted
+        }
+    }
+    return dominantArgb
+}
+
 /**
  * Resolves the focus ring style for a Compose poster card.
  * When [PosterBorderStyle.POSTER_COLOR] is active, extracts the poster's dominant color
@@ -112,37 +151,11 @@ fun rememberPosterFocusRingStyle(
     if (borderStyle != PosterBorderStyle.POSTER_COLOR) {
         return defaultRing
     }
-    val cleanUrl = imageUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return defaultRing
-    var dominantArgb by remember(cleanUrl) {
-        mutableIntStateOf(
-            LeanbackColorEngine.getCachedColor(cleanUrl) ?: LeanbackColorEngine.defaultFallbackColor
-        )
-    }
-    val context = LocalContext.current
-    val shouldExtract = isFocused || extractWhenUnfocused
-    LaunchedEffect(cleanUrl, shouldExtract) {
-        val cached = LeanbackColorEngine.getCachedColor(cleanUrl)
-        if (cached != null) {
-            dominantArgb = cached
-            return@LaunchedEffect
-        }
-        if (!shouldExtract) return@LaunchedEffect
-        val extracted = withContext(Dispatchers.IO) {
-            LeanbackColorEngine.getCachedColor(cleanUrl)?.let { return@withContext it }
-            val request = ImageRequest.Builder(context)
-                .data(cleanUrl)
-                .allowHardware(false)
-                .size(Size(64, 64))
-                .build()
-            val result = runCatching { context.imageLoader.execute(request) }.getOrNull()
-            val bitmap = ((result as? SuccessResult)?.image as? BitmapImage)?.bitmap
-                ?: return@withContext LeanbackColorEngine.defaultFallbackColor
-            val color = LeanbackColorEngine.extractDominantColor(bitmap)
-            LeanbackColorEngine.putCachedColor(cleanUrl, color)
-            color
-        }
-        dominantArgb = extracted
-    }
+    val dominantArgb = rememberDominantPosterArgb(
+        imageUrl = imageUrl,
+        shouldExtract = isFocused || extractWhenUnfocused,
+        fallbackArgb = LeanbackColorEngine.defaultFallbackColor
+    )
     return remember(dominantArgb) {
         val color = Color(dominantArgb)
         NuvioFocusRingStyle(
@@ -221,39 +234,14 @@ fun rememberPosterFocusGlow(
 
     val needsArtworkSample = borderStyle == PosterBorderStyle.THEME ||
         borderStyle == PosterBorderStyle.RAINBOW
-    val cleanUrl = if (needsArtworkSample) imageUrl?.trim()?.takeIf { it.isNotEmpty() } else null
-
-    var dominantArgb by remember(cleanUrl) {
-        mutableIntStateOf(
-            if (cleanUrl != null) LeanbackColorEngine.getCachedColor(cleanUrl) ?: 0 else 0
+    val dominantArgb = if (needsArtworkSample) {
+        rememberDominantPosterArgb(
+            imageUrl = imageUrl,
+            shouldExtract = isFocused && enabled,
+            fallbackArgb = 0
         )
-    }
-
-    val context = LocalContext.current
-    LaunchedEffect(cleanUrl, isFocused, enabled) {
-        if (!isFocused || !enabled || cleanUrl == null) return@LaunchedEffect
-        val cached = LeanbackColorEngine.getCachedColor(cleanUrl)
-        if (cached != null) {
-            dominantArgb = cached
-            return@LaunchedEffect
-        }
-        val extracted = withContext(Dispatchers.IO) {
-            LeanbackColorEngine.getCachedColor(cleanUrl)?.let { return@withContext it }
-            val request = ImageRequest.Builder(context)
-                .data(cleanUrl)
-                .allowHardware(false)
-                .size(Size(64, 64))
-                .build()
-            val result = runCatching { context.imageLoader.execute(request) }.getOrNull()
-            val bitmap = ((result as? SuccessResult)?.image as? BitmapImage)?.bitmap
-                ?: return@withContext 0
-            val color = LeanbackColorEngine.extractDominantColor(bitmap)
-            LeanbackColorEngine.putCachedColor(cleanUrl, color)
-            color
-        }
-        if (extracted != 0) {
-            dominantArgb = extracted
-        }
+    } else {
+        0
     }
 
     return remember(borderStyle, focusRingStyle, dominantArgb, isFocused, enabled, elevation) {
