@@ -11,8 +11,9 @@ class ModernHeroBackdropSettleTest {
     private data class FakeModel(val url: String)
 
     @Test
-    fun `isHeroFocusSettling is false on cold start and when returning to active item`() {
+    fun `isHeroFocusSettling is false on cold start, placeholder replacement, and when returning to active item`() {
         assertFalse(isHeroFocusSettling(activeKey = "row1:tt1", settledKey = null))
+        assertFalse(isHeroFocusSettling(activeKey = "row1:tt1", settledKey = "row1:__placeholder_0"))
         assertFalse(isHeroFocusSettling(activeKey = null, settledKey = "row1:tt1"))
         assertFalse(isHeroFocusSettling(activeKey = "row1:tt1", settledKey = "row1:tt1"))
     }

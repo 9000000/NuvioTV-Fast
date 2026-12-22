@@ -637,12 +637,13 @@ fun ModernHomeContent(
         val currentHeroFocusKey = activeHeroItemKeyState.value
         LaunchedEffect(currentHeroFocusKey) {
             if (currentHeroFocusKey == null) return@LaunchedEffect
-            if (settledHeroItemKey.value == null) {
-                // First poster on cold start shows immediately without a 1s blank delay.
+            val currentSettled = settledHeroItemKey.value
+            if (currentSettled == null || currentSettled.contains("__placeholder_")) {
+                // First real poster on cold start shows immediately without a 1s blank delay.
                 settledHeroItemKey.value = currentHeroFocusKey
                 return@LaunchedEffect
             }
-            if (currentHeroFocusKey == settledHeroItemKey.value) return@LaunchedEffect
+            if (currentHeroFocusKey == currentSettled) return@LaunchedEffect
             delay(MODERN_HERO_FOCUS_SETTLE_DELAY_MS)
             settledHeroItemKey.value = currentHeroFocusKey
         }
@@ -946,16 +947,19 @@ fun ModernHomeContent(
             }
             val stableHeroRef = remember { arrayOfNulls<ModernHeroSceneState>(1) }
             val latestLiveHeroSceneState = rememberUpdatedState(liveHeroSceneState)
+            val latestActiveHeroItemKeyState = rememberUpdatedState(activeHeroItemKeyState)
 
             val heroSceneStateLambda = remember {
                 {
                     val currentLive = latestLiveHeroSceneState.value.value
                     val isScrolling = latestVerticalRowListState.isScrollInProgress
                     val isSettling = isHeroFocusSettling(
-                        activeKey = activeHeroItemKeyState.value,
+                        activeKey = latestActiveHeroItemKeyState.value.value,
                         settledKey = settledHeroItemKey.value
                     )
-                    val isRapidNav = isRapidHorizontalNav.value || isSettling
+                    val holdStableDuringEnrichment =
+                        currentLive.enrichmentActive && stableHeroRef[0] != null
+                    val isRapidNav = isRapidHorizontalNav.value || isSettling || holdStableDuringEnrichment
                     stableHeroRef[0] = nextStableHeroSceneState(
                         currentLive = currentLive,
                         stable = stableHeroRef[0],

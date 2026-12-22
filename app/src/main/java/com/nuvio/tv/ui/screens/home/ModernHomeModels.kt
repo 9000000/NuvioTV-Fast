@@ -240,7 +240,10 @@ private fun ModernHeroSceneState.hasPreview(): Boolean =
  * ([settledKey] == null) or when returning to the already-displayed poster.
  */
 internal fun isHeroFocusSettling(activeKey: String?, settledKey: String?): Boolean =
-    settledKey != null && activeKey != null && activeKey != settledKey
+    settledKey != null &&
+        !settledKey.contains("__placeholder_") &&
+        activeKey != null &&
+        activeKey != settledKey
 
 internal fun nextStableHeroSceneState(
     currentLive: ModernHeroSceneState,
