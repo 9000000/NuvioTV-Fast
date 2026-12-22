@@ -107,11 +107,13 @@ data class HomePosterPriority(
     val viewport: HomePosterViewport,
     val row: Int,
     val prefetch: Boolean = false,
-    val progressive: Boolean = false
+    val progressive: Boolean = false,
+    val hero: Boolean = false
 ) : PosterWaiter {
     override val background: Boolean get() = prefetch || progressive
 
     override fun rank(): Int {
+        if (hero && !background) return -1
         val first = viewport.firstRow
         val last = viewport.lastRow
         return when {
@@ -130,20 +132,50 @@ fun ImageRequest.Builder.homePosterPriority(priority: HomePosterPriority?): Imag
 }
 
 internal class HomeScrollSignal(private val nowMs: () -> Long) {
-    @Volatile private var reported = false
-    @Volatile private var reportedAtMs = 0L
+    private val lock = Any()
+    private var verticalReported = false
+    private var verticalReportedAtMs = 0L
+    private val horizontalTokens = HashSet<Any>()
+    private var horizontalReportedAtMs = 0L
     @Volatile var onStopped: (() -> Unit)? = null
 
-    val scrolling: Boolean get() = reported && nowMs() - reportedAtMs < HOME_SCROLL_REPORT_STALE_MS
+    val scrolling: Boolean
+        get() = synchronized(lock) { scrollingLocked(nowMs()) }
+
+    private fun scrollingLocked(now: Long): Boolean {
+        val verticalActive = verticalReported && now - verticalReportedAtMs < HOME_SCROLL_REPORT_STALE_MS
+        val horizontalActive = horizontalTokens.isNotEmpty() && now - horizontalReportedAtMs < HOME_SCROLL_REPORT_STALE_MS
+        return verticalActive || horizontalActive
+    }
 
     fun reportScrolling() {
-        reportedAtMs = nowMs()
-        reported = true
+        synchronized(lock) {
+            verticalReportedAtMs = nowMs()
+            verticalReported = true
+        }
     }
 
     fun reportStopped() {
-        reported = false
-        onStopped?.invoke()
+        val stopped = synchronized(lock) {
+            verticalReported = false
+            !scrollingLocked(nowMs())
+        }
+        if (stopped) onStopped?.invoke()
+    }
+
+    fun reportHorizontalScrolling(token: Any) {
+        synchronized(lock) {
+            horizontalTokens.add(token)
+            horizontalReportedAtMs = nowMs()
+        }
+    }
+
+    fun reportHorizontalStopped(token: Any) {
+        val stopped = synchronized(lock) {
+            val removed = horizontalTokens.remove(token)
+            removed && !scrollingLocked(nowMs())
+        }
+        if (stopped) onStopped?.invoke()
     }
 }
 

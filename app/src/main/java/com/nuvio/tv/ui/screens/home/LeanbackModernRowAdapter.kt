@@ -1247,6 +1247,9 @@ class LeanbackRowAdapter(
 
     internal fun backgroundPosterPriority(): HomePosterPriority? =
         imageViewport?.let { HomePosterPriority(viewport = it, row = rowIndex, prefetch = true) }
+
+    internal fun isHomeStartCalmActive(): Boolean =
+        HomeStartCalm.active(visibleLoading = (imageViewport?.visibleRequests?.get() ?: 0) > 0)
     var onExpandedTrailerEnded: () -> Unit = {}
 
     var expandedCatalogFocusKey: String? = null
@@ -1733,12 +1736,14 @@ class LeanbackRowAdapter(
         }
 
         val hostRv = attachedRecyclerView
-        if (newItems.size > 1 && hasRealItems(newItems) && hostRv != null && hostRv.isAttachedToWindow &&
+        if (!isHomeStartCalmActive() &&
+            newItems.size > 1 && hasRealItems(newItems) && hostRv != null && hostRv.isAttachedToWindow &&
             (hostRv.hasFocus() || LeanbackArtworkLoader.isRowNearViewport(hostRv))
         ) {
             val (firstVisible, lastVisible) = LeanbackArtworkLoader.resolveVisibleBounds(hostRv)
             if (lastVisible < 0 || firstVisible > 0 || newItems.size > lastVisible + 1) {
                 hostRv.post {
+                    if (isHomeStartCalmActive()) return@post
                     if (attachedRecyclerView === hostRv && hostRv.isAttachedToWindow && hasRealItems(items)) {
                         prefetchFromVisibleRange(hostRv.context)
                     }
@@ -2018,10 +2023,7 @@ class LeanbackRowAdapter(
     private fun scheduleInitialEdgePrefetch(rv: RecyclerView, list: List<ModernCarouselItem>) {
         if (list.size <= 1 || !hasRealItems(list)) return
         rv.post {
-            val viewport = imageViewport
-            if (HomeStartCalm.active(visibleLoading = (viewport?.visibleRequests?.get() ?: 0) > 0)) {
-                return@post
-            }
+            if (isHomeStartCalmActive()) return@post
             if (attachedRecyclerView === rv &&
                 rv.isAttachedToWindow &&
                 hasRealItems(items) &&

@@ -52,6 +52,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.compose.ui.platform.LocalConfiguration
+import com.nuvio.tv.core.image.HomePosterViewport
+import com.nuvio.tv.core.image.HomeStartCalm
 import com.nuvio.tv.domain.model.ContinueWatchingCardStyle
 import com.nuvio.tv.domain.model.FocusedPosterTrailerPlaybackTarget
 import com.nuvio.tv.domain.model.MetaPreview
@@ -744,6 +746,10 @@ fun ModernHomeContent(
     val screenHeight = localConfiguration.screenHeightDp.dp
 
     val backgroundTrailerController = LocalBackgroundTrailerController.current
+    val imageViewport = remember {
+        HomeStartCalm.begin()
+        HomePosterViewport()
+    }
     val rootBackgroundColor = NuvioTheme.colors.Background
     Box(
         modifier = Modifier
@@ -1112,7 +1118,8 @@ fun ModernHomeContent(
                 heroMediaHeightPx = heroMediaHeightPx,
                 modifier = heroMediaModifier,
                 onTrailerEnded = onTrailerEndedLambda,
-                onFirstFrameRendered = onFirstFrameRenderedLambda
+                onFirstFrameRendered = onFirstFrameRenderedLambda,
+                imageViewport = imageViewport
             )
 
 
@@ -1153,6 +1160,7 @@ fun ModernHomeContent(
                 mdbListShowOnHero = uiState.mdbListShowOnHero,
                 mdbListRatingOrder = uiState.mdbListRatingOrder,
                 descriptionAutoScrollEnabled = uiState.heroDescriptionAutoScrollEnabled,
+                imageViewport = imageViewport,
                 modifier = heroMetadataModifier
             )
 
@@ -1276,6 +1284,7 @@ fun ModernHomeContent(
                 onExpansionInteractionNonceChange = onExpansionInteractionNonceChangeLambda,
                 blockLeftOnFirstExpandedItem = blockLeftOnFirstExpandedItem,
                 onUserNavigated = onUserNavigatedLambda,
+                imageViewport = imageViewport,
                 isVerticalRowsScrollingState = isVerticalRowsScrollingState,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -1335,7 +1344,8 @@ private fun ModernHeroSection(
     heroMediaHeightPx: Int,
     modifier: Modifier,
     onTrailerEnded: () -> Unit,
-    onFirstFrameRendered: () -> Unit
+    onFirstFrameRendered: () -> Unit,
+    imageViewport: HomePosterViewport? = null
 ) {
     val highlighterEnabled = LocalRecompositionHighlighterEnabled.current
     val bgColor = NuvioTheme.colors.Background
@@ -1348,6 +1358,7 @@ private fun ModernHeroSection(
         requestHeightPx = heroMediaHeightPx,
         onTrailerEnded = onTrailerEnded,
         onFirstFrameRendered = onFirstFrameRendered,
+        imageViewport = imageViewport,
     )
 }
 

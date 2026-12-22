@@ -515,6 +515,7 @@ internal fun FastModernHomeRowsList(
     onExpansionInteractionNonceChange: (Int) -> Unit,
     blockLeftOnFirstExpandedItem: Boolean = false,
     onUserNavigated: () -> Unit = {},
+    imageViewport: HomePosterViewport? = null,
     modifier: Modifier = Modifier
 ) {
     // Unwrap StableRef wrappers for internal use (not passed to child composables)
@@ -751,7 +752,7 @@ internal fun FastModernHomeRowsList(
     }
     val verticalPrefetchImageLoader = context.imageLoader
     val prefetchedVerticalItems = remember { LinkedHashSet<String>(PREFETCH_DEDUP_MAX_SIZE) }
-    val imageViewport = remember {
+    val imageViewport = imageViewport ?: remember {
         HomeStartCalm.begin()
         HomePosterViewport()
     }

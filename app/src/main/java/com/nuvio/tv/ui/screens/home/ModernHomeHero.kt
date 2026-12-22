@@ -55,6 +55,10 @@ import androidx.tv.material3.MaterialTheme
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.nuvio.tv.core.image.HomePosterPriority
+import com.nuvio.tv.core.image.HomePosterViewport
+import com.nuvio.tv.core.image.homePosterPriority
+import com.nuvio.tv.core.image.sizedHomeArtworkUrl
 import com.nuvio.tv.ui.util.LocalRecompositionHighlighterEnabled
 import com.nuvio.tv.ui.util.contentTextDirection
 import com.nuvio.tv.ui.util.recompositionHighlighter
@@ -301,7 +305,8 @@ internal fun ModernHeroScene(
     requestWidthPx: Int,
     requestHeightPx: Int,
     onTrailerEnded: () -> Unit,
-    onFirstFrameRendered: () -> Unit
+    onFirstFrameRendered: () -> Unit,
+    imageViewport: HomePosterViewport? = null
 ) {
     ModernHeroMediaLayer(
         heroBackdrop = { state().heroBackdrop },
@@ -317,7 +322,8 @@ internal fun ModernHeroScene(
         onFirstFrameRendered = onFirstFrameRendered,
         modifier = modifier,
         requestWidthPx = requestWidthPx,
-        requestHeightPx = requestHeightPx
+        requestHeightPx = requestHeightPx,
+        imageViewport = imageViewport
     )
     ModernHeroGradientLayer(
         bgColor = bgColor,
@@ -341,7 +347,8 @@ internal fun ModernHeroMediaLayer(
     onFirstFrameRendered: () -> Unit,
     modifier: Modifier,
     requestWidthPx: Int,
-    requestHeightPx: Int
+    requestHeightPx: Int,
+    imageViewport: HomePosterViewport? = null
 ) {
     val latestShouldPlayHeroTrailer = rememberUpdatedState(shouldPlayHeroTrailer)
     val latestHeroTrailerFirstFrameRendered = rememberUpdatedState(heroTrailerFirstFrameRendered)
@@ -385,12 +392,21 @@ internal fun ModernHeroMediaLayer(
         localContext,
         displayedBackdrop,
         effectiveWidthPx,
-        effectiveHeightPx
+        effectiveHeightPx,
+        imageViewport
     ) {
         displayedBackdrop?.let { rawUrl ->
+            val sizedUrl = sizedHomeArtworkUrl(rawUrl, effectiveWidthPx, effectiveHeightPx)
             ImageRequest.Builder(localContext)
                 .data(rawUrl)
+                .diskCacheKey(sizedUrl)
+                .memoryCacheKey("${sizedUrl}_${effectiveWidthPx}x${effectiveHeightPx}")
                 .size(width = effectiveWidthPx, height = effectiveHeightPx)
+                .homePosterPriority(
+                    imageViewport?.let {
+                        HomePosterPriority(viewport = it, row = 0, prefetch = false, hero = true)
+                    }
+                )
                 .build()
         }
     }
@@ -679,6 +695,7 @@ internal fun HeroTitleBlock(
     mdbListRatingOrder: List<String> = com.nuvio.tv.domain.model.MDBListSettings.DEFAULT_RATING_ORDER,
     trailerPlaying: () -> Boolean = { false },
     descriptionAutoScrollEnabled: Boolean = false,
+    imageViewport: HomePosterViewport? = null,
     modifier: Modifier = Modifier
 ) {
     // The providers read hero state that is rewritten on every focus move, often with an equal
@@ -717,7 +734,8 @@ internal fun HeroTitleBlock(
             mdbListShowOnHero = mdbListShowOnHero,
             mdbListRatingOrder = mdbListRatingOrder,
             trailerPlaying = trailerPlaying,
-            descriptionAutoScrollEnabled = descriptionAutoScrollEnabled
+            descriptionAutoScrollEnabled = descriptionAutoScrollEnabled,
+            imageViewport = imageViewport
         )
     }
 }
@@ -730,7 +748,8 @@ private fun HeroTitleContent(
     mdbListShowOnHero: Boolean = false,
     mdbListRatingOrder: List<String> = com.nuvio.tv.domain.model.MDBListSettings.DEFAULT_RATING_ORDER,
     trailerPlaying: () -> Boolean = { false },
-    descriptionAutoScrollEnabled: Boolean = false
+    descriptionAutoScrollEnabled: Boolean = false,
+    imageViewport: HomePosterViewport? = null
 ) {
     val preview = previewProvider() ?: return
     val highlighterEnabled = LocalRecompositionHighlighterEnabled.current
@@ -750,12 +769,20 @@ private fun HeroTitleContent(
     val logoHeightPx = remember(density) { with(density) { 100.dp.roundToPx() } }
     val animationsEnabled = NuvioTheme.animationsEnabled
 
-    val logoModel = remember(context, preview.logo, logoMaxWidthPx, logoHeightPx, animationsEnabled) {
+    val logoModel = remember(context, preview.logo, logoMaxWidthPx, logoHeightPx, animationsEnabled, imageViewport) {
         preview.logo?.let {
+            val sizedUrl = sizedHomeArtworkUrl(it, logoMaxWidthPx, logoHeightPx)
             ImageRequest.Builder(context)
                 .data(it)
+                .diskCacheKey(sizedUrl)
+                .memoryCacheKey("${sizedUrl}_${logoMaxWidthPx}x${logoHeightPx}")
                 .crossfade(animationsEnabled)
                 .size(width = logoMaxWidthPx, height = logoHeightPx)
+                .homePosterPriority(
+                    imageViewport?.let { viewport ->
+                        HomePosterPriority(viewport = viewport, row = 0, prefetch = false, hero = true)
+                    }
+                )
                 .build()
         }
     }

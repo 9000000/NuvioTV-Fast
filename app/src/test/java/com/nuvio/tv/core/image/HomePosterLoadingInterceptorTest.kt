@@ -159,4 +159,56 @@ class HomePosterLoadingInterceptorTest {
         assertEquals(300L, homeWarmupFocusWaitMs(500L))
         assertEquals(0L, homeWarmupFocusWaitMs(800L))
     }
+
+    @Test
+    fun `hero priority always outranks visible and background poster rows`() {
+        val viewport = HomePosterViewport().apply {
+            firstRow = 5
+            lastRow = 7
+        }
+        val heroPriority = HomePosterPriority(viewport = viewport, row = 0, prefetch = false, hero = true)
+        val visiblePriority = HomePosterPriority(viewport = viewport, row = 5, prefetch = false)
+        val prefetchPriority = HomePosterPriority(viewport = viewport, row = 5, prefetch = true)
+        assertEquals(-1, heroPriority.rank())
+        assertTrue(heroPriority.rank() < visiblePriority.rank())
+        assertTrue(visiblePriority.rank() < prefetchPriority.rank())
+        assertFalse(heroPriority.background)
+    }
+
+    @Test
+    fun `homeScrollSignal tracks vertical and per-row horizontal scroll independently`() {
+        var now = 1_000L
+        var stoppedCallbacks = 0
+        val signal = HomeScrollSignal { now }.apply {
+            onStopped = { stoppedCallbacks++ }
+        }
+        val rowA = Any()
+        val rowB = Any()
+
+        signal.reportScrolling()
+        signal.reportHorizontalScrolling(rowA)
+        signal.reportHorizontalScrolling(rowB)
+        assertTrue(signal.scrolling)
+
+        // Stopping vertical scroll must not clear active horizontal rows
+        signal.reportStopped()
+        assertTrue(signal.scrolling)
+        assertEquals(0, stoppedCallbacks)
+
+        // Stopping row A must not clear row B
+        signal.reportHorizontalStopped(rowA)
+        assertTrue(signal.scrolling)
+        assertEquals(0, stoppedCallbacks)
+
+        // Stopping the last active row triggers onStopped once
+        signal.reportHorizontalStopped(rowB)
+        assertFalse(signal.scrolling)
+        assertEquals(1, stoppedCallbacks)
+
+        // Stale horizontal token expires automatically after TTL
+        signal.reportHorizontalScrolling(rowA)
+        assertTrue(signal.scrolling)
+        now += 3_000L
+        assertFalse(signal.scrolling)
+    }
 }

@@ -57,6 +57,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import coil3.imageLoader
 import com.nuvio.tv.core.image.HomeImageLoadingProfile
+import com.nuvio.tv.core.image.HomePosterPriority
+import com.nuvio.tv.core.image.HomePosterScroll
+import com.nuvio.tv.core.image.HomePosterViewport
+import com.nuvio.tv.core.image.HomeStartCalm
 import com.nuvio.tv.domain.model.PosterShape
 import com.nuvio.tv.domain.model.isPlaceholder
 import com.nuvio.tv.ui.leanback.core.LeanbackArtworkLoader
@@ -518,6 +522,32 @@ fun ClassicHomeContent(
 
     val verticalPrefetchImageLoader = context.imageLoader
     val prefetchedClassicVerticalKeys = remember { LinkedHashSet<String>(768) }
+    val imageViewport = remember {
+        HomeStartCalm.begin()
+        HomePosterViewport()
+    }
+    LaunchedEffect(columnListState, imageViewport) {
+        snapshotFlow {
+            val visible = columnListState.layoutInfo.visibleItemsInfo
+            val firstIdx = visible.firstOrNull()?.index ?: 0
+            val lastIdx = visible.lastOrNull()?.index ?: firstIdx
+            Triple(firstIdx, lastIdx, columnListState.isScrollInProgress)
+        }.collect { (firstIdx, lastIdx, scrolling) ->
+            imageViewport.firstRow = firstIdx
+            imageViewport.lastRow = lastIdx
+            imageViewport.scrolling = scrolling
+            if (scrolling) {
+                HomePosterScroll.reportScrolling()
+            } else {
+                HomePosterScroll.reportStopped()
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            HomePosterScroll.reportStopped()
+        }
+    }
     val classicCatalogPortraitWidthPx = with(density) { classicCatalogPosterCardStyle.width.roundToPx() }.coerceAtLeast(1)
     val classicCatalogPortraitHeightPx = with(density) { classicCatalogPosterCardStyle.height.roundToPx() }.coerceAtLeast(1)
     val classicCatalogLandscapeWidthPx = with(density) { 260.dp.roundToPx() }.coerceAtLeast(1)
@@ -624,6 +654,7 @@ fun ClassicHomeContent(
                 trailingDelayMs = 60L,
                 shouldBypassThrottle = { !it.isScrolling }
             ) { snapshot ->
+                HomeStartCalm.awaitEnd { imageViewport.visibleRequests.get() > 0 }
                 val rows = latestVisibleHomeRows.value
                 val rowsOffset = latestRowsOffset.value
                 val window = computeClassicVerticalWindow(snapshot.lastVisible, rowsOffset, rows.size)
@@ -660,7 +691,8 @@ fun ClassicHomeContent(
                                     fallbackUrl = item.rawPosterUrl,
                                     widthPx = wPx,
                                     heightPx = hPx,
-                                    prefetchedKeysTracker = prefetchedClassicVerticalKeys
+                                    prefetchedKeysTracker = prefetchedClassicVerticalKeys,
+                                    priority = HomePosterPriority(viewport = imageViewport, row = rowIdx, prefetch = true)
                                 )
                             }
                         }
@@ -685,7 +717,8 @@ fun ClassicHomeContent(
                                     widthPx = classicSecondaryWidthPx,
                                     heightPx = classicSecondaryHeightPx,
                                     isCollectionCover = true,
-                                    prefetchedKeysTracker = prefetchedClassicVerticalKeys
+                                    prefetchedKeysTracker = prefetchedClassicVerticalKeys,
+                                    priority = HomePosterPriority(viewport = imageViewport, row = rowIdx, prefetch = true)
                                 )
                             }
                         }

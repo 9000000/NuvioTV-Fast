@@ -11,6 +11,7 @@ import android.view.animation.LinearInterpolator
 import androidx.leanback.widget.HorizontalGridView
 import androidx.leanback.widget.OnChildViewHolderSelectedListener
 import androidx.recyclerview.widget.RecyclerView
+import com.nuvio.tv.core.image.HomePosterScroll
 import com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec
 import com.nuvio.tv.ui.leanback.core.LeanbackCollapseTransitionHelper
 
@@ -138,8 +139,18 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
         viewTreeObserver.addOnGlobalFocusChangeListener(globalFocusListener)
     }
 
+    private fun syncHorizontalScrollSignal(scrolling: Boolean) {
+        if (scrolling) {
+            HomePosterScroll.reportHorizontalScrolling(this)
+            rowAdapter?.imageViewport?.lastFocusMoveAtMs = SystemClock.uptimeMillis()
+        } else {
+            HomePosterScroll.reportHorizontalStopped(this)
+        }
+    }
+
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        syncHorizontalScrollSignal(false)
         collapseTransitionHelper.cancel(resetTranslations = true)
         hadRowFocus = false
         isHoldingVerticalKey = false
@@ -412,6 +423,9 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
         if (wasHolding) {
             rowAdapter?.flushPendingFocusedItem()
         }
+        if (scrollState == RecyclerView.SCROLL_STATE_IDLE) {
+            syncHorizontalScrollSignal(false)
+        }
         if (canTakeFocus?.invoke() == false) {
             descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         }
@@ -419,6 +433,7 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
 
     fun prepareForDetachment() {
         isDetaching = true
+        syncHorizontalScrollSignal(false)
         prepareForRowChange()
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
     }
@@ -507,7 +522,14 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
 
         addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
-                if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                if (newState != RecyclerView.SCROLL_STATE_IDLE) {
+                    syncHorizontalScrollSignal(true)
+                    return
+                }
+                if (!isHoldingHorizontalKey) {
+                    syncHorizontalScrollSignal(false)
+                }
+                if (isReturningToFirstActive()) {
                     if (isReturningToFirstActive()) {
                         val vh0 = findViewHolderForAdapterPosition(0)
                         if (vh0 == null || !vh0.itemView.hasFocus()) {
@@ -840,6 +862,9 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
             if (wasHolding) {
                 rowAdapter?.flushPendingFocusedItem()
             }
+            if (scrollState == RecyclerView.SCROLL_STATE_IDLE) {
+                syncHorizontalScrollSignal(false)
+            }
             floatingRingView?.hideRing(isOverlayRingActive)
         } else if (gainFocus || hasFocus()) {
             if (selectedPosition <= 0) {
@@ -896,6 +921,7 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
 
                     rowAdapter?.flushPendingFocusedItem()
                     if (scrollState == RecyclerView.SCROLL_STATE_IDLE) {
+                        syncHorizontalScrollSignal(false)
                         ensureChildFocusAndRing(targetPos = target, animated = false)
                         rowAdapter?.onScrollSettled()
                         floatingRingView?.onScrollSettled()
@@ -1051,6 +1077,7 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
 
                     if (event.repeatCount > 0) {
                         isHoldingHorizontalKey = true
+                        syncHorizontalScrollSignal(true)
                         collapseTransitionHelper.cancel(resetTranslations = true)
                         if (now - lastHorizontalRepeatDispatchMs < HORIZONTAL_REPEAT_INTERVAL_MS) {
                             return true
@@ -1106,6 +1133,7 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
 
                     if (event.repeatCount > 0) {
                         isHoldingHorizontalKey = true
+                        syncHorizontalScrollSignal(true)
                         collapseTransitionHelper.cancel(resetTranslations = true)
                         if (now - lastHorizontalRepeatDispatchMs < HORIZONTAL_REPEAT_INTERVAL_MS) {
                             return true
