@@ -106,6 +106,30 @@ class WatchStateMutationStoreTest {
         assertFalse(recreated.hasPendingWatchedMutations(1))
     }
 
+    @Test
+    fun `pending upsert queues cap at newest 500 entries`() = runTest {
+        val harness = harness()
+        val progressEntries = (1..550).associate { idx ->
+            "p$idx" to progress("p$idx", lastWatched = idx.toLong())
+        }
+        val watchedEntries = (1..550).map { idx ->
+            watched("w$idx", watchedAt = idx.toLong())
+        }
+
+        harness.store.queueProgressUpserts(progressEntries, 1)
+        harness.store.queueWatchedUpserts(watchedEntries, 1)
+
+        val pendingProgress = harness.store.pendingProgressUpserts(1)
+        val pendingWatched = harness.store.pendingWatchedUpserts(1)
+        assertEquals(500, pendingProgress.size)
+        assertFalse("p1" in pendingProgress)
+        assertTrue("p550" in pendingProgress)
+
+        assertEquals(500, pendingWatched.size)
+        assertTrue(pendingWatched.values.none { it.contentId == "w1" })
+        assertTrue(pendingWatched.values.any { it.contentId == "w550" })
+    }
+
     private fun harness(): Harness {
         val stores = mutableMapOf<Int, TestPreferencesStore>()
         val factory = mockk<ProfileDataStoreFactory>()

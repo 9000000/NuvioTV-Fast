@@ -86,7 +86,8 @@ class HomeCatalogPrefetcher @Inject constructor(
                     addons = addons,
                     disabledHomeCatalogKeys = disabledKeys,
                     heroCatalogKeys = heroKeys,
-                    homeLayout = layout
+                    homeLayout = layout,
+                    eagerCount = com.nuvio.tv.core.device.DeviceMemoryTier.eagerHomeCatalogCount
                 )
                 eagerCatalogs.forEach { (addon, catalog) ->
                     if (ServerCatalog.isServerAddon(addon.baseUrl)) return@forEach

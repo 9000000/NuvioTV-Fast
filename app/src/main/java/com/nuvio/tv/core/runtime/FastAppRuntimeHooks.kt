@@ -28,6 +28,7 @@ object FastAppRuntimeHooks {
     var onFeatureAppCreate: ((Application) -> Unit)? = null
 
     fun onBeforeSuperCreate(app: Application) {
+        com.nuvio.tv.core.device.DeviceMemoryTier.init(app)
         ArcDns.init(app)
         DnsFallbackHook.fallbackHostResolver = DynamicHostFallback::getFallbackHost
     }

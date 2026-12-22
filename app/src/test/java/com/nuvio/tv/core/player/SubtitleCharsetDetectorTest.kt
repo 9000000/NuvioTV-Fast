@@ -69,6 +69,13 @@ class SubtitleCharsetDetectorTest {
     }
 
     @Test
+    fun normalizeToUtf8ReturnsSameArrayForCleanUtf8() {
+        val rawBytes = "Xin chào Việt Nam! Hello world.".toByteArray(Charsets.UTF_8)
+        val normalized = SubtitleCharsetDetector.normalizeToUtf8(rawBytes, languageHint = "vie")
+        org.junit.Assert.assertSame(rawBytes, normalized)
+    }
+
+    @Test
     fun decodesArabicWindows1256WithLanguageHint() {
         val arabicText = "مرحبا بكم في نيو يورك"
         val win1256Charset = Charset.forName("windows-1256")

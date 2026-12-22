@@ -35,7 +35,11 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import com.nuvio.tv.core.auth.AuthManager
+import com.nuvio.tv.core.device.DeviceMemoryTier
 import com.nuvio.tv.core.sync.AddonSyncService
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -85,9 +89,11 @@ class AddonRepositoryImpl(
         private const val TAG = "AddonRepository"
         private const val MANIFEST_CACHE_PREFS = "addon_manifest_cache"
         private const val MANIFEST_CACHE_KEY = "manifests_v2"
+        private const val LAST_REFRESH_ATTEMPT_KEY = "last_refresh_attempt_ms"
         private const val LEGACY_MANIFEST_CACHE_KEY = "manifests"
         private const val MANIFEST_SUFFIX = "/manifest.json"
         private const val MANIFEST_CACHE_TTL_MS = 6 * 60 * 60 * 1000L 
+        private const val STARTUP_REFRESH_DELAY_MS = 6_000L
     }
 
     private val syncScope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -141,6 +147,7 @@ class AddonRepositoryImpl(
     private var lastManifestRefreshAttemptTime = 0L
     private var manifestRefreshJob: Job? = null
     private val manifestRefreshLock = Any()
+    private val manifestFetchesInFlight = ConcurrentHashMap.newKeySet<String>()
 
     private data class InstalledAddonsEmission(
         val addons: List<Addon>,
@@ -189,11 +196,21 @@ class AddonRepositoryImpl(
             if (manifestRefreshJob?.isActive == true) return
             // Re-checked under the lock: the caller tested this before we got here.
             if (!isCacheStale()) return
-            lastManifestRefreshAttemptTime = clock()
+            val attemptTime = clock()
+            lastManifestRefreshAttemptTime = attemptTime
+            persistLastRefreshAttemptTimeIfRealClock(attemptTime)
             manifestRefreshJob = syncScope.launch {
+                // Defer background sweep past startup on production IO so 20+ manifest fetches
+                // do not compete with first-frame rendering and eager Home catalogs.
+                if (dispatcher == Dispatchers.IO && loadDiskManifests == null) {
+                    delay(STARTUP_REFRESH_DELAY_MS)
+                }
+                val refreshSemaphore = Semaphore(DeviceMemoryTier.streamFetchConcurrency)
                 val refreshed = urls.map { url ->
                     async {
-                        fetchAddon(url)
+                        refreshSemaphore.withPermit {
+                            fetchAddon(url)
+                        }
                     }
                 }.awaitAll()
                 // isCacheStale() is re-evaluated every time installedAddonsFlow's combine emits -
@@ -218,6 +235,12 @@ class AddonRepositoryImpl(
         if (prefs.contains(LEGACY_MANIFEST_CACHE_KEY)) {
             prefs.edit().remove(LEGACY_MANIFEST_CACHE_KEY).apply()
         }
+        if (loadDiskManifests == null && lastManifestRefreshAttemptTime == 0L) {
+            val savedAttempt = prefs.getLong(LAST_REFRESH_ATTEMPT_KEY, 0L)
+            if (savedAttempt > 0L && clock() > MANIFEST_CACHE_TTL_MS) {
+                lastManifestRefreshAttemptTime = savedAttempt
+            }
+        }
         val json = prefs.getString(MANIFEST_CACHE_KEY, null) ?: return null
         val type = object : TypeToken<Map<String, Addon>>() {}.type
         return gson.fromJson(json, type)
@@ -234,6 +257,30 @@ class AddonRepositoryImpl(
             Log.w(TAG, "Failed to load manifest cache from disk", e)
         } finally {
             manifestCacheRevision.update { if (it < 0L) 0L else it + 1L }
+        }
+    }
+
+    private fun persistLastRefreshAttemptTimeIfRealClock(timestampMs: Long) {
+        if (loadDiskManifests != null || timestampMs <= MANIFEST_CACHE_TTL_MS) return
+        syncScope.launch {
+            runCatching {
+                context.getSharedPreferences(MANIFEST_CACHE_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putLong(LAST_REFRESH_ATTEMPT_KEY, timestampMs)
+                    .apply()
+            }
+        }
+    }
+
+    /** Deduplicated background fetch so one unreachable addon cannot stall stream/home startup. */
+    private fun warmManifestInBackground(url: String, canonical: String) {
+        if (!manifestFetchesInFlight.add(canonical)) return
+        syncScope.launch {
+            try {
+                fetchAddon(url)
+            } finally {
+                manifestFetchesInFlight.remove(canonical)
+            }
         }
     }
 
@@ -288,7 +335,37 @@ class AddonRepositoryImpl(
                     )
                 }
 
-                if (hasCacheMiss) {
+                if (hasCacheMiss && cachedReady) {
+                    // Emit cached addons + placeholders immediately and warm any missing/unreachable
+                    // manifests in the background so a single dead addon never stalls startup or
+                    // stream searches by the full 30s connect timeout.
+                    val resolvedWithPlaceholders = urls.map { url ->
+                        val canonical = canonicalizeUrl(url)
+                        val enabled = enabledByUrl[canonical] ?: true
+                        val cachedAddon = getCachedManifest(canonical)
+                        if (cachedAddon == null && enabled) {
+                            warmManifestInBackground(url, canonical)
+                        }
+                        (cachedAddon ?: placeholderAddon(canonical, userNames, enabled))
+                            .copy(enabled = enabled)
+                    }
+                    if (resolvedWithPlaceholders != cached) {
+                        emit(
+                            InstalledAddonsEmission(
+                                addons = applyDisplayNames(resolvedWithPlaceholders, userNames, enabledByUrl),
+                                markLoaded = true
+                            )
+                        )
+                    }
+                    if (isCacheStale() && urls.isNotEmpty()) {
+                        scheduleManifestRefresh(
+                            urls.filter { url ->
+                                val canonical = canonicalizeUrl(url)
+                                (enabledByUrl[canonical] ?: true) && getCachedManifest(canonical) != null
+                            }
+                        )
+                    }
+                } else if (hasCacheMiss) {
                     val fresh = coroutineScope {
                         urls.map { url ->
                             async {
@@ -299,14 +376,6 @@ class AddonRepositoryImpl(
                                         ?.copy(enabled = false)
                                         ?: placeholderAddon(canonical, userNames, enabled = false)
                                 }
-                                // On failure fall back to a placeholder rather than null. Returning
-                                // null drops the addon from the emitted list entirely, so an installed
-                                // URL whose manifest has never been fetched successfully becomes
-                                // invisible in the addon manager - and unremovable, because removal is
-                                // driven by the listed row. The disabled branch above already does this.
-                                // A placeholder carries no resources or catalogs, so it is not queried
-                                // for streams and contributes no catalog rows until a real manifest
-                                // arrives.
                                 (getCachedManifest(canonical) ?: when (val result = fetchAddon(url)) {
                                     is NetworkResult.Success -> result.data
                                     else -> placeholderAddon(canonical, userNames, enabled)

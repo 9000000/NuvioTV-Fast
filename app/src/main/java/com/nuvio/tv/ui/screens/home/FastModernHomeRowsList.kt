@@ -748,6 +748,18 @@ internal fun FastModernHomeRowsList(
     val verticalPrefetchImageLoader = context.imageLoader
     val prefetchedVerticalItems = remember { LinkedHashSet<String>(PREFETCH_DEDUP_MAX_SIZE) }
 
+    val isConstrainedDevice = remember { com.nuvio.tv.core.device.DeviceMemoryTier.isConstrained }
+    val effectiveVerticalPrefetchRows = if (isConstrainedDevice) {
+        minOf(loadingProfile.verticalPrefetchRows, 2)
+    } else {
+        loadingProfile.verticalPrefetchRows
+    }
+    val effectiveVerticalPrefetchItems = if (isConstrainedDevice) {
+        minOf(loadingProfile.verticalPrefetchItems, 6)
+    } else {
+        loadingProfile.verticalPrefetchItems
+    }
+
     LaunchedEffect(
         verticalPrefetchImageLoader,
         verticalRowListState,
@@ -763,7 +775,7 @@ internal fun FastModernHomeRowsList(
             val signature = buildVerticalImagePrefetchSignature(
                 lastVisibleRowIndex = lastVisibleRowIndex,
                 rows = rows,
-                aheadRows = loadingProfile.verticalPrefetchRows,
+                aheadRows = effectiveVerticalPrefetchRows,
                 focusedIndexProvider = { key -> focusedItemByRowMap[key] ?: 0 }
             )
             VerticalPrefetchSnapshot(
@@ -772,7 +784,9 @@ internal fun FastModernHomeRowsList(
                 isScrolling = verticalRowListState.isScrollInProgress
             )
         }
-            .distinctUntilChanged { old, new -> old.signature == new.signature }
+            .distinctUntilChanged { old, new ->
+                old.signature == new.signature && old.isScrolling == new.isScrolling
+            }
             .filter { it.lastVisibleRowIndex >= 0 }
             .collectThrottledLeadingTrailing(
                 leadingIntervalMs = 60L,
@@ -780,10 +794,11 @@ internal fun FastModernHomeRowsList(
                 shouldBypassThrottle = { !it.isScrolling }
             ) { snapshot ->
                 if (isVerticalGlideRef.get() || LeanbackArtworkLoader.isHoldScrolling) return@collectThrottledLeadingTrailing
+                if (isConstrainedDevice && snapshot.isScrolling) return@collectThrottledLeadingTrailing
                 val rows = latestCarouselRowsForImagePrefetch.value.list
                 val window = computeVerticalImagePrefetchWindow(
                     lastVisibleRowIndex = snapshot.lastVisibleRowIndex,
-                    aheadRows = loadingProfile.verticalPrefetchRows,
+                    aheadRows = effectiveVerticalPrefetchRows,
                     totalRows = rows.size
                 )
                 for (rowIdx in window) {
@@ -798,7 +813,7 @@ internal fun FastModernHomeRowsList(
                     val cardIndices = computeRowCardPrefetchIndices(
                         focusedIndex = focusedItemByRowMap[row.key] ?: 0,
                         itemCount = items.size,
-                        prefetchCount = loadingProfile.verticalPrefetchItems
+                        prefetchCount = effectiveVerticalPrefetchItems
                     )
                     for (itemIdx in cardIndices) {
                         val item = items[itemIdx]

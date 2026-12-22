@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import com.nuvio.tv.core.util.lruCacheMap
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -39,8 +40,9 @@ class StaleWhileRevalidateCacheStrategy(
         private const val TAG = "NuvioSWR"
         private const val REVALIDATION_COOLDOWN_MS = 10L * 60 * 1000 // 10 min
         private const val REVALIDATION_MAX_REQUESTS = 8
+        private const val REVALIDATED_AT_MAX_ENTRIES = 512
         private val revalidatingUrls = ConcurrentHashMap.newKeySet<String>()
-        private val revalidatedAt = ConcurrentHashMap<String, Long>()
+        private val revalidatedAt = lruCacheMap<String, Long>(REVALIDATED_AT_MAX_ENTRIES)
     }
 
     private val revalidationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -155,8 +157,7 @@ class StaleWhileRevalidateCacheStrategy(
 
     private fun evictFromDiskCache(url: String) {
         try {
-            val diskCache = imageLoaderProvider().diskCache ?: return
-            diskCache.openSnapshot(url)?.use { diskCache.remove(url) }
+            imageLoaderProvider().diskCache?.remove(url)
         } catch (_: Exception) { }
     }
 

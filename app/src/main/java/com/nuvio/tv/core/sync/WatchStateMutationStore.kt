@@ -32,6 +32,12 @@ class WatchStateMutationStore @Inject constructor(
 ) {
     companion object {
         private const val FEATURE = "watch_state_pending_mutations"
+
+        /**
+         * Cap pending outbound mutations so offline/unauthenticated profiles do not
+         * grow the DataStore set unboundedly over the lifetime of the install.
+         */
+        private const val MAX_PENDING_UPSERTS = 500
     }
 
     private val gson = Gson()
@@ -53,7 +59,7 @@ class WatchStateMutationStore @Inject constructor(
             entries.forEach { (key, progress) ->
                 pending[key] = progress
             }
-            preferences[progressUpsertsKey] = pending.map { (key, progress) ->
+            preferences[progressUpsertsKey] = pending.capNewest(WatchProgress::lastWatched).map { (key, progress) ->
                 gson.toJson(PendingProgressUpsert(key, progress))
             }.toSet()
             preferences[progressDeletesKey] = preferences[progressDeletesKey].orEmpty() - entries.keys
@@ -65,7 +71,7 @@ class WatchStateMutationStore @Inject constructor(
         if (normalized.isEmpty()) return
         store(profileId).edit { preferences ->
             val pending = parseProgressUpserts(preferences[progressUpsertsKey]) - normalized
-            preferences[progressUpsertsKey] = pending.map { (key, progress) ->
+            preferences[progressUpsertsKey] = pending.capNewest(WatchProgress::lastWatched).map { (key, progress) ->
                 gson.toJson(PendingProgressUpsert(key, progress))
             }.toSet()
             preferences[progressDeletesKey] = preferences[progressDeletesKey].orEmpty() + normalized
@@ -91,7 +97,7 @@ class WatchStateMutationStore @Inject constructor(
             entries.forEach { (key, progress) ->
                 if (pending[key] == progress) pending.remove(key)
             }
-            preferences[progressUpsertsKey] = pending.map { (key, progress) ->
+            preferences[progressUpsertsKey] = pending.capNewest(WatchProgress::lastWatched).map { (key, progress) ->
                 gson.toJson(PendingProgressUpsert(key, progress))
             }.toSet()
         }
@@ -112,7 +118,7 @@ class WatchStateMutationStore @Inject constructor(
             items.forEach { item ->
                 pending[item.mutationKey()] = item
             }
-            preferences[watchedUpsertsKey] = pending.map { (key, item) ->
+            preferences[watchedUpsertsKey] = pending.capNewest(WatchedItem::watchedAt).map { (key, item) ->
                 gson.toJson(PendingWatchedUpsert(key, item))
             }.toSet()
             val upsertKeys = items.mapTo(mutableSetOf(), WatchedItem::mutationKey)
@@ -128,7 +134,7 @@ class WatchStateMutationStore @Inject constructor(
         if (normalized.isEmpty()) return
         store(profileId).edit { preferences ->
             val pending = parseWatchedUpserts(preferences[watchedUpsertsKey]) - normalized
-            preferences[watchedUpsertsKey] = pending.map { (key, item) ->
+            preferences[watchedUpsertsKey] = pending.capNewest(WatchedItem::watchedAt).map { (key, item) ->
                 gson.toJson(PendingWatchedUpsert(key, item))
             }.toSet()
             preferences[watchedDeletesKey] = (parseWatchedDeletes(preferences[watchedDeletesKey]) + normalized)
@@ -154,7 +160,7 @@ class WatchStateMutationStore @Inject constructor(
                 val key = item.mutationKey()
                 if (pending[key] == item) pending.remove(key)
             }
-            preferences[watchedUpsertsKey] = pending.map { (key, item) ->
+            preferences[watchedUpsertsKey] = pending.capNewest(WatchedItem::watchedAt).map { (key, item) ->
                 gson.toJson(PendingWatchedUpsert(key, item))
             }.toSet()
         }
@@ -184,6 +190,12 @@ class WatchStateMutationStore @Inject constructor(
         return !preferences[watchedUpsertsKey].isNullOrEmpty() ||
             !preferences[watchedDeletesKey].isNullOrEmpty()
     }
+
+    private fun <K, V> Map<K, V>.capNewest(timestamp: (V) -> Long): Map<K, V> =
+        if (size <= MAX_PENDING_UPSERTS) this
+        else entries.sortedByDescending { timestamp(it.value) }
+            .take(MAX_PENDING_UPSERTS)
+            .associate { it.key to it.value }
 
     private fun parseProgressUpserts(raw: Set<String>?): Map<String, WatchProgress> {
         return raw.orEmpty().mapNotNull { json ->

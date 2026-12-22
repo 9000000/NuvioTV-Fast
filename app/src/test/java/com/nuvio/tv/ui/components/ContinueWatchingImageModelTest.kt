@@ -258,4 +258,14 @@ class ContinueWatchingImageModelTest {
             )
         )
     }
+
+    @Test
+    fun `broken image url expires after ttl so transient failures retry`() {
+        val set = ExpiringUrlSet(ttlMs = 30L)
+        assertTrue(set.add("https://img.example/poster.jpg"))
+        assertTrue("https://img.example/poster.jpg" in set)
+        Thread.sleep(45L)
+        assertFalse("https://img.example/poster.jpg" in set)
+        assertEquals(0, set.size)
+    }
 }

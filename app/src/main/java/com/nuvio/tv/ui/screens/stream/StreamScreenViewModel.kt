@@ -890,6 +890,9 @@ class StreamScreenViewModel @Inject constructor(
                 }
             }
 
+            var lastUiEmitAtMs = 0L
+            var pendingCoalesceJob: Job? = null
+
             val streamLoadInner = launch {
                 streamRepository.getStreamsFromAllAddons(
                     type = contentType,
@@ -903,7 +906,23 @@ class StreamScreenViewModel @Inject constructor(
                     when (result) {
                         is NetworkResult.Success -> {
                             lastSuccessData = result.data
-                            applySuccess(result.data, isAllLoaded = false)
+                            val nowMs = android.os.SystemClock.uptimeMillis()
+                            val emitImmediately = lastUiEmitAtMs == 0L ||
+                                directFlowActive ||
+                                timeoutElapsed ||
+                                nowMs - lastUiEmitAtMs >= 160L
+                            if (emitImmediately) {
+                                pendingCoalesceJob?.cancel()
+                                pendingCoalesceJob = null
+                                lastUiEmitAtMs = nowMs
+                                applySuccess(result.data, isAllLoaded = false)
+                            } else if (pendingCoalesceJob?.isActive != true) {
+                                pendingCoalesceJob = launch {
+                                    delay(160L)
+                                    lastUiEmitAtMs = android.os.SystemClock.uptimeMillis()
+                                    lastSuccessData?.let { applySuccess(it, isAllLoaded = false) }
+                                }
+                            }
                             launchDirectDebridPreparationIfNeeded(result.data)
 
                             if (autoSelectTriggered || resolvedAutoPlayTarget || autoPlayHandledForSession) {
@@ -998,10 +1017,14 @@ class StreamScreenViewModel @Inject constructor(
                         }
                     }
                 }
-                // All addons finished — run auto-select if not yet triggered
+                // All addons finished — flush any coalesced intermediate update and run auto-select
+                pendingCoalesceJob?.cancel()
+                pendingCoalesceJob = null
                 if (!autoSelectTriggered) {
                     autoSelectTriggered = true
                     lastSuccessData?.let { applySuccess(it, isAllLoaded = true) }
+                } else {
+                    lastSuccessData?.let { applySuccess(it, isAllLoaded = false) }
                 }
                 markRemainingSourceChipsAsError()
                 if (directAutoPlayFlowEnabledForSession && !resolvedAutoPlayTarget) {

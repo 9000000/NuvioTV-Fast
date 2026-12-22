@@ -313,19 +313,19 @@ open class MainActivity : ComponentActivity() {
     lateinit var memberAccessRepository: MemberAccessRepository
 
     @Inject
-    lateinit var libraryRepository: com.nuvio.tv.domain.repository.LibraryRepository
+    lateinit var libraryRepository: dagger.Lazy<com.nuvio.tv.domain.repository.LibraryRepository>
 
     @Inject
     lateinit var addonRepository: AddonRepository
 
     @Inject
-    lateinit var trackingProgressRefreshCoordinator: TrackingProgressRefreshCoordinator
+    lateinit var trackingProgressRefreshCoordinator: dagger.Lazy<TrackingProgressRefreshCoordinator>
 
     @Inject
-    lateinit var startupSyncService: StartupSyncService
+    lateinit var startupSyncService: dagger.Lazy<StartupSyncService>
 
     @Inject
-    lateinit var profileSyncService: ProfileSyncService
+    lateinit var profileSyncService: dagger.Lazy<ProfileSyncService>
 
     @Inject
     lateinit var profileManager: ProfileManager
@@ -334,7 +334,7 @@ open class MainActivity : ComponentActivity() {
     lateinit var authManager: AuthManager
 
     @Inject
-    lateinit var deviceSessionRegistration: DeviceSessionRegistration
+    lateinit var deviceSessionRegistration: dagger.Lazy<DeviceSessionRegistration>
 
     @Inject
     lateinit var authSessionNoticeDataStore: AuthSessionNoticeDataStore
@@ -343,7 +343,7 @@ open class MainActivity : ComponentActivity() {
     lateinit var appOnboardingDataStore: AppOnboardingDataStore
 
     @Inject
-    lateinit var avatarRepository: AvatarRepository
+    lateinit var avatarRepository: dagger.Lazy<AvatarRepository>
 
     @Inject
     lateinit var profileBackgroundRepository: com.nuvio.tv.data.remote.supabase.ProfileBackgroundRepository
@@ -358,13 +358,13 @@ open class MainActivity : ComponentActivity() {
     lateinit var externalPlaybackTracker: com.nuvio.tv.core.player.ExternalPlaybackTracker
 
     @Inject
-    lateinit var deepLinkHandler: DeepLinkHandler
+    lateinit var deepLinkHandler: dagger.Lazy<DeepLinkHandler>
 
     @Inject
     lateinit var trackingAddonConsentController: TrackingAddonConsentController
 
     @Inject
-    lateinit var partyRepository: PartyRepository
+    lateinit var partyRepository: dagger.Lazy<PartyRepository>
 
     /*
      * Held in the activity, not in the player screen: the rewatch question has to survive navigation,
@@ -389,6 +389,8 @@ open class MainActivity : ComponentActivity() {
 
     /** True until the first onResume after onCreate completes. */
     private var isFirstResumeAfterCreate = false
+    @Volatile
+    private var periodicPullsActive = false
     private var launchAnimation: LaunchAnimationState? = null
 
     @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -511,7 +513,7 @@ open class MainActivity : ComponentActivity() {
             }
 
             if (postStartupReady) {
-                PartyEffects(partyRepository)
+                PartyEffects(partyRepository.get())
             }
 
             LaunchedEffect(hasSeenAuthQrOnFirstLaunch, authState) {
@@ -531,7 +533,9 @@ open class MainActivity : ComponentActivity() {
 
             LaunchedEffect(authState, profiles) {
                 if (authState is AuthState.FullAccount) {
-                    profileSyncService.pullProfileLockStates()
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        profileSyncService.get().pullProfileLockStates()
+                    }
                         .onSuccess { profilePinStates = it }
                         .onFailure { profilePinStates = emptyMap() }
                 } else {
@@ -554,7 +558,9 @@ open class MainActivity : ComponentActivity() {
             LaunchedEffect(shouldAutoSelectProfile) {
                 if (shouldAutoSelectProfile) {
                     if (authManager.authState.value is AuthState.FullAccount) {
-                        startupSyncService.requestSyncNow()
+                        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                            startupSyncService.get().requestSyncNow()
+                        }
                     }
                     // Preload profile background catalog so the splash can show it
                     activeProfile?.profileBackgroundId?.let {
@@ -572,14 +578,16 @@ open class MainActivity : ComponentActivity() {
                 if (!postStartupReady) return@LaunchedEffect
                 avatarCatalog = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     runCatching {
-                        avatarRepository.getAvatarCatalog(hasProfileAvatarAccess)
+                        avatarRepository.get().getAvatarCatalog(hasProfileAvatarAccess)
                     }.getOrDefault(emptyList())
                 }
             }
 
             val activeProfileAvatarImageUrl = remember(activeProfile, avatarCatalog) {
                 activeProfile?.avatarUrl?.takeIf { it.isNotBlank() }
-                    ?: activeProfile?.avatarId?.let { avatarRepository.getAvatarImageUrl(it, avatarCatalog) }
+                    ?: activeProfile?.avatarId?.takeIf { avatarCatalog.isNotEmpty() }?.let {
+                        avatarRepository.get().getAvatarImageUrl(it, avatarCatalog)
+                    }
             }
 
             val mainUiPrefsFlow = remember(
@@ -839,7 +847,7 @@ open class MainActivity : ComponentActivity() {
                     layoutPreferenceDataStore.showLibraryBadge
                         .distinctUntilChanged()
                         .flatMapLatest { showLibraryBadge ->
-                            if (showLibraryBadge) libraryRepository.membershipLookup else flowOf(noLibraryMembership)
+                            if (showLibraryBadge) libraryRepository.get().membershipLookup else flowOf(noLibraryMembership)
                         }
                 }.collectAsState(initial = com.nuvio.tv.core.tracking.LibraryMembershipLookup { _, _ -> false })
                 CompositionLocalProvider(
@@ -906,7 +914,9 @@ open class MainActivity : ComponentActivity() {
                                         val maxAttempts = 3
                                         var synced = false
                                         for (attempt in 0 until maxAttempts) {
-                                            val result = profileSyncService.pullFromRemote()
+                                            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                profileSyncService.get().pullFromRemote()
+                                            }
                                             if (result.isSuccess) {
                                                 synced = true
                                                 break
@@ -927,7 +937,9 @@ open class MainActivity : ComponentActivity() {
                                     onboardingProfileSyncInProgress = false
                                 }
                                 if (authManager.authState.value is AuthState.FullAccount) {
-                                    startupSyncService.requestSyncNow()
+                                    lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                        startupSyncService.get().requestSyncNow()
+                                    }
                                 }
                             }
                         )
@@ -960,7 +972,9 @@ open class MainActivity : ComponentActivity() {
                             onProfileSelected = {
                                 hasSelectedProfileThisSession = true
                                 if (authManager.authState.value is AuthState.FullAccount) {
-                                    startupSyncService.requestSyncNow()
+                                    lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                        startupSyncService.get().requestSyncNow()
+                                    }
                                 }
                             }
                         )
@@ -983,7 +997,7 @@ open class MainActivity : ComponentActivity() {
                         val deepLink = DeepLinkParser.parse(url)
                         if (deepLink is AppDeepLink.AddonInstall && (needsEssentialAddonSetup || !layoutChosen)) {
                             Toast.makeText(context, context.getString(R.string.addon_installing), Toast.LENGTH_SHORT).show()
-                            val installResult = deepLinkHandler.installAddon(deepLink.manifestUrl)
+                            val installResult = deepLinkHandler.get().installAddon(deepLink.manifestUrl)
                             if (pendingDeepLinkUrl.value == url) {
                                 pendingDeepLinkUrl.value = null
                             }
@@ -1071,7 +1085,9 @@ open class MainActivity : ComponentActivity() {
                             val leftPlayer = previousRoute == Screen.Player.route
                             val returnedHome = previousRoute != null && route == Screen.Home.route
                             if (leftPlayer || returnedHome) {
-                                startupSyncService.requestNavigationSync()
+                                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    startupSyncService.get().requestNavigationSync()
+                                }
                             }
                             previousRoute = route
                         }
@@ -1231,7 +1247,7 @@ open class MainActivity : ComponentActivity() {
                                     launchSingleTop = true
                                 }
                                 Toast.makeText(context, context.getString(R.string.addon_installing), Toast.LENGTH_SHORT).show()
-                                val installResult = deepLinkHandler.installAddon(deepLink.manifestUrl)
+                                val installResult = deepLinkHandler.get().installAddon(deepLink.manifestUrl)
                                 if (pendingDeepLinkUrl.value == url) {
                                     pendingDeepLinkUrl.value = null
                                 }
@@ -1618,12 +1634,22 @@ open class MainActivity : ComponentActivity() {
         launchAnimation?.windowEntered?.complete(Unit)
     }
 
-    private fun runForegroundResumeSync() {
+    private fun runForegroundResumeSync(firstResume: Boolean = false) {
         (application as? NuvioApplication)?.startDeferredServices()
         memberAccessRepository.refreshIfStale()
-        startupSyncService.requestForegroundSync()
-        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
-            deviceSessionRegistration.requestForegroundRegistration()
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            startupSyncService.get().requestForegroundSync()
+            if (!periodicPullsActive) {
+                periodicPullsActive = true
+                startupSyncService.get().startPeriodicSurfacePulls()
+            }
+            deviceSessionRegistration.get().requestForegroundRegistration()
+            val refreshIntent = if (firstResume) {
+                TrackingRefreshIntent.INVALIDATED
+            } else {
+                TrackingRefreshIntent.AUTOMATIC
+            }
+            trackingProgressRefreshCoordinator.get().refreshConnected(refreshIntent)
         }
     }
 
@@ -1637,7 +1663,7 @@ open class MainActivity : ComponentActivity() {
             val syncDispatched = java.util.concurrent.atomic.AtomicBoolean(false)
             val dispatchOnce = {
                 if (syncDispatched.compareAndSet(false, true)) {
-                    runForegroundResumeSync()
+                    runForegroundResumeSync(firstResume = true)
                 }
             }
             fullyDrawnReporter.addOnReportDrawnListener { dispatchOnce() }
@@ -1646,15 +1672,7 @@ open class MainActivity : ComponentActivity() {
                 dispatchOnce()
             }
         } else {
-            runForegroundResumeSync()
-        }
-        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
-            val refreshIntent = if (firstResume) {
-                TrackingRefreshIntent.INVALIDATED
-            } else {
-                TrackingRefreshIntent.AUTOMATIC
-            }
-            trackingProgressRefreshCoordinator.refreshConnected(refreshIntent)
+            runForegroundResumeSync(firstResume = false)
         }
     }
 
@@ -1725,13 +1743,21 @@ open class MainActivity : ComponentActivity() {
         // tracked; onActivityResult keeps it for a completion or dismisses it otherwise.
         externalPlaybackTracker.raiseAutoNextOverlayOnReturn()
         super.onStart()
-        startupSyncService.startPeriodicSurfacePulls()
+        if (!isFirstResumeAfterCreate) {
+            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                periodicPullsActive = true
+                startupSyncService.get().startPeriodicSurfacePulls()
+            }
+        }
     }
 
     override fun onStop() {
         externalPlaybackTracker.onExternalPlayerCoveredApp()
         super.onStop()
-        startupSyncService.stopPeriodicSurfacePulls()
+        if (periodicPullsActive) {
+            periodicPullsActive = false
+            startupSyncService.get().stopPeriodicSurfacePulls()
+        }
     }
 
     override fun onDestroy() {

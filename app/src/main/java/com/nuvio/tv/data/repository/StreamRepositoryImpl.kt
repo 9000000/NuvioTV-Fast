@@ -3,6 +3,7 @@ package com.nuvio.tv.data.repository
 import android.content.Context
 import android.util.Log
 import com.nuvio.tv.R
+import com.nuvio.tv.core.device.DeviceMemoryTier
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.core.network.safeApiCall
 import com.nuvio.tv.core.debrid.DebridStreamPresentation
@@ -55,6 +56,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.net.URLEncoder
@@ -80,6 +83,7 @@ class StreamRepositoryImpl @Inject constructor(
 ) : StreamRepository {
     private val streamSearchSessions = StreamSearchSessionCache()
     private val localPluginSearchPaused = MutableStateFlow(false)
+    private val debridAvailabilitySemaphore = Semaphore(4)
 
     override fun setLocalPluginSearchPaused(paused: Boolean) {
         localPluginSearchPaused.value = paused
@@ -360,8 +364,9 @@ class StreamRepositoryImpl @Inject constructor(
         }
         val checkingResult = localDebridAvailabilityService.markChecking(listOf(group)).firstOrNull() ?: group
         resultChannel.send(StreamChannelEvent.Group(checkingResult))
-        val checkedResult = localDebridAvailabilityService.annotateCachedAvailability(listOf(checkingResult)).firstOrNull()
-            ?: checkingResult
+        val checkedResult = debridAvailabilitySemaphore.withPermit {
+            localDebridAvailabilityService.annotateCachedAvailability(listOf(checkingResult)).firstOrNull()
+        } ?: checkingResult
         if (checkedResult != checkingResult) {
             resultChannel.send(StreamChannelEvent.Group(checkedResult))
         }
@@ -453,11 +458,15 @@ class StreamRepositoryImpl @Inject constructor(
                     }
                 }
 
-                // Launch addon jobs (each runs its own debrid cache check concurrently to avoid head-of-line blocking)
+                // Launch addon jobs, bounded by DeviceMemoryTier.streamFetchConcurrency so a large
+                // addon list doesn't hold 20+ response bodies and parsed DTO lists in memory at once.
+                val addonFetchSemaphore = Semaphore(DeviceMemoryTier.streamFetchConcurrency)
                 streamAddons.forEach { addon ->
                     launch {
                         try {
-                            val streamsResult = getStreamsFromAddon(addon, type, videoId)
+                            val streamsResult = addonFetchSemaphore.withPermit {
+                                getStreamsFromAddon(addon, type, videoId)
+                            }
                             when (streamsResult) {
                                 is NetworkResult.Success -> {
                                     if (streamsResult.data.isNotEmpty()) {
@@ -477,7 +486,9 @@ class StreamRepositoryImpl @Inject constructor(
                                         // the addon actually declares meta support for this id/type.
                                         val metaId = extractMetaId(videoId)
                                         val inlineStreams = if (addon.supportsResource("meta", type, metaId)) {
-                                            fetchInlineStreamsFromMeta(addon, type, videoId, metaId)
+                                            addonFetchSemaphore.withPermit {
+                                                fetchInlineStreamsFromMeta(addon, type, videoId, metaId)
+                                            }
                                         } else {
                                             emptyList()
                                         }

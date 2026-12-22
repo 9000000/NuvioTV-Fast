@@ -75,6 +75,7 @@ class TrailerPlayerPool @Inject constructor(
         private const val LOW_RAM_TRAILER_BUFFER_MB = 48
         private const val TRAILER_BUFFER_MB = 100
         private const val HANDOFF_TIMEOUT_MS = 5_000L
+        private const val CONSTRAINED_IDLE_RELEASE_MS = 10_000L
     }
 
     private var _player: ExoPlayer? = null
@@ -84,6 +85,7 @@ class TrailerPlayerPool @Inject constructor(
     private var ownerBounds: Rect? = null
     private var pendingHandoff: TrailerHandoff? = null
     private var handoffTimeoutJob: Job? = null
+    private var idleReleaseJob: Job? = null
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val yielded = AtomicBoolean(false)
     private val released = AtomicBoolean(false)
@@ -161,6 +163,8 @@ class TrailerPlayerPool @Inject constructor(
      */
     fun acquire(): ExoPlayer? {
         if (released.get()) return null
+        idleReleaseJob?.cancel()
+        idleReleaseJob = null
         if (yielded.get()) {
             // Reclaim was not called yet but someone wants the player — rebuild.
             reclaim()
@@ -216,6 +220,26 @@ class TrailerPlayerPool @Inject constructor(
             }
         }
         _isTrailerPlaying.value = false
+        scheduleIdleReleaseIfConstrained()
+    }
+
+    private fun scheduleIdleReleaseIfConstrained() {
+        if (!com.nuvio.tv.core.device.DeviceMemoryTier.isConstrained) return
+        if (_player == null) return
+        idleReleaseJob?.cancel()
+        idleReleaseJob = mainScope.launch {
+            delay(CONSTRAINED_IDLE_RELEASE_MS)
+            if (owner == null && pendingHandoff == null && !_isTrailerPlaying.value) {
+                _player?.let { player ->
+                    Log.d(TAG, "Releasing idle trailer ExoPlayer on constrained device to reclaim native heap")
+                    runCatching { player.stop() }
+                    runCatching { player.clearMediaItems() }
+                    runCatching { player.release() }
+                }
+                _player = null
+                appliedMaxHeight = null
+            }
+        }
     }
 
     fun stopIfOwner(token: Any) {
@@ -226,6 +250,8 @@ class TrailerPlayerPool @Inject constructor(
     fun isOwnerOrFree(token: Any): Boolean = owner == null || owner === token
 
     fun onMediaLoaded(token: Any, videoUrl: String) {
+        idleReleaseJob?.cancel()
+        idleReleaseJob = null
         owner = token
         loadedVideoUrl = videoUrl
         ownerLetterboxZoom = null
@@ -313,6 +339,8 @@ class TrailerPlayerPool @Inject constructor(
     fun yield() {
         if (yielded.compareAndSet(false, true)) {
             Log.d(TAG, "Yielding trailer player for detail playback")
+            idleReleaseJob?.cancel()
+            idleReleaseJob = null
             _isTrailerPlaying.value = false
             clearHandoff()
             owner = null
@@ -342,6 +370,8 @@ class TrailerPlayerPool @Inject constructor(
      */
     fun release() {
         if (released.compareAndSet(false, true)) {
+            idleReleaseJob?.cancel()
+            idleReleaseJob = null
             _isTrailerPlaying.value = false
             _player?.let { player ->
                 runCatching { player.stop() }

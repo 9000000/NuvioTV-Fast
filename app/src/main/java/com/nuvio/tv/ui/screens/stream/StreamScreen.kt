@@ -1510,7 +1510,8 @@ private fun StreamCard(
     val streamName = remember(stream, unknownStreamLabel) { stream.getDisplayNameOrNull() ?: unknownStreamLabel }
     val streamDescription = remember(stream) { stream.getDisplayDescription() }
     val hasBadges = stream.badges.isNotEmpty() || (showFileSizeBadges && stream.behaviorHints?.videoSize != null) || reserveBadgeSpace
-    val cardShape = RoundedCornerShape(NuvioTheme.radii.md)
+    val cardRadius = NuvioTheme.radii.md
+    val cardShape = remember(cardRadius) { RoundedCornerShape(cardRadius) }
 
     var isFocused by remember { mutableStateOf(false) }
 

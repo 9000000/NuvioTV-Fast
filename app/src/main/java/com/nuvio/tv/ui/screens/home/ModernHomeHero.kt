@@ -366,16 +366,22 @@ internal fun ModernHeroMediaLayer(
     } else {
         displayedBackdropRef[0]
     }
+    val effectiveWidthPx = remember(requestWidthPx) {
+        if (com.nuvio.tv.core.device.DeviceMemoryTier.isConstrained) minOf(requestWidthPx, 1280) else requestWidthPx
+    }
+    val effectiveHeightPx = remember(requestHeightPx) {
+        if (com.nuvio.tv.core.device.DeviceMemoryTier.isConstrained) minOf(requestHeightPx, 720) else requestHeightPx
+    }
     val imageModel = remember(
         localContext,
         displayedBackdrop,
-        requestWidthPx,
-        requestHeightPx
+        effectiveWidthPx,
+        effectiveHeightPx
     ) {
         displayedBackdrop?.let { rawUrl ->
             ImageRequest.Builder(localContext)
                 .data(rawUrl)
-                .size(width = requestWidthPx, height = requestHeightPx)
+                .size(width = effectiveWidthPx, height = effectiveHeightPx)
                 .build()
         }
     }
