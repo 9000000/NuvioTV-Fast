@@ -45,7 +45,7 @@ import kotlinx.coroutines.withContext
 import java.util.LinkedHashMap
 import kotlin.math.max
 
-private const val CLASSIC_FOCUS_GRADIENT_DEBOUNCE_MS = 1_000L
+private const val CLASSIC_FOCUS_GRADIENT_DEBOUNCE_MS = 140L
 private const val CLASSIC_FOCUS_GRADIENT_CACHE_RETRY_MS = 360L
 private const val CLASSIC_FOCUS_GRADIENT_COLOR_CACHE_SIZE = 256
 
@@ -60,6 +60,7 @@ internal fun ClassicFocusGradientBackdrop(
     enabled: Boolean,
     visibleProvider: () -> Boolean = { true },
     updatesPausedProvider: () -> Boolean = { false },
+    debounceMs: Long = CLASSIC_FOCUS_GRADIENT_DEBOUNCE_MS,
     modifier: Modifier = Modifier
 ) {
     if (!enabled) return
@@ -80,7 +81,7 @@ internal fun ClassicFocusGradientBackdrop(
         label = "classicFocusGradientCrossfade"
     )
 
-    LaunchedEffect(context, fallbackColor) {
+    LaunchedEffect(context, fallbackColor, debounceMs) {
         androidx.compose.runtime.snapshotFlow {
             Triple(artworkProvider(), visibleProvider(), updatesPausedProvider())
         }.collectLatest { (artwork, visible, updatesPaused) ->
@@ -100,7 +101,7 @@ internal fun ClassicFocusGradientBackdrop(
                 return@collectLatest
             }
 
-            delay(CLASSIC_FOCUS_GRADIENT_DEBOUNCE_MS)
+            delay(debounceMs)
 
             val color = colorCache[artwork] ?: run {
                 var resolved = resolveArtworkColor(context, artwork, fallbackColor)
