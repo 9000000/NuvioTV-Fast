@@ -238,6 +238,7 @@ fun ModernHomeContent(
     val heroFocusSettleDelayMs = remember { mutableLongStateOf(MODERN_HERO_FOCUS_DEBOUNCE_MS) }
     val isFastScrolling = remember { mutableStateOf(false) }
     val isRapidHorizontalNav = remember { mutableStateOf(false) }
+    val settledHeroItemKey = remember { mutableStateOf<String?>(null) }
     val focusedCatalogSelection = remember { mutableStateOf<FocusedCatalogSelection?>(null) }
     var lastRequestedTrailerFocusKey by remember { mutableStateOf<String?>(null) }
     val expandedCatalogFocusKey = remember { mutableStateOf<String?>(null) }
@@ -633,6 +634,19 @@ fun ModernHomeContent(
             }
         }
 
+        val currentHeroFocusKey = activeHeroItemKeyState.value
+        LaunchedEffect(currentHeroFocusKey) {
+            if (currentHeroFocusKey == null) return@LaunchedEffect
+            if (settledHeroItemKey.value == null) {
+                // First poster on cold start shows immediately without a 1s blank delay.
+                settledHeroItemKey.value = currentHeroFocusKey
+                return@LaunchedEffect
+            }
+            if (currentHeroFocusKey == settledHeroItemKey.value) return@LaunchedEffect
+            delay(MODERN_HERO_FOCUS_SETTLE_DELAY_MS)
+            settledHeroItemKey.value = currentHeroFocusKey
+        }
+
         latestActiveRowHolder.value = activeRow
     }
 
@@ -937,7 +951,11 @@ fun ModernHomeContent(
                 {
                     val currentLive = latestLiveHeroSceneState.value.value
                     val isScrolling = latestVerticalRowListState.isScrollInProgress
-                    val isRapidNav = isRapidHorizontalNav.value
+                    val isSettling = isHeroFocusSettling(
+                        activeKey = activeHeroItemKeyState.value,
+                        settledKey = settledHeroItemKey.value
+                    )
+                    val isRapidNav = isRapidHorizontalNav.value || isSettling
                     stableHeroRef[0] = nextStableHeroSceneState(
                         currentLive = currentLive,
                         stable = stableHeroRef[0],
@@ -1106,12 +1124,11 @@ fun ModernHomeContent(
             HeroTitleBlock(
                 previewProvider = {
                     val state = heroSceneStateLambda()
-                    if (isRapidHorizontalNav.value || state.enrichmentActive) null
+                    if (state.enrichmentActive) null
                     else state.preview
                 },
                 enrichmentActive = {
-                    if (isRapidHorizontalNav.value) false
-                    else heroSceneStateLambda().enrichmentActive
+                    heroSceneStateLambda().enrichmentActive
                 },
                 portraitMode = !useLandscapePosters,
                 showImdbRatings = uiState.homeImdbRatingsVisibility.showRatings,

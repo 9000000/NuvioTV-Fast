@@ -45,7 +45,7 @@ import kotlinx.coroutines.withContext
 import java.util.LinkedHashMap
 import kotlin.math.max
 
-private const val CLASSIC_FOCUS_GRADIENT_DEBOUNCE_MS = 140L
+private const val CLASSIC_FOCUS_GRADIENT_DEBOUNCE_MS = 1_000L
 private const val CLASSIC_FOCUS_GRADIENT_CACHE_RETRY_MS = 360L
 private const val CLASSIC_FOCUS_GRADIENT_COLOR_CACHE_SIZE = 256
 

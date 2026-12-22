@@ -32,6 +32,7 @@ internal const val MODERN_HERO_TEXT_WIDTH_FRACTION = 0.42f
 internal const val MODERN_HERO_MEDIA_WIDTH_FRACTION = 0.72f
 internal const val MODERN_TRAILER_OVERSCAN_ZOOM = 1.35f
 internal const val MODERN_HERO_FOCUS_DEBOUNCE_MS = 450L
+internal const val MODERN_HERO_FOCUS_SETTLE_DELAY_MS = 1_000L
 internal val MODERN_ROW_HEADER_FOCUS_INSET = 40.dp
 internal val MODERN_ROW_TITLE_BOTTOM_SPACING = 4.dp
 internal val MODERN_ROW_CARD_VERTICAL_PADDING = 6.dp
@@ -231,6 +232,15 @@ internal data class ModernHeroSceneState(
 
 private fun ModernHeroSceneState.hasPreview(): Boolean =
     previewFinal || preview?.title?.isNotBlank() == true
+
+/**
+ * Returns true synchronously on frame 0 whenever focus moves to a different poster than
+ * [settledKey], freezing the displayed Hero backdrop and title/description until the user
+ * pauses for [MODERN_HERO_FOCUS_SETTLE_DELAY_MS]. Returns false on initial cold-start load
+ * ([settledKey] == null) or when returning to the already-displayed poster.
+ */
+internal fun isHeroFocusSettling(activeKey: String?, settledKey: String?): Boolean =
+    settledKey != null && activeKey != null && activeKey != settledKey
 
 internal fun nextStableHeroSceneState(
     currentLive: ModernHeroSceneState,

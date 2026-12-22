@@ -80,6 +80,7 @@ import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.snapshotFlow
 
 private const val AUTO_ADVANCE_INTERVAL_MS = 10000L
+private const val HERO_CAROUSEL_SETTLE_DELAY_MS = 1_000L
 private val YEAR_REGEX = Regex("""\b\d{4}\b""")
 
 internal fun resolveHeroActiveIndex(activeIndex: Int, itemCount: Int): Int {
@@ -118,6 +119,7 @@ fun HeroCarousel(
     val currentOnActiveItemChanged by rememberUpdatedState(onActiveItemChanged)
     var activeIndex by remember { mutableIntStateOf(resolveHeroActiveIndex(initialActiveIndex, items.size)) }
     val safeActiveIndex = resolveHeroActiveIndex(activeIndex, items.size)
+    var displayedIndex by remember { mutableIntStateOf(safeActiveIndex) }
     var isFocused by remember { mutableStateOf(false) }
     // Slide whose description is still on its first scroll pass, or -1.
     var descriptionScrollHoldIndex by remember { mutableIntStateOf(-1) }
@@ -131,13 +133,28 @@ fun HeroCarousel(
         }
     }
 
+    LaunchedEffect(safeActiveIndex, items.size) {
+        val target = resolveHeroActiveIndex(safeActiveIndex, items.size)
+        if (target < 0) {
+            displayedIndex = -1
+            return@LaunchedEffect
+        }
+        if (displayedIndex !in items.indices) {
+            displayedIndex = target
+            return@LaunchedEffect
+        }
+        if (displayedIndex == target) return@LaunchedEffect
+        delay(HERO_CAROUSEL_SETTLE_DELAY_MS)
+        displayedIndex = target
+    }
+
     LaunchedEffect(safeActiveIndex, isFocused) {
         if (!isFocused) return@LaunchedEffect
         items.getOrNull(safeActiveIndex)?.let { currentOnItemFocus(it) }
     }
 
-    LaunchedEffect(safeActiveIndex, items) {
-        items.getOrNull(safeActiveIndex)?.let { currentOnActiveItemChanged(it) }
+    LaunchedEffect(displayedIndex, items) {
+        items.getOrNull(displayedIndex)?.let { currentOnActiveItemChanged(it) }
     }
 
     // Auto-advance, focused or not; each slide change restarts the interval.
@@ -214,9 +231,10 @@ fun HeroCarousel(
                 }
             }
     ) {
-        // Crossfade between slides
+        // Crossfade between slides (settled after 1s of stillness so rapid D-pad never flickers)
+        val safeDisplayedIndex = resolveHeroActiveIndex(displayedIndex, items.size)
         Crossfade(
-            targetState = safeActiveIndex,
+            targetState = safeDisplayedIndex,
             animationSpec = tween(if (NuvioTheme.animationsEnabled) 300 else 0),
             label = "heroSlide"
         ) { index ->

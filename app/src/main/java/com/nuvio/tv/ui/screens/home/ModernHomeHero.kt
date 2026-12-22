@@ -192,6 +192,8 @@ internal class HeroBackdropSlotController<T : Any>(
         private set
     var loadedImageModel by mutableStateOf<T?>(null)
         private set
+    var failedImageModel by mutableStateOf<T?>(null)
+        private set
     private val loadState = HeroBackdropSlotLoadState<T>()
 
     fun planTransition(newModel: T, blend: Float): HeroBackdropSlotPlan {
@@ -218,6 +220,7 @@ internal class HeroBackdropSlotController<T : Any>(
         }
         activeSlot = plan.targetSlot
         loadedImageModel = if (loadState.isLoaded(activeSlot, newModel)) newModel else null
+        if (failedImageModel == newModel) failedImageModel = null
     }
 
     suspend fun applyTransition(
@@ -225,7 +228,8 @@ internal class HeroBackdropSlotController<T : Any>(
         currentBlend: () -> Float,
         isTrailerOverlayVisible: () -> Boolean,
         snapBlend: suspend (Float) -> Unit,
-        animateBlend: suspend (Float) -> Unit
+        animateBlend: suspend (Float) -> Unit,
+        awaitTargetReady: (suspend () -> Boolean)? = null
     ): HeroBackdropSlotPlan {
         val plan = planTransition(newModel, currentBlend())
         if (plan.snapBlendFirst != null && !isTrailerOverlayVisible()) {
@@ -236,6 +240,10 @@ internal class HeroBackdropSlotController<T : Any>(
         if (isTrailerOverlayVisible()) {
             snapBlend(plan.targetBlend)
         } else {
+            if (plan.writeSlot != null && awaitTargetReady != null && !loadState.isLoaded(activeSlot, newModel)) {
+                val ready = awaitTargetReady()
+                if (!ready) return plan
+            }
             animateBlend(plan.targetBlend)
         }
         return plan
@@ -258,6 +266,7 @@ internal class HeroBackdropSlotController<T : Any>(
         val slotModel = if (slot == 0) slotAModel else slotBModel
         if (slotModel == model) {
             loadState.onSlotError(slot)
+            failedImageModel = model
             if (activeSlot == slot || loadedImageModel == model) {
                 loadedImageModel = null
             }
@@ -403,6 +412,18 @@ internal fun ModernHeroMediaLayer(
                     targetValue = target,
                     animationSpec = tween(durationMillis = NuvioMotion.tokens.durations.overlay)
                 )
+            },
+            awaitTargetReady = {
+                val result = withTimeoutOrNull(HERO_BACKDROP_LOAD_TIMEOUT_MS) {
+                    snapshotFlow {
+                        when {
+                            slotController.loadedImageModel == imageModel -> true
+                            slotController.failedImageModel == imageModel -> false
+                            else -> null
+                        }
+                    }.first { it != null }
+                }
+                result == true
             }
         )
     }
@@ -1045,3 +1066,4 @@ private fun HeroMetaDivider(
 internal const val HOME_HERO_TRAILER_OWNER = "home_hero"
 private const val HERO_TRAILER_HOLD_MS = 700L
 private const val HERO_TRAILER_RELEASE_DELAY_MS = 1000L
+private const val HERO_BACKDROP_LOAD_TIMEOUT_MS = 4_000L
