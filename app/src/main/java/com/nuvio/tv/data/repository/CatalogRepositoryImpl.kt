@@ -107,6 +107,7 @@ class CatalogRepositoryImpl(
     @Volatile private var cachedPosterPattern: String? = null
     @Volatile private var cachedEnabledScreens: Set<CustomPosterScreen>? = null
 
+    private val ioDispatcher: CoroutineDispatcher = prefetchDispatcher
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val diskStore: CatalogDiskStore? by lazy {
         runCatching {
@@ -396,7 +397,7 @@ class CatalogRepositoryImpl(
             }
             NetworkResult.Loading -> Unit
         }
-    }
+    }.flowOn(ioDispatcher)
 
     private suspend fun fetchRemoteCatalog(
         url: String,

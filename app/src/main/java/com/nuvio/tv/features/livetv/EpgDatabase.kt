@@ -175,11 +175,12 @@ class EpgDatabase @Inject constructor(@ApplicationContext context: Context) :
             channels != null -> groups(links(channels))
             else -> allGroups()
         }
+        val chunkSize = if (light) GID_CHUNK_LIGHT else GID_CHUNK_FULL
         for (group in wanted) {
             val sh = group.shiftMs
             val lists = HashMap<Long, ArrayList<EpgProgram>>()
             val timeArgs = arrayOf((fromMs - sh - MAX_SHOW_MS).toString(), (toMs - sh).toString(), (fromMs - sh).toString())
-            group.byGid.keys.chunked(GID_CHUNK).forEach { part ->
+            group.byGid.keys.chunked(chunkSize).forEach { part ->
                 val sql = "SELECT $columns FROM listings WHERE gid IN (${part.joinToString(",")}) AND start >= ? AND start < ? AND stop > ?"
                 readableDatabase.rawQuery(sql, timeArgs).use { c ->
                     while (c.moveToNext()) {
@@ -573,5 +574,6 @@ class EpgDatabase @Inject constructor(@ApplicationContext context: Context) :
 }
 
 private const val MAX_SHOW_MS = 6L * 60 * 60 * 1000
-private const val GID_CHUNK = 400
+private const val GID_CHUNK_LIGHT = 100
+private const val GID_CHUNK_FULL = 24
 private const val PURGE_BATCH = 200

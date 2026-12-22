@@ -56,7 +56,13 @@ object FastImageLoaderFactory {
         val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val memoryInfo = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(memoryInfo)
+        val totalRamMb = memoryInfo.totalMem / (1024 * 1024)
         val loadingProfile = HomeImageLoadingProfile.forDevice(memoryInfo.totalMem)
+        val decodeParallelism = if (totalRamMb <= 2560L) {
+            minOf(loadingProfile.bitmapDecodeParallelism, 2)
+        } else {
+            loadingProfile.bitmapDecodeParallelism
+        }
 
         val imageOkHttpClient by lazy {
             val imageDispatcher = Dispatcher().apply {
@@ -117,7 +123,6 @@ object FastImageLoaderFactory {
                 )
             }
             .memoryCache {
-                val totalRamMb = memoryInfo.totalMem / (1024 * 1024)
                 val cachePercent = when {
                     totalRamMb <= 2048 -> 0.15
                     totalRamMb <= 3072 -> 0.20
@@ -131,9 +136,13 @@ object FastImageLoaderFactory {
                         .maxSizePercent(appContext, cachePercent)
                         .build().maxSize
                 }
-                ArtworkMemoryCache(
-                    pictureMemoryCacheBytes(heapBudget, memoryInfo.totalMem)
-                )
+                val baseCacheBytes = pictureMemoryCacheBytes(heapBudget, memoryInfo.totalMem)
+                val effectiveCacheBytes = when {
+                    totalRamMb in 1L..1600L -> minOf(baseCacheBytes, 20L * 1024 * 1024)
+                    totalRamMb in 1601L..2560L -> minOf(baseCacheBytes, 28L * 1024 * 1024)
+                    else -> baseCacheBytes
+                }
+                ArtworkMemoryCache(effectiveCacheBytes)
             }
             .diskCache {
                 val freeStorage = runCatching { appContext.cacheDir.usableSpace }.getOrDefault(0L)
@@ -152,7 +161,7 @@ object FastImageLoaderFactory {
                     appContext.resources.displayMetrics.heightPixels
                 ).let { Size(it, it) }
             )
-            .bitmapFactoryMaxParallelism(loadingProfile.bitmapDecodeParallelism)
+            .bitmapFactoryMaxParallelism(decodeParallelism)
             .build()
     }
 }
