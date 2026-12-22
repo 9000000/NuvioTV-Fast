@@ -131,6 +131,11 @@ private fun PlaybackNavHost(
             !controller.isPinned(HOME_HERO_TRAILER_OWNER)
     }
 
+    fun coversPreviousScreen(route: String): Boolean {
+        return (route.startsWith("detail/") || route.startsWith("folder_detail/")) &&
+            backgroundTrailerController?.activeRequest == null
+    }
+
     fun isStreamToPlayer(from: String, to: String): Boolean {
         return from.startsWith("stream/") && to.startsWith("player/")
     }
@@ -182,8 +187,6 @@ private fun PlaybackNavHost(
         exitTransition = {
             if (!NuvioMotion.animationsEnabled) {
                 ExitTransition.None
-            } else if (isLeavingFramedHeroTrailer()) {
-                fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.medium), targetAlpha = 1f)
             } else {
                 val from = initialState.destination.route.orEmpty()
                 val to = targetState.destination.route.orEmpty()
@@ -192,6 +195,10 @@ private fun PlaybackNavHost(
                     ?.toBooleanStrictOrNull() == true
                 if (isStreamToPlayer(from, to) && isAutoPlayNav) {
                     ExitTransition.None
+                } else if (isLeavingFramedHeroTrailer()) {
+                    fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.medium), targetAlpha = 1f)
+                } else if (coversPreviousScreen(to)) {
+                    fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.fast), targetAlpha = 1f)
                 } else {
                     fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.fast))
                 }
@@ -208,6 +215,8 @@ private fun PlaybackNavHost(
                     ?.toBooleanStrictOrNull() == true
                 if (isPlayerToStream(from, to) && isAutoPlayNav) {
                     EnterTransition.None
+                } else if (coversPreviousScreen(from)) {
+                    fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.fast), initialAlpha = 1f)
                 } else {
                     fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.fast))
                 }

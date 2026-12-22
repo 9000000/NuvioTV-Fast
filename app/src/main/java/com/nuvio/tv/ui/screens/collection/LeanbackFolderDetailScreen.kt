@@ -52,6 +52,7 @@ import com.nuvio.tv.ui.util.dpadVerticalFastScroll
 import com.nuvio.tv.ui.util.localizedContentType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,8 +84,12 @@ import com.nuvio.tv.ui.screens.home.HeroBackdropState
 import com.nuvio.tv.ui.screens.home.HomeScreenFocusState
 import com.nuvio.tv.ui.screens.home.key
 import com.nuvio.tv.domain.model.MetaPreview
+import com.nuvio.tv.core.player.LocalBackgroundTrailerController
 import com.nuvio.tv.ui.screens.home.ModernHomeContent
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private const val LEANBACK_FOLDER_LOADING_INDICATOR_DELAY_MS = 500L
 
 @OptIn(ExperimentalTvMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
@@ -100,9 +105,7 @@ internal fun LeanbackFolderDetailScreen(
     val folder = uiState.folder
 
     if (uiState.isLoading) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            LoadingIndicator()
-        }
+        LeanbackFolderLoadingIndicator()
         return
     }
 
@@ -111,6 +114,21 @@ internal fun LeanbackFolderDetailScreen(
             Text(stringResource(R.string.folder_detail_not_found), color = NuvioTheme.colors.TextSecondary)
         }
         return
+    }
+
+    val homeState = uiState.followLayoutHomeState
+    val isContentReady = uiState.viewMode != FolderViewMode.FOLLOW_LAYOUT ||
+        (homeState != null && !(homeState.isLoading && homeState.catalogRows.isEmpty()))
+    if (isContentReady) {
+        val backgroundColor = NuvioTheme.colors.Background
+        val backgroundTrailerController = LocalBackgroundTrailerController.current
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    if (backgroundTrailerController?.activeRequest == null) drawRect(backgroundColor)
+                }
+        )
     }
 
     val isItemWatched: (MetaPreview) -> Boolean = remember(uiState.movieWatchedStatus) {
@@ -225,6 +243,20 @@ internal fun LeanbackFolderDetailScreen(
             onNavigateToDetail(id, type, addonBaseUrl)
         }
     )
+}
+
+@Composable
+private fun LeanbackFolderLoadingIndicator() {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(LEANBACK_FOLDER_LOADING_INDICATOR_DELAY_MS)
+        visible = true
+    }
+    if (visible) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            LoadingIndicator()
+        }
+    }
 }
 
 @Composable
@@ -430,9 +462,7 @@ private fun TabbedGridContent(
 
     when {
         currentTab.isLoading -> {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                LoadingIndicator()
-            }
+            LeanbackFolderLoadingIndicator()
         }
         currentTab.error != null -> {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -954,9 +984,7 @@ private fun FollowLayoutContent(
     val homeState = uiState.followLayoutHomeState
 
     if (homeState == null || (homeState.isLoading && homeState.catalogRows.isEmpty())) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            LoadingIndicator()
-        }
+        LeanbackFolderLoadingIndicator()
         return
     }
 

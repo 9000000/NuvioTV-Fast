@@ -988,6 +988,7 @@ internal fun PlayerRuntimeController.initializePlayer(
             val convertToDv81Active = !mapDv7ToHevcEnabled &&
                     dv7AutoResult?.decision == DolbyVisionBaseLayerPolicy.Decision.CONVERT_TO_DV81
             val codecSelector = createDolbyVisionFallbackCodecSelector(convertToDv81Active = convertToDv81Active)
+                .withAmlogicVc1Fallback(Build.DEVICE)
             scope.launch(kotlinx.coroutines.Dispatchers.Default) { softwareOnlyDecoderNames }
             // [CUSTOM-HOOK: surround-tts] Resolve Force-Optical, FFmpeg priority, and TTS audio processors.
             val isForcePassthroughActive = effectiveStereoConfig.forceOpticalPassthrough
