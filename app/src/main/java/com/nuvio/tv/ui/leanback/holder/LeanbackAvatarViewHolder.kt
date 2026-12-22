@@ -242,6 +242,7 @@ class LeanbackAvatarViewHolder(
                 this.isCircle = true
                 this.glowSpreadPx = chrome.glowSpreadPx
                 this.glowMarginPx = chrome.glowMarginPx.toFloat()
+                this.drawCore = false
                 layoutParams = FrameLayout.LayoutParams(
                     diameter + (chrome.glowMarginPx * 2),
                     diameter + (chrome.glowMarginPx * 2)
@@ -251,7 +252,6 @@ class LeanbackAvatarViewHolder(
                 }
                 visibility = View.GONE
             }
-            cardContainer.addView(glowView)
 
             val themeStyle = adapter.themeStyle
             val avatarImage = ImageView(context).apply {
@@ -275,6 +275,7 @@ class LeanbackAvatarViewHolder(
                 visibility = View.GONE
             }
             cardContainer.addView(initialsText)
+            cardContainer.addView(glowView)
 
             root.addView(cardContainer)
 

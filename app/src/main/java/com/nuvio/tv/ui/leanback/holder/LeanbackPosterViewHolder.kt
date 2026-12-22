@@ -1030,6 +1030,7 @@ class LeanbackPosterViewHolder(
                 this.cornerRadiusPx = cornerRadiusPx
                 this.glowSpreadPx = chrome.glowSpreadPx
                 this.glowMarginPx = chrome.glowMarginPx.toFloat()
+                this.drawCore = false
                 layoutParams = FrameLayout.LayoutParams(
                     cardWidthPx + (chrome.glowMarginPx * 2),
                     cardHeightPx + (chrome.glowMarginPx * 2)
@@ -1039,7 +1040,6 @@ class LeanbackPosterViewHolder(
                 }
                 visibility = View.GONE
             }
-            cardContainer.addView(glowView)
 
             val mediaClipContainer = FrameLayout(context).apply {
                 layoutParams = FrameLayout.LayoutParams(
@@ -1257,6 +1257,9 @@ class LeanbackPosterViewHolder(
             mediaClipContainer.addView(fallbackTitleText)
 
             cardContainer.addView(mediaClipContainer)
+            // Draw glow overlay above poster artwork (and below cardContainer.foreground border)
+            // so Gaussian bloom radiates both outward and inward like Home's ModernRowFloatingFocusRingView.
+            cardContainer.addView(glowView)
             root.addView(cardContainer)
 
             val titleText = TextView(context).apply {

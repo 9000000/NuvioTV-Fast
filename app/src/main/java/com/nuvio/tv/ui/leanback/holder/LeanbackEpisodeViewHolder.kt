@@ -393,6 +393,7 @@ class LeanbackEpisodeViewHolder(
                 this.cornerRadiusPx = cornerRadiusPx
                 this.glowSpreadPx = chrome.glowSpreadPx
                 this.glowMarginPx = chrome.glowMarginPx.toFloat()
+                this.drawCore = false
                 layoutParams = FrameLayout.LayoutParams(
                     cardWidthPx + (chrome.glowMarginPx * 2),
                     cardHeightPx + (chrome.glowMarginPx * 2)
@@ -402,7 +403,6 @@ class LeanbackEpisodeViewHolder(
                 }
                 visibility = View.GONE
             }
-            cardContainer.addView(glowView)
 
             val thumbnailImage = ImageView(context).apply {
                 layoutParams = FrameLayout.LayoutParams(
@@ -598,6 +598,7 @@ class LeanbackEpisodeViewHolder(
                 visibility = View.GONE
             }
             cardContainer.addView(rewatchBadgeView)
+            cardContainer.addView(glowView)
 
             root.addView(cardContainer)
 

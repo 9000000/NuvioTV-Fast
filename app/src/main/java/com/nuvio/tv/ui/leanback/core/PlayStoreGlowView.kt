@@ -52,6 +52,14 @@ class PlayStoreGlowView @JvmOverloads constructor(
             }
         }
 
+    var drawCore: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
     var glowSpreadPx: Float = 0f
         set(value) {
             if (field != value) {
@@ -89,6 +97,9 @@ class PlayStoreGlowView @JvmOverloads constructor(
     }
 
     init {
+        isClickable = false
+        isFocusable = false
+        isFocusableInTouchMode = false
         updatePaints()
     }
 
@@ -181,7 +192,7 @@ class PlayStoreGlowView @JvmOverloads constructor(
         if (midPaint.maskFilter != null) {
             canvas.drawPath(cardPath, midPaint)
         }
-        if (corePaint.maskFilter != null) {
+        if (drawCore && corePaint.maskFilter != null) {
             canvas.drawPath(cardPath, corePaint)
         }
     }

@@ -657,11 +657,11 @@ private class LightweightCardVisualNode(
         val showGlow = focused && !pressed && !suppressed && hasEligibleGlow
         val showBorder = hasFocusOrPress && !suppressed && focusedBorder != Border.None
 
+        drawContent()
+
         if (showGlow) {
             drawGlowOutline()
         }
-
-        drawContent()
 
         if (showBorder) {
             drawBorderOutline()
