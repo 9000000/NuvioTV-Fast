@@ -40,6 +40,94 @@ internal fun isImmutableArtworkUrl(url: String): Boolean {
     return IMMUTABLE_ARTWORK_HOSTS.any { host == it || host.endsWith(".$it") }
 }
 
+private const val DAY_MS = 24L * 60 * 60 * 1000L
+
+/** How often saved pictures from hosts outside [IMMUTABLE_ARTWORK_HOSTS] are checked online for a new one. */
+enum class PosterUpdateInterval(val storageValue: String, val intervalMs: Long) {
+    EVERY_START("every_start", 0L),
+    DAILY("daily", DAY_MS),
+    WEEKLY("weekly", IMAGE_FRESHNESS_FLOOR_MS),
+    MONTHLY("monthly", 30L * DAY_MS);
+
+    companion object {
+        val DEFAULT = WEEKLY
+        fun fromStorage(value: String?): PosterUpdateInterval =
+            entries.firstOrNull { it.storageValue == value } ?: DEFAULT
+    }
+}
+
+/** Returning to the app after this long away counts as a new start for [PosterUpdateInterval.EVERY_START]. */
+const val POSTER_UPDATES_AWAY_RESTART_MS = 60L * 60 * 1000L
+
+open class PosterUpdateState {
+    @Volatile var interval: PosterUpdateInterval = PosterUpdateInterval.DEFAULT
+    @Volatile var startMillis: Long = System.currentTimeMillis()
+        private set
+    @Volatile var startElapsedMs: Long = Long.MIN_VALUE
+        private set
+    @Volatile private var awayAtMillis = 0L
+
+    fun started(nowMillis: Long, nowElapsedMs: Long) {
+        startMillis = nowMillis
+        startElapsedMs = nowElapsedMs
+        awayAtMillis = 0L
+    }
+
+    fun wentAway(nowMillis: Long) {
+        awayAtMillis = nowMillis
+    }
+
+    fun cameBack(nowMillis: Long, nowElapsedMs: Long) {
+        val away = awayAtMillis
+        awayAtMillis = 0L
+        if (away > 0L && nowMillis - away >= POSTER_UPDATES_AWAY_RESTART_MS) {
+            started(nowMillis, nowElapsedMs)
+        }
+    }
+
+    fun memoryStoredBefore(): Long =
+        if (interval == PosterUpdateInterval.EVERY_START) startElapsedMs else Long.MIN_VALUE
+}
+
+object PosterUpdates : PosterUpdateState()
+
+internal enum class SavedImageDecision { Fresh, Check, ServerRule }
+
+/**
+ * Immutable artwork hosts and WEEKLY always keep the 7-day floor then follow server cache rules.
+ * DAILY, MONTHLY, and EVERY_START check non-immutable hosts (e.g. rating services / addons) once due.
+ */
+internal fun savedImageDecision(
+    url: String,
+    responseMillis: Long,
+    nowMillis: Long,
+    interval: PosterUpdateInterval,
+    startMillis: Long
+): SavedImageDecision {
+    if (interval == PosterUpdateInterval.WEEKLY || isImmutableArtworkUrl(url)) {
+        return if (withinFreshnessFloor(responseMillis, nowMillis)) SavedImageDecision.Fresh else SavedImageDecision.ServerRule
+    }
+    val fresh = if (interval == PosterUpdateInterval.EVERY_START) {
+        responseMillis > 0L && responseMillis >= startMillis
+    } else {
+        withinFreshnessFloor(responseMillis, nowMillis, interval.intervalMs)
+    }
+    return if (fresh) SavedImageDecision.Fresh else SavedImageDecision.Check
+}
+
+internal fun posterMemoryLimitMs(interval: PosterUpdateInterval): Long =
+    if (interval == PosterUpdateInterval.EVERY_START) DAY_MS else interval.intervalMs
+
+private fun conditionalRequest(
+    request: NetworkRequest,
+    saved: coil3.network.NetworkHeaders
+): NetworkRequest {
+    val headers = request.headers.newBuilder()
+    saved["ETag"]?.takeIf { it.isNotBlank() }?.let { headers.set("If-None-Match", it) }
+    saved["Last-Modified"]?.takeIf { it.isNotBlank() }?.let { headers.set("If-Modified-Since", it) }
+    return request.copy(headers = headers.build())
+}
+
 /** A saved copy younger than [floorMs] needs no online check; a server rule allowing longer still applies. */
 internal fun withinFreshnessFloor(responseMillis: Long, nowMillis: Long, floorMs: Long = IMAGE_FRESHNESS_FLOOR_MS): Boolean =
     responseMillis > 0 && nowMillis - responseMillis < floorMs
@@ -49,11 +137,12 @@ private fun revalidationRequested(cacheControl: String?): Boolean {
     return "no-cache" in value || "max-age=0" in value
 }
 
-/** Every saved picture gets a week without online checks; a server rule allowing longer still applies after that. */
+/** Every saved picture keeps the week floor on WEEKLY and for immutable hosts; other hosts follow [PosterUpdates]. */
 @OptIn(ExperimentalCoilApi::class)
 class FreshnessFloorCacheStrategy(
     private val delegate: CacheStrategy = CacheControlCacheStrategy(),
-    private val floorMs: Long = IMAGE_FRESHNESS_FLOOR_MS,
+    private val interval: () -> PosterUpdateInterval = { PosterUpdates.interval },
+    private val startMillis: () -> Long = { PosterUpdates.startMillis },
     private val now: () -> Long = System::currentTimeMillis,
 ) : CacheStrategy {
     override suspend fun read(
@@ -61,12 +150,14 @@ class FreshnessFloorCacheStrategy(
         networkRequest: NetworkRequest,
         options: Options,
     ): CacheStrategy.ReadResult {
-        if (withinFreshnessFloor(cacheResponse.responseMillis, now(), floorMs) &&
-            !revalidationRequested(networkRequest.headers["Cache-Control"])
-        ) {
-            return CacheStrategy.ReadResult(cacheResponse)
+        if (revalidationRequested(networkRequest.headers["Cache-Control"])) {
+            return delegate.read(cacheResponse, networkRequest, options)
         }
-        return delegate.read(cacheResponse, networkRequest, options)
+        return when (savedImageDecision(networkRequest.url, cacheResponse.responseMillis, now(), interval(), startMillis())) {
+            SavedImageDecision.Fresh -> CacheStrategy.ReadResult(cacheResponse)
+            SavedImageDecision.Check -> CacheStrategy.ReadResult(conditionalRequest(networkRequest, cacheResponse.headers))
+            SavedImageDecision.ServerRule -> delegate.read(cacheResponse, networkRequest, options)
+        }
     }
 
     override suspend fun write(

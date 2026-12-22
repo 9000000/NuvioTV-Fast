@@ -127,7 +127,7 @@ class HomeViewModel @Inject constructor(
 
         /** How long a home catalog is left alone before a return to Home re-requests it. */
         private const val HOME_CATALOG_REFRESH_TTL_MS = 15L * 60L * 1000L
-        internal const val EXTERNAL_META_PREFETCH_FOCUS_DEBOUNCE_MS = 220L
+        internal const val EXTERNAL_META_PREFETCH_FOCUS_DEBOUNCE_MS = 550L
         internal const val EXTERNAL_META_PREFETCH_ADJACENT_DEBOUNCE_MS = 120L
         private const val MAX_ENRICHMENT_CACHE_SIZE = 64
         private const val MAX_PREFETCH_CACHE_SIZE = 64
@@ -819,7 +819,17 @@ class HomeViewModel @Inject constructor(
         apiType = apiType
     )
 
-    fun onItemFocus(item: MetaPreview) = onItemFocusPipeline(item)
+    fun onItemFocus(item: MetaPreview, skipDebounce: Boolean = false) =
+        onItemFocusPipeline(item, skipDebounce = skipDebounce)
+
+    fun cancelPendingItemFocusEnrichment() {
+        pendingTmdbEnrichItemId = null
+        tmdbEnrichFocusJob?.cancel()
+        tmdbEnrichFocusJob = null
+        if (_enrichingItemId.value != null) {
+            setEnrichingItemId(null)
+        }
+    }
 
     fun preloadAdjacentItem(item: MetaPreview) = preloadAdjacentItemPipeline(item)
 

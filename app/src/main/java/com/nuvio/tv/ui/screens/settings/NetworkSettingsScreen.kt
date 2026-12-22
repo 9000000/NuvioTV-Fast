@@ -507,6 +507,12 @@ fun AdvancedSettingsContent(
                         )
                     }
                 )
+                PosterUpdatesRow(
+                    selected = uiState.posterUpdateInterval,
+                    onSelected = {
+                        viewModel.onEvent(AdvancedSettingsEvent.SetPosterUpdateInterval(it))
+                    }
+                )
             }
         }
 
@@ -957,6 +963,58 @@ private fun StreamTestResultRow(
             },
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
             color = if (speed != null && !isRunning) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextTertiary
+        )
+    }
+}
+
+@Composable
+private fun PosterUpdatesRow(
+    selected: com.nuvio.tv.core.image.PosterUpdateInterval,
+    onSelected: (com.nuvio.tv.core.image.PosterUpdateInterval) -> Unit
+) {
+    var showDialog by remember { mutableStateOf(false) }
+    val options = listOf(
+        SettingsPickerOption(
+            com.nuvio.tv.core.image.PosterUpdateInterval.EVERY_START,
+            stringResource(R.string.advanced_poster_updates_every_start),
+            stringResource(R.string.advanced_poster_updates_every_start_desc)
+        ),
+        SettingsPickerOption(
+            com.nuvio.tv.core.image.PosterUpdateInterval.DAILY,
+            stringResource(R.string.advanced_poster_updates_daily),
+            stringResource(R.string.advanced_poster_updates_daily_desc)
+        ),
+        SettingsPickerOption(
+            com.nuvio.tv.core.image.PosterUpdateInterval.WEEKLY,
+            stringResource(R.string.advanced_poster_updates_weekly),
+            stringResource(R.string.advanced_poster_updates_weekly_desc)
+        ),
+        SettingsPickerOption(
+            com.nuvio.tv.core.image.PosterUpdateInterval.MONTHLY,
+            stringResource(R.string.advanced_poster_updates_monthly),
+            stringResource(R.string.advanced_poster_updates_monthly_desc)
+        )
+    )
+    val currentLabel = options.firstOrNull { it.value == selected }?.title ?: options[2].title
+    SettingsActionRow(
+        title = stringResource(R.string.advanced_poster_updates),
+        subtitle = stringResource(R.string.advanced_poster_updates_subtitle),
+        value = currentLabel,
+        onClick = { showDialog = true }
+    )
+    if (showDialog) {
+        SettingsSingleChoiceDialog(
+            title = stringResource(R.string.advanced_poster_updates),
+            subtitle = stringResource(R.string.advanced_poster_updates_dialog_subtitle),
+            options = options,
+            selectedValue = selected,
+            onOptionSelected = { interval ->
+                onSelected(interval)
+                showDialog = false
+            },
+            onDismiss = { showDialog = false },
+            width = 480.dp,
+            maxHeight = 360.dp
         )
     }
 }

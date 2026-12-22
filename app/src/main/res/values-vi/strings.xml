@@ -669,6 +669,17 @@
     <string name="advanced_rgb565_subtitle">Dùng màu 16 bit để tiết kiệm bộ nhớ cho các hình ảnh không trong suốt. Thay đổi tùy chọn này sẽ khởi động lại ứng dụng.</string>
     <string name="advanced_hardware_bitmaps">Giải mã hình ảnh bằng phần cứng</string>
     <string name="advanced_hardware_bitmaps_subtitle">Chỉ giữ hình ảnh đã giải mã trong bộ nhớ đồ họa. Giảm dung lượng RAM sử dụng, nhưng việc tải hình ảnh mới có thể bị giật trên GPU yếu.</string>
+    <string name="advanced_poster_updates">Cập nhật poster</string>
+    <string name="advanced_poster_updates_subtitle">Tần suất kiểm tra ảnh mới cho poster từ tiện ích và dịch vụ đánh giá.</string>
+    <string name="advanced_poster_updates_dialog_subtitle">Poster đã lưu luôn hiện ngay lập tức; ảnh mới sẽ thay thế ngầm ở nền. Ảnh từ TMDB và các nguồn lớn luôn được giữ ít nhất 1 tuần.</string>
+    <string name="advanced_poster_updates_every_start">Mỗi lần mở ứng dụng</string>
+    <string name="advanced_poster_updates_every_start_desc">Kiểm tra ảnh mới sau mỗi lần mở app (hoặc quay lại sau hơn 1 giờ).</string>
+    <string name="advanced_poster_updates_daily">Hằng ngày</string>
+    <string name="advanced_poster_updates_daily_desc">Mỗi poster được kiểm tra tối đa một lần mỗi ngày.</string>
+    <string name="advanced_poster_updates_weekly">Hằng tuần</string>
+    <string name="advanced_poster_updates_weekly_desc">Mặc định. Mỗi poster kiểm tra tối đa một lần mỗi tuần; mượt nhất cho màn Home nhiều hàng.</string>
+    <string name="advanced_poster_updates_monthly">Hằng tháng</string>
+    <string name="advanced_poster_updates_monthly_desc">Ít kiểm tra nhất. Poster đánh giá có thể cũ tới một tháng.</string>
     <string name="advanced_memory_only_vertical_scroll">Cuộn dọc chỉ trong bộ nhớ:</string>
     <string name="advanced_memory_only_vertical_scroll_subtitle">Bỏ qua các yêu cầu tải ảnh từ đĩa và mạng trong khi cuộn dọc qua các hàng trên trang chủ.</string>
     <string name="advanced_compose_highlighter">Bộ tô sáng Compose</string>

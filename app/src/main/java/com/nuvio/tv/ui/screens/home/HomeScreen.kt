@@ -790,6 +790,12 @@ private fun ModernHomeRoute(
         onItemFocus = remember(viewModel) {
             { item -> viewModel.onItemFocus(item) }
         },
+        onSettledItemFocus = remember(viewModel) {
+            { item -> viewModel.onItemFocus(item, skipDebounce = true) }
+        },
+        onCancelPendingItemFocus = remember(viewModel) {
+            { viewModel.cancelPendingItemFocusEnrichment() }
+        },
         onPreloadAdjacentItem = preloadAdjacentItem,
         onSaveFocusState = saveModernFocusState,
         onFocusedRowKeyChanged = remember(viewModel) {

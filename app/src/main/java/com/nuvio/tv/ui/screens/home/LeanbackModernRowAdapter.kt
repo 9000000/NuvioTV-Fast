@@ -31,6 +31,9 @@ import coil3.Image
 import coil3.SingletonImageLoader
 import coil3.request.Disposable
 import com.nuvio.tv.core.image.HomeImageLoadingProfile
+import com.nuvio.tv.core.image.HomePosterPriority
+import com.nuvio.tv.core.image.HomePosterViewport
+import com.nuvio.tv.core.image.HomeStartCalm
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.isPlaceholder
 import com.nuvio.tv.ui.leanback.adapter.LeanbackUpdatePlan
@@ -359,7 +362,8 @@ class LeanbackCardViewHolder(
                 imageUrl = resolution.imageUrl,
                 fallbackUrl = resolution.fallbackUrl,
                 widthPx = expandedW,
-                heightPx = baseH
+                heightPx = baseH,
+                priority = adapter.backgroundPosterPriority()
             )
         }
         if (resolution.showOverlay && !logo.isNullOrBlank()) {
@@ -369,7 +373,8 @@ class LeanbackCardViewHolder(
                 context = ctx,
                 imageUrl = logo,
                 widthPx = logoW,
-                heightPx = logoH
+                heightPx = logoH,
+                priority = adapter.backgroundPosterPriority()
             )
         }
     }
@@ -1042,6 +1047,7 @@ class LeanbackCardViewHolder(
                     heightPx = hPx,
                     blurred = shouldBlur,
                     isCollectionCover = item.payload is ModernPayload.CollectionFolder,
+                    priority = adapter.visiblePosterPriority(),
                     isStillBound = { currentItem?.key == boundKey },
                     onCacheHit = { result ->
                         cardContainer.background = null
@@ -1233,6 +1239,14 @@ class LeanbackRowAdapter(
     var trailerMuted: Boolean = true
     var expandedTrailerHost: LeanbackExpandedTrailerHost? = null
     var enrichedPreviewsProvider: () -> Map<String, MetaPreview> = { emptyMap() }
+    var imageViewport: HomePosterViewport? = null
+    var rowIndex: Int = 0
+
+    internal fun visiblePosterPriority(): HomePosterPriority? =
+        imageViewport?.let { HomePosterPriority(viewport = it, row = rowIndex, prefetch = false) }
+
+    internal fun backgroundPosterPriority(): HomePosterPriority? =
+        imageViewport?.let { HomePosterPriority(viewport = it, row = rowIndex, prefetch = true) }
     var onExpandedTrailerEnded: () -> Unit = {}
 
     var expandedCatalogFocusKey: String? = null
@@ -2004,6 +2018,10 @@ class LeanbackRowAdapter(
     private fun scheduleInitialEdgePrefetch(rv: RecyclerView, list: List<ModernCarouselItem>) {
         if (list.size <= 1 || !hasRealItems(list)) return
         rv.post {
+            val viewport = imageViewport
+            if (HomeStartCalm.active(visibleLoading = (viewport?.visibleRequests?.get() ?: 0) > 0)) {
+                return@post
+            }
             if (attachedRecyclerView === rv &&
                 rv.isAttachedToWindow &&
                 hasRealItems(items) &&
@@ -2032,7 +2050,8 @@ class LeanbackRowAdapter(
             heightPx = hPx,
             blurred = false,
             isCollectionCover = nextItem.payload is ModernPayload.CollectionFolder,
-            prefetchedKeysTracker = prefetchedKeys
+            prefetchedKeysTracker = prefetchedKeys,
+            priority = backgroundPosterPriority()
         )
     }
 

@@ -647,7 +647,10 @@ private fun HomeViewModel.prefetchDetailMeta(item: MetaPreview) {
     }
 }
 
-internal fun HomeViewModel.onItemFocusPipeline(item: MetaPreview) {
+internal fun HomeViewModel.onItemFocusPipeline(
+    item: MetaPreview,
+    skipDebounce: Boolean = false
+) {
     if (startupGracePeriodActive) {
         deferredEnrichItem = item
         return
@@ -680,8 +683,19 @@ internal fun HomeViewModel.onItemFocusPipeline(item: MetaPreview) {
                 addEnrichedPreview(item.id, enriched)
             }
             if (_enrichingItemId.value == item.id) setEnrichingItemId(null)
-            // Still prefetch full meta in background for instant detail screen.
-            prefetchDetailMeta(item)
+            // Still prefetch full meta in background for instant detail screen, but wait for focus settle.
+            if (skipDebounce) {
+                prefetchDetailMeta(item)
+            } else {
+                pendingTmdbEnrichItemId = item.id
+                tmdbEnrichFocusJob?.cancel()
+                tmdbEnrichFocusJob = viewModelScope.launch(Dispatchers.IO) {
+                    delay(HomeViewModel.EXTERNAL_META_PREFETCH_FOCUS_DEBOUNCE_MS)
+                    if (pendingTmdbEnrichItemId != item.id) return@launch
+                    pendingTmdbEnrichItemId = null
+                    prefetchDetailMeta(item)
+                }
+            }
             return
         }
     }
@@ -699,7 +713,9 @@ internal fun HomeViewModel.onItemFocusPipeline(item: MetaPreview) {
     pendingTmdbEnrichItemId = item.id
     tmdbEnrichFocusJob?.cancel()
     tmdbEnrichFocusJob = viewModelScope.launch(Dispatchers.IO) {
-        delay(HomeViewModel.EXTERNAL_META_PREFETCH_FOCUS_DEBOUNCE_MS)
+        if (!skipDebounce) {
+            delay(HomeViewModel.EXTERNAL_META_PREFETCH_FOCUS_DEBOUNCE_MS)
+        }
         if (pendingTmdbEnrichItemId != item.id) {
             if (_enrichingItemId.value == item.id) setEnrichingItemId(null)
             return@launch

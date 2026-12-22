@@ -3,6 +3,7 @@ package com.nuvio.tv.ui.screens.settings
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nuvio.tv.core.image.PosterUpdateInterval
 import com.nuvio.tv.core.runtime.AppRestarter
 import com.nuvio.tv.data.local.DeviceLocalPlayerPreferences
 import com.nuvio.tv.data.local.ImagePerformancePreferences
@@ -28,6 +29,7 @@ data class AdvancedSettingsUiState(
     val playerStatsHudEnabled: Boolean = false,
     val rgb565Enabled: Boolean = true,
     val hardwareBitmapsEnabled: Boolean = false,
+    val posterUpdateInterval: PosterUpdateInterval = PosterUpdateInterval.DEFAULT,
     val sentryEnabled: Boolean = true,
     val usenet: com.nuvio.tv.core.usenet.UsenetConfiguration = com.nuvio.tv.core.usenet.UsenetConfiguration()
 )
@@ -41,6 +43,7 @@ sealed class AdvancedSettingsEvent {
     data class SetPlayerStatsHudEnabled(val enabled: Boolean) : AdvancedSettingsEvent()
     data class SetRgb565Enabled(val enabled: Boolean) : AdvancedSettingsEvent()
     data class SetHardwareBitmapsEnabled(val enabled: Boolean) : AdvancedSettingsEvent()
+    data class SetPosterUpdateInterval(val interval: PosterUpdateInterval) : AdvancedSettingsEvent()
     data class SetSentryEnabled(val enabled: Boolean) : AdvancedSettingsEvent()
 }
 
@@ -65,7 +68,8 @@ class AdvancedSettingsViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 rgb565Enabled = imagePerformancePreferences.rgb565Enabled,
-                hardwareBitmapsEnabled = imagePerformancePreferences.hardwareBitmapsEnabled
+                hardwareBitmapsEnabled = imagePerformancePreferences.hardwareBitmapsEnabled,
+                posterUpdateInterval = imagePerformancePreferences.posterUpdateInterval
             )
         }
         viewModelScope.launch {
@@ -139,6 +143,10 @@ class AdvancedSettingsViewModel @Inject constructor(
                     _uiState.update { it.copy(hardwareBitmapsEnabled = event.enabled) }
                     SingletonImageLoader.get(appContext).memoryCache?.clear()
                 }
+            }
+            is AdvancedSettingsEvent.SetPosterUpdateInterval -> {
+                imagePerformancePreferences.setPosterUpdateInterval(event.interval)
+                _uiState.update { it.copy(posterUpdateInterval = event.interval) }
             }
             is AdvancedSettingsEvent.SetSentryEnabled -> {
                 viewModelScope.launch {

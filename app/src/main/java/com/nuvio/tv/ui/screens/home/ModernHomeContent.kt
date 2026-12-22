@@ -114,6 +114,8 @@ fun ModernHomeContent(
     onCatalogItemLongPress: (MetaPreview, String) -> Unit = { _, _ -> },
     onNavigateToFolderDetail: (String, String) -> Unit = { _, _ -> },
     onItemFocus: (MetaPreview) -> Unit = {},
+    onSettledItemFocus: (MetaPreview) -> Unit = onItemFocus,
+    onCancelPendingItemFocus: () -> Unit = {},
     onPreloadAdjacentItem: (MetaPreview) -> Unit = {},
     onSaveFocusState: (Int, Int, String?, Map<String, String>, Map<String, Int>, Map<String, String>, Int, Int) -> Unit,
     onFocusedRowKeyChanged: (String?) -> Unit = {},
@@ -361,7 +363,7 @@ fun ModernHomeContent(
                 return@LaunchedEffect
             }
             if (selection.focusKey == lastRequestedTrailerFocusKey) return@LaunchedEffect
-            delay(150)
+            delay(MODERN_HERO_FOCUS_SETTLE_DELAY_MS)
             if (focusedCatalogSelection.value?.focusKey != selection.focusKey) return@LaunchedEffect
             onRequestTrailerPreview(
                 payload.itemId,
@@ -635,17 +637,29 @@ fun ModernHomeContent(
         }
 
         val currentHeroFocusKey = activeHeroItemKeyState.value
+        val latestOnHeroItemFocus by rememberUpdatedState(onSettledItemFocus)
+        val latestOnCancelPendingItemFocus by rememberUpdatedState(onCancelPendingItemFocus)
         LaunchedEffect(currentHeroFocusKey) {
             if (currentHeroFocusKey == null) return@LaunchedEffect
             val currentSettled = settledHeroItemKey.value
             if (currentSettled == null || currentSettled.contains("__placeholder_")) {
-                // First real poster on cold start shows immediately without a 1s blank delay.
+                // First real poster on cold start shows immediately without a settle delay.
                 settledHeroItemKey.value = currentHeroFocusKey
                 return@LaunchedEffect
             }
             if (currentHeroFocusKey == currentSettled) return@LaunchedEffect
+            latestOnCancelPendingItemFocus()
             delay(MODERN_HERO_FOCUS_SETTLE_DELAY_MS)
             settledHeroItemKey.value = currentHeroFocusKey
+        }
+
+        // Fire TMDB / external meta / detail prefetch only after the hero item settles.
+        val settledKey = settledHeroItemKey.value
+        LaunchedEffect(settledKey) {
+            if (settledKey == null || settledKey.contains("__placeholder_")) return@LaunchedEffect
+            val row = activeRowState.value ?: return@LaunchedEffect
+            val settledItem = row.items.list.firstOrNull { it.key == settledKey } ?: return@LaunchedEffect
+            settledItem.metaPreview?.let { latestOnHeroItemFocus(it) }
         }
 
         latestActiveRowHolder.value = activeRow

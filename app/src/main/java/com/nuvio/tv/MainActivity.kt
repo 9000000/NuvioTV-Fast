@@ -1761,6 +1761,10 @@ open class MainActivity : ComponentActivity() {
             externalPlaybackTracker.get().raiseAutoNextOverlayOnReturn()
         }
         super.onStart()
+        com.nuvio.tv.core.image.PosterUpdates.cameBack(
+            nowMillis = System.currentTimeMillis(),
+            nowElapsedMs = android.os.SystemClock.elapsedRealtime()
+        )
         if (!isFirstResumeAfterCreate) {
             lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                 periodicPullsActive = true
@@ -1774,6 +1778,7 @@ open class MainActivity : ComponentActivity() {
             externalPlaybackTracker.get().onExternalPlayerCoveredApp()
         }
         super.onStop()
+        com.nuvio.tv.core.image.PosterUpdates.wentAway(System.currentTimeMillis())
         if (periodicPullsActive) {
             periodicPullsActive = false
             startupSyncService.get().stopPeriodicSurfacePulls()

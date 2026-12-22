@@ -5,6 +5,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.recyclerview.widget.RecyclerView
+import com.nuvio.tv.core.image.HomePosterPriority
+import com.nuvio.tv.core.image.HomePosterScroll
+import com.nuvio.tv.core.image.HomePosterViewport
+import com.nuvio.tv.core.image.HomeStartCalm
 import com.nuvio.tv.ui.leanback.core.LeanbackArtworkLoader
 import com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec
 import com.nuvio.tv.ui.leanback.core.rememberLeanbackExpandedTrailerHost
@@ -747,6 +751,32 @@ internal fun FastModernHomeRowsList(
     }
     val verticalPrefetchImageLoader = context.imageLoader
     val prefetchedVerticalItems = remember { LinkedHashSet<String>(PREFETCH_DEDUP_MAX_SIZE) }
+    val imageViewport = remember {
+        HomeStartCalm.begin()
+        HomePosterViewport()
+    }
+    LaunchedEffect(verticalRowListState, imageViewport) {
+        snapshotFlow {
+            val visible = verticalRowListState.layoutInfo.visibleItemsInfo
+            val firstIdx = visible.firstOrNull()?.index ?: 0
+            val lastIdx = visible.lastOrNull()?.index ?: firstIdx
+            Triple(firstIdx, lastIdx, verticalRowListState.isScrollInProgress)
+        }.collect { (firstIdx, lastIdx, scrolling) ->
+            imageViewport.firstRow = firstIdx
+            imageViewport.lastRow = lastIdx
+            imageViewport.scrolling = scrolling
+            if (scrolling) {
+                HomePosterScroll.reportScrolling()
+            } else {
+                HomePosterScroll.reportStopped()
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            HomePosterScroll.reportStopped()
+        }
+    }
 
     val isConstrainedDevice = remember { com.nuvio.tv.core.device.DeviceMemoryTier.isConstrained }
     val effectiveVerticalPrefetchRows = if (isConstrainedDevice) {
@@ -793,6 +823,7 @@ internal fun FastModernHomeRowsList(
                 trailingDelayMs = 60L,
                 shouldBypassThrottle = { !it.isScrolling }
             ) { snapshot ->
+                HomeStartCalm.awaitEnd { imageViewport.visibleRequests.get() > 0 }
                 if (isVerticalGlideRef.get() || LeanbackArtworkLoader.isHoldScrolling) return@collectThrottledLeadingTrailing
                 if (isConstrainedDevice && snapshot.isScrolling) return@collectThrottledLeadingTrailing
                 val rows = latestCarouselRowsForImagePrefetch.value.list
@@ -830,12 +861,24 @@ internal fun FastModernHomeRowsList(
                             widthPx = wPx,
                             heightPx = hPx,
                             blurred = false,
-                            isCollectionCover = item.payload is ModernPayload.CollectionFolder
+                            isCollectionCover = item.payload is ModernPayload.CollectionFolder,
+                            priority = HomePosterPriority(viewport = imageViewport, row = rowIdx, prefetch = true)
                         )
                     }
                 }
             }
     }
+
+    FastHomePosterWarmup(
+        rowsState = latestCarouselRowsForImagePrefetch,
+        viewport = imageViewport,
+        rowGrids = rowGrids,
+        focusedItemByRow = focusedItemByRowMap,
+        verticalRowListState = verticalRowListState,
+        isVerticalGlideActive = isVerticalGlideActiveLambda,
+        isConstrainedDevice = isConstrainedDevice,
+        rowCardDimensionsPx = ::rowCardDimensionsPx
+    )
 
     val latestOnRequestLazyCatalogLoad = rememberUpdatedState(onRequestLazyCatalogLoad)
     val latestCarouselRowsForLazy = rememberUpdatedState(carouselRows)
@@ -2001,7 +2044,7 @@ internal fun FastModernHomeRowsList(
                 contentType = { _, row ->
                     if (isContinueWatchingRowKey(row.key)) "modern_cw_row" else "modern_catalog_row"
                 }
-            ) { _, row ->
+            ) { rowIndex, row ->
                 DisposableEffect(row.key) {
                     attachedRowKeys.add(row.key)
                     onDispose {
@@ -2095,6 +2138,7 @@ internal fun FastModernHomeRowsList(
                             val rowStateChanged = activeRowKey.value != rowKey
 
                             if (rowStateChanged || itemChanged) {
+                                imageViewport.lastFocusMoveAtMs = android.os.SystemClock.uptimeMillis()
                                 val timeSinceLastHeroNav = now - lastHeroNavigationAtMs.value
                                 onHeroFocusSettleDelayChange(
                                     if (lastHeroNavigationAtMs.value != 0L &&
@@ -2194,7 +2238,9 @@ internal fun FastModernHomeRowsList(
                     expandedTrailerHost = expandedTrailerHost,
                     enrichedPreviews = enrichedPreviews,
                     onBackdropInteraction = onBackdropInteraction,
-                    onExpandedTrailerEnded = stableOnExpandedTrailerEnded
+                    onExpandedTrailerEnded = stableOnExpandedTrailerEnded,
+                    imageViewport = imageViewport,
+                    rowIndex = rowIndex
                 )
             }
         }

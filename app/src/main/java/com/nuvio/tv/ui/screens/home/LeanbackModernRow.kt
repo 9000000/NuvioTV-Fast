@@ -25,6 +25,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.leanback.widget.BaseGridView
 import androidx.leanback.widget.HorizontalGridView
 import androidx.recyclerview.widget.RecyclerView
+import com.nuvio.tv.core.image.HomePosterViewport
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.ui.leanback.core.LeanbackExpandedTrailerHost
 import com.nuvio.tv.ui.leanback.core.rememberLeanbackThemeStyle
@@ -76,6 +77,8 @@ fun LeanbackModernRow(
     enrichedPreviews: State<StableMap<String, MetaPreview>>? = null,
     onBackdropInteraction: (() -> Unit)? = null,
     onExpandedTrailerEnded: () -> Unit = {},
+    imageViewport: HomePosterViewport? = null,
+    rowIndex: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -106,7 +109,10 @@ fun LeanbackModernRow(
             themeStyle = themeStyle,
             isCatalogItemWatched = isCatalogItemWatched,
             blurUnwatchedEpisodes = blurUnwatchedEpisodes
-        )
+        ).also {
+            it.imageViewport = imageViewport
+            it.rowIndex = rowIndex
+        }
     }
 
     DisposableEffect(rowKey) {
@@ -410,6 +416,8 @@ fun LeanbackModernRow(
             adapter.onLoadMore = onLoadMore
             adapter.isCatalogItemWatched = isCatalogItemWatched
             adapter.lastWatchedMaskHash = watchedMaskHash
+            adapter.imageViewport = imageViewport
+            adapter.rowIndex = rowIndex
             if (gridView.adapter !== adapter) {
                 gridView.adapter = adapter
             }

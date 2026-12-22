@@ -669,6 +669,17 @@
     <string name="advanced_rgb565_subtitle">Use lower-memory 16-bit color for eligible opaque images. Changing this restarts the app.</string>
     <string name="advanced_hardware_bitmaps">Hardware image decoding</string>
     <string name="advanced_hardware_bitmaps_subtitle">Keep decoded images only in graphics memory. Uses less RAM, but loading new images can stutter on weaker GPUs.</string>
+    <string name="advanced_poster_updates">Poster updates</string>
+    <string name="advanced_poster_updates_subtitle">How often posters from add-ons and rating services are checked for a new picture.</string>
+    <string name="advanced_poster_updates_dialog_subtitle">Saved posters show at once; a new picture replaces them in the background. TMDB and major artwork sites are always kept for at least a week.</string>
+    <string name="advanced_poster_updates_every_start">Every time app starts</string>
+    <string name="advanced_poster_updates_every_start_desc">Check for new pictures soon after each start (or after 1 hour away).</string>
+    <string name="advanced_poster_updates_daily">Daily</string>
+    <string name="advanced_poster_updates_daily_desc">Each poster is checked at most once a day.</string>
+    <string name="advanced_poster_updates_weekly">Weekly</string>
+    <string name="advanced_poster_updates_weekly_desc">Default. Each poster is checked at most once a week; smoothest for large Home pages.</string>
+    <string name="advanced_poster_updates_monthly">Monthly</string>
+    <string name="advanced_poster_updates_monthly_desc">Fewest checks. Rating posters can be up to a month old.</string>
     <string name="advanced_memory_only_vertical_scroll">Memory-only Vertical Scrolling</string>
     <string name="advanced_memory_only_vertical_scroll_subtitle">Skip disk and network image requests while vertically scrolling home rows.</string>
     <string name="advanced_compose_highlighter">Compose Highlighter</string>

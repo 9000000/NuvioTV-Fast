@@ -749,7 +749,7 @@ fun ClassicHomeContent(
         enabled = uiState.classicFocusGradientEnabled,
         visibleProvider = { catalogFocusBackdropVisible.value },
         updatesPausedProvider = { isVerticalScrollingState.value },
-        debounceMs = MODERN_HERO_FOCUS_SETTLE_DELAY_MS,
+        debounceMs = 1_000L,
         modifier = Modifier.fillMaxSize()
     )
     val requestUpdateBannerFocus = LocalRequestUpdateBannerFocus.current

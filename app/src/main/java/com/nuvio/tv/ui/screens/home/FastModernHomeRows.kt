@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.recyclerview.widget.RecyclerView
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.nuvio.tv.core.image.HomePosterViewport
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.isPlaceholder
 import com.nuvio.tv.ui.leanback.core.LeanbackExpandedTrailerHost
@@ -87,7 +88,9 @@ internal fun FastModernRowSection(
     expandedTrailerHost: LeanbackExpandedTrailerHost? = null,
     enrichedPreviews: State<StableMap<String, MetaPreview>>? = null,
     onBackdropInteraction: (() -> Unit)? = null,
-    onExpandedTrailerEnded: () -> Unit = {}
+    onExpandedTrailerEnded: () -> Unit = {},
+    imageViewport: HomePosterViewport? = null,
+    rowIndex: Int = 0
 ) {
     @Suppress("NAME_SHADOWING") val focusedItemByRow = focusedItemByRow.value
     @Suppress("NAME_SHADOWING") val loadMoreRequestedTotals = loadMoreRequestedTotals.value
@@ -188,7 +191,6 @@ internal fun FastModernRowSection(
                 latestOnRowItemFocused.value(rowKey, index, isContinueWatchingRow)
                 // A stray focus event from a non-target row was rejected: don't update hero/selection.
                 if (latestIsActiveRow.value()) {
-                    item.metaPreview?.let { latestOnItemFocus.value(it) }
                     when (val p = item.payload) {
                         is ModernPayload.Catalog -> {
                             if (!p.itemId.startsWith("__placeholder_")) {
@@ -319,6 +321,8 @@ internal fun FastModernRowSection(
             enrichedPreviews = enrichedPreviews,
             onBackdropInteraction = if (backdropExpandEnabled && !isContinueWatchingRow) onBackdropInteraction else null,
             onExpandedTrailerEnded = onExpandedTrailerEnded,
+            imageViewport = imageViewport,
+            rowIndex = rowIndex,
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(rowFocusRequester)

@@ -58,11 +58,17 @@ object FastImageLoaderFactory {
         activityManager.getMemoryInfo(memoryInfo)
         val totalRamMb = memoryInfo.totalMem / (1024 * 1024)
         val loadingProfile = HomeImageLoadingProfile.forDevice(memoryInfo.totalMem)
-        val decodeParallelism = if (totalRamMb <= 2560L) {
-            minOf(loadingProfile.bitmapDecodeParallelism, 2)
-        } else {
-            loadingProfile.bitmapDecodeParallelism
-        }
+        val diskDecodeSlots = homePosterDiskDecodeSlots(
+            totalRamBytes = memoryInfo.totalMem,
+            lowRamDevice = activityManager.isLowRamDevice,
+            cores = Runtime.getRuntime().availableProcessors()
+        )
+        val decodeParallelism = minOf(loadingProfile.bitmapDecodeParallelism, diskDecodeSlots)
+        PosterUpdates.interval = imagePerformancePreferences.posterUpdateInterval
+        PosterUpdates.started(
+            nowMillis = System.currentTimeMillis(),
+            nowElapsedMs = android.os.SystemClock.elapsedRealtime()
+        )
 
         val imageOkHttpClient by lazy {
             val imageDispatcher = Dispatcher().apply {
@@ -101,6 +107,7 @@ object FastImageLoaderFactory {
             .components {
                 add(HardwareBitmapSettingInterceptor { imagePerformancePreferences.hardwareBitmapsEnabled })
                 add(CustomPosterFallbackInterceptor())
+                add(HomePosterLoadingInterceptor(diskDecodeSlots))
                 add(Mapper<String, String> { data, options ->
                     val w = (options.size.width as? Dimension.Pixels)?.px
                     val h = (options.size.height as? Dimension.Pixels)?.px

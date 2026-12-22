@@ -17,7 +17,9 @@ import coil3.request.transformations
 import coil3.target.Target
 import com.nuvio.tv.core.image.CustomPosterFallbackInterceptor
 import com.nuvio.tv.core.image.HomeImageLoadingProfile
+import com.nuvio.tv.core.image.HomePosterPriority
 import com.nuvio.tv.core.image.collectionCover
+import com.nuvio.tv.core.image.homePosterPriority
 import com.nuvio.tv.core.image.sizedHomeArtworkUrl
 import com.nuvio.tv.domain.model.isPlaceholder
 import com.nuvio.tv.ui.util.BlurTransformation
@@ -219,7 +221,8 @@ object LeanbackArtworkLoader {
         isStillBound: () -> Boolean,
         onCacheHit: (Image) -> Unit,
         onAsyncSuccess: (Image) -> Unit,
-        onAsyncError: () -> Unit = {}
+        onAsyncError: () -> Unit = {},
+        priority: HomePosterPriority? = null
     ): Disposable? {
         if (imageUrl.isBlank() || imageUrl.trim().isPlaceholder()) return null
         val ctx = imageView.context
@@ -246,6 +249,7 @@ object LeanbackArtworkLoader {
             .memoryCacheKey(baseMemKey)
             .size(w, h)
             .crossfade(false)
+            .homePosterPriority(priority)
             .apply {
                 if (normalizedFallback != null) {
                     memoryCacheKeyExtras(
@@ -294,7 +298,8 @@ object LeanbackArtworkLoader {
         heightPx: Int,
         blurred: Boolean = false,
         isCollectionCover: Boolean = false,
-        prefetchedKeysTracker: LinkedHashSet<String>? = null
+        prefetchedKeysTracker: LinkedHashSet<String>? = null,
+        priority: HomePosterPriority? = null
     ) {
         if (isHoldScrolling) return
         val url = imageUrl?.trim()
@@ -326,6 +331,7 @@ object LeanbackArtworkLoader {
             .memoryCacheKey(baseMemKey)
             .size(w, h)
             .crossfade(false)
+            .homePosterPriority(priority)
             .apply {
                 if (normalizedFallback != null) {
                     memoryCacheKeyExtras(
