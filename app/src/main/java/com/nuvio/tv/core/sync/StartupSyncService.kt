@@ -3,6 +3,7 @@ package com.nuvio.tv.core.sync
 import android.os.SystemClock
 import android.util.Log
 import com.nuvio.tv.core.auth.AuthManager
+import com.nuvio.tv.core.device.DeviceMemoryTier
 import com.nuvio.tv.core.plugin.PluginManager
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.data.local.ContinueWatchingEnrichmentCache
@@ -109,6 +110,7 @@ class StartupSyncService @Inject constructor(
     private val cwEnrichmentCache: com.nuvio.tv.data.local.ContinueWatchingEnrichmentCache
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val syncScheduleLock = Any()
     private var startupPullJob: Job? = null
     private var activityPullJob: Job? = null
     private var periodicSurfacePullJob: Job? = null
@@ -162,24 +164,26 @@ class StartupSyncService @Inject constructor(
                         if (force && started) forceSyncRequested = false
                     }
                     is AuthState.SignedOut -> {
-                        startupPullJob?.cancel()
-                        startupPullJob = null
-                        activityPullJob?.cancel()
-                        activityPullJob = null
-                        foregroundPanelPullJob?.cancel()
-                        foregroundPanelPullJob = null
-                        periodicSurfacePullJob?.cancel()
-                        periodicSurfacePullJob = null
-                        pluginSyncScheduler.cancel()
-                        lastPulledKey = null
-                        lastPulledIncludedProfileSettings = false
-                        lastPulledAtMs = 0L
-                        activityPullFreshness = SurfacePullFreshness()
-                        foregroundPanelPullFreshness = SurfacePullFreshness()
-                        forceSyncRequested = false
-                        forceSyncIncludesProfileSettings = true
-                        pendingResyncKey = null
-                        pendingResyncIncludesProfileSettings = false
+                        synchronized(syncScheduleLock) {
+                            startupPullJob?.cancel()
+                            startupPullJob = null
+                            activityPullJob?.cancel()
+                            activityPullJob = null
+                            foregroundPanelPullJob?.cancel()
+                            foregroundPanelPullJob = null
+                            periodicSurfacePullJob?.cancel()
+                            periodicSurfacePullJob = null
+                            pluginSyncScheduler.cancel()
+                            lastPulledKey = null
+                            lastPulledIncludedProfileSettings = false
+                            lastPulledAtMs = 0L
+                            activityPullFreshness = SurfacePullFreshness()
+                            foregroundPanelPullFreshness = SurfacePullFreshness()
+                            forceSyncRequested = false
+                            forceSyncIncludesProfileSettings = true
+                            pendingResyncKey = null
+                            pendingResyncIncludesProfileSettings = false
+                        }
                     }
                     is AuthState.Loading -> Unit
                 }
@@ -218,6 +222,23 @@ class StartupSyncService @Inject constructor(
         }
     }
 
+    /**
+     * Triggers an initial warm-eligible startup sync (without forcing a full snapshot pull)
+     * if one is not already active or completed for the current profile.
+     */
+    fun requestWarmSyncIfNeeded(includeProfileSettings: Boolean = true) {
+        when (val state = authManager.authState.value) {
+            is AuthState.FullAccount -> {
+                scheduleStartupPull(
+                    userId = state.userId,
+                    force = false,
+                    includeProfileSettings = includeProfileSettings
+                )
+            }
+            else -> Unit
+        }
+    }
+
     fun requestForegroundSync() {
         scheduleActivityPull(
             reason = "foreground",
@@ -241,7 +262,7 @@ class StartupSyncService @Inject constructor(
      * comes back to the foreground, so changes made from the web panel are applied without a
      * cold start. Throttled per profile so a simple return does not trigger a pull every time.
      */
-    private fun scheduleForegroundPanelPull() {
+    private fun scheduleForegroundPanelPull(): Unit = synchronized(syncScheduleLock) {
         val state = authManager.authState.value as? AuthState.FullAccount ?: return
         val key = pullKey(state.userId)
         val now = SystemClock.elapsedRealtime()
@@ -426,7 +447,7 @@ class StartupSyncService @Inject constructor(
         reason: String,
         delayMs: Long = 0L,
         minIntervalMs: Long = 0L
-    ): Boolean {
+    ): Boolean = synchronized(syncScheduleLock) {
         val state = authManager.authState.value as? AuthState.FullAccount ?: return false
         val key = pullKey(state.userId)
         val now = SystemClock.elapsedRealtime()
@@ -498,7 +519,7 @@ class StartupSyncService @Inject constructor(
         userId: String,
         force: Boolean = false,
         includeProfileSettings: Boolean = true
-    ): Boolean {
+    ): Boolean = synchronized(syncScheduleLock) {
         val key = pullKey(userId)
         val now = SystemClock.elapsedRealtime()
         val sameKey = lastPulledKey == key
@@ -527,8 +548,12 @@ class StartupSyncService @Inject constructor(
         }
         activityPullJob?.cancel()
         activityPullJob = null
+        val isInitialColdPull = lastPulledAtMs == 0L
 
         startupPullJob = scope.launch {
+            if (isInitialColdPull && !force && DeviceMemoryTier.isConstrained) {
+                delay(1_200L)
+            }
             val maxAttempts = 3
             var syncCompleted = false
             for (attempt in 1..maxAttempts) {
@@ -538,18 +563,20 @@ class StartupSyncService @Inject constructor(
                     includeProfileSettings = includeProfileSettings
                 )
                 if (result.isSuccess) {
-                    lastPulledKey = key
-                    lastPulledIncludedProfileSettings = includeProfileSettings
-                    lastPulledAtMs = SystemClock.elapsedRealtime()
-                    activityPullFreshness = SurfacePullFreshness(
-                        key = key,
-                        pulledAtMs = lastPulledAtMs
-                    )
-                    if (includeProfileSettings) {
-                        foregroundPanelPullFreshness = SurfacePullFreshness(
+                    synchronized(syncScheduleLock) {
+                        lastPulledKey = key
+                        lastPulledIncludedProfileSettings = includeProfileSettings
+                        lastPulledAtMs = SystemClock.elapsedRealtime()
+                        activityPullFreshness = SurfacePullFreshness(
                             key = key,
                             pulledAtMs = lastPulledAtMs
                         )
+                        if (includeProfileSettings) {
+                            foregroundPanelPullFreshness = SurfacePullFreshness(
+                                key = key,
+                                pulledAtMs = lastPulledAtMs
+                            )
+                        }
                     }
                     syncCompleted = true
                     break
@@ -561,11 +588,19 @@ class StartupSyncService @Inject constructor(
                 }
             }
             
-            val resyncKey = pendingResyncKey
-            if (resyncKey != null) {
-                val resyncIncludesProfileSettings = pendingResyncIncludesProfileSettings
-                pendingResyncKey = null
-                pendingResyncIncludesProfileSettings = false
+            val resyncRequest = synchronized(syncScheduleLock) {
+                val resyncKey = pendingResyncKey
+                if (resyncKey != null) {
+                    val resyncIncludesProfileSettings = pendingResyncIncludesProfileSettings
+                    pendingResyncKey = null
+                    pendingResyncIncludesProfileSettings = false
+                    resyncKey to resyncIncludesProfileSettings
+                } else {
+                    null
+                }
+            }
+            if (resyncRequest != null) {
+                val (resyncKey, resyncIncludesProfileSettings) = resyncRequest
                 if (
                     !syncCompleted ||
                     resyncKey != lastPulledKey ||

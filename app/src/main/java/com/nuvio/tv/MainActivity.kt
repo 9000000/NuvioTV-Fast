@@ -355,7 +355,7 @@ open class MainActivity : ComponentActivity() {
     lateinit var backgroundTrailerController: com.nuvio.tv.core.player.BackgroundTrailerController
 
     @Inject
-    lateinit var externalPlaybackTracker: com.nuvio.tv.core.player.ExternalPlaybackTracker
+    lateinit var externalPlaybackTracker: dagger.Lazy<com.nuvio.tv.core.player.ExternalPlaybackTracker>
 
     @Inject
     lateinit var deepLinkHandler: dagger.Lazy<DeepLinkHandler>
@@ -384,13 +384,16 @@ open class MainActivity : ComponentActivity() {
         com.nuvio.tv.core.player.ExternalPlayerResultContract()
     ) { result ->
         Log.d("MainActivity", "External player ActivityResult: $result")
-        externalPlaybackTracker.onActivityResult(result)
+        externalTrackerReady = true
+        externalPlaybackTracker.get().onActivityResult(result)
     }
 
     /** True until the first onResume after onCreate completes. */
     private var isFirstResumeAfterCreate = false
     @Volatile
     private var periodicPullsActive = false
+    @Volatile
+    private var externalTrackerReady = false
     private var launchAnimation: LaunchAnimationState? = null
 
     @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -422,9 +425,6 @@ open class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         isFirstResumeAfterCreate = true
         window?.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
-
-        // Wire the Activity-level launcher to the tracker
-        externalPlaybackTracker.activityLauncher = externalPlayerLauncher
 
         PluginRuntimeHooks.onActivityCreate(this)
 
@@ -502,6 +502,7 @@ open class MainActivity : ComponentActivity() {
             }
             val startupLoadingState = remember(activeProfileId, startupSession) { StartupLoadingState() }
             var postStartupReady by remember { mutableStateOf(false) }
+            var externalTrackerBound by remember { mutableStateOf(externalTrackerReady) }
             LaunchedEffect(startupLoadingState.complete) {
                 if (startupLoadingState.complete) {
                     postStartupReady = true
@@ -510,6 +511,15 @@ open class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 kotlinx.coroutines.delay(3_000L)
                 postStartupReady = true
+            }
+            LaunchedEffect(postStartupReady) {
+                if (!postStartupReady) return@LaunchedEffect
+                val tracker = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    externalPlaybackTracker.get()
+                }
+                tracker.activityLauncher = externalPlayerLauncher
+                externalTrackerReady = true
+                externalTrackerBound = true
             }
 
             if (postStartupReady) {
@@ -559,7 +569,7 @@ open class MainActivity : ComponentActivity() {
                 if (shouldAutoSelectProfile) {
                     if (authManager.authState.value is AuthState.FullAccount) {
                         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                            startupSyncService.get().requestSyncNow()
+                            startupSyncService.get().requestWarmSyncIfNeeded()
                         }
                     }
                     // Preload profile background catalog so the splash can show it
@@ -1098,9 +1108,11 @@ open class MainActivity : ComponentActivity() {
                     // the internal onPlaybackEnded path uses. Collected from the root composable
                     // so it survives StreamScreen's self-pop and a process kill (metadata is
                     // recovered from disk and the event replayed).
-                    LaunchedEffect(navController) {
-                        externalPlaybackTracker.autoPlayNext.collect { next ->
-                            if (!externalPlaybackTracker.claimAutoPlayNextNavigation(next)) {
+                    LaunchedEffect(navController, externalTrackerBound) {
+                        if (!externalTrackerBound) return@LaunchedEffect
+                        val tracker = externalPlaybackTracker.get()
+                        tracker.autoPlayNext.collect { next ->
+                            if (!tracker.claimAutoPlayNextNavigation(next)) {
                                 return@collect
                             }
                             Log.d(
@@ -1535,7 +1547,10 @@ open class MainActivity : ComponentActivity() {
                                 }
                             }
 
-                            val autoNextOverlay by externalPlaybackTracker.autoNextOverlay.collectAsState()
+                            val autoNextOverlay by remember(externalTrackerBound) {
+                                if (externalTrackerBound) externalPlaybackTracker.get().autoNextOverlay
+                                else flowOf(null)
+                            }.collectAsState(initial = null)
                             autoNextOverlay?.let { ov ->
                                 com.nuvio.tv.ui.screens.player.LoadingOverlay(
                                     visible = true,
@@ -1725,11 +1740,12 @@ open class MainActivity : ComponentActivity() {
             }
         }
         if (event.keyCode == KeyEvent.KEYCODE_BACK &&
-            externalPlaybackTracker.autoNextOverlay.value != null
+            externalTrackerReady &&
+            externalPlaybackTracker.get().autoNextOverlay.value != null
         ) {
             if (event.action == KeyEvent.ACTION_UP) {
                 Log.d("ExtAutoNext", "dispatchKeyEvent BACK -> dismissAutoNextOverlay (loader showing)")
-                externalPlaybackTracker.dismissAutoNextOverlay()
+                externalPlaybackTracker.get().dismissAutoNextOverlay()
             }
             return true
         }
@@ -1741,7 +1757,9 @@ open class MainActivity : ComponentActivity() {
         // result is dispatched and before the window repaints, so the transition shows the
         // loader instantly with no episode-list flash. No-op unless a series episode is being
         // tracked; onActivityResult keeps it for a completion or dismisses it otherwise.
-        externalPlaybackTracker.raiseAutoNextOverlayOnReturn()
+        if (externalTrackerReady) {
+            externalPlaybackTracker.get().raiseAutoNextOverlayOnReturn()
+        }
         super.onStart()
         if (!isFirstResumeAfterCreate) {
             lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -1752,7 +1770,9 @@ open class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        externalPlaybackTracker.onExternalPlayerCoveredApp()
+        if (externalTrackerReady) {
+            externalPlaybackTracker.get().onExternalPlayerCoveredApp()
+        }
         super.onStop()
         if (periodicPullsActive) {
             periodicPullsActive = false
@@ -1762,8 +1782,8 @@ open class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         // [CUSTOM-HOOK: M13-LeakFix]
-        if (externalPlaybackTracker.activityLauncher === externalPlayerLauncher) {
-            externalPlaybackTracker.activityLauncher = null
+        if (externalTrackerReady && externalPlaybackTracker.get().activityLauncher === externalPlayerLauncher) {
+            externalPlaybackTracker.get().activityLauncher = null
         }
         super.onDestroy()
         PluginRuntimeHooks.onActivityDestroy()
