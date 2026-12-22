@@ -34,7 +34,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.ColorUtils
+import com.nuvio.tv.ui.leanback.core.LeanbackBlurFilterCache
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyInputModifierNode
 import androidx.compose.ui.layout.Measurable
@@ -147,7 +150,8 @@ private fun buildLightweightCardModifier(
 ): Modifier {
     val hasEligibleGlow = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
         focusedGlow != Glow.None &&
-        focusedGlow.elevation > 0.dp
+        focusedGlow.elevation > 0.dp &&
+        focusedGlow.elevationColor.alpha > 0f
     val glowColor: Color
     val glowBlurRadiusPx: Float
     if (hasEligibleGlow) {
@@ -401,7 +405,9 @@ private class LightweightCardVisualNode(
     private var scaleAnimatable: Animatable<Float, AnimationVector1D>? = null
     private var scaleJob: Job? = null
 
-    private var glowPaint: Paint? = null
+    private var auraPaint: android.graphics.Paint? = null
+    private var midPaint: android.graphics.Paint? = null
+    private val glowPath = android.graphics.Path()
     private val glowOutlineCache = OutlineCache()
     private val borderOutlineCache = OutlineCache()
     private var borderStroke: Stroke? = null
@@ -472,10 +478,29 @@ private class LightweightCardVisualNode(
     }
 
     private fun applyGlowShadowLayer() {
-        val paint = glowPaint ?: Paint().also { glowPaint = it }
-        val frameworkPaint = paint.asFrameworkPaint()
-        frameworkPaint.color = glowColor.copy(alpha = 0f).toArgb()
-        frameworkPaint.setShadowLayer(glowBlurRadiusPx, 0f, 0f, glowColor.toArgb())
+        val spread = glowBlurRadiusPx
+        if (spread <= 0f || glowColor.alpha <= 0f) return
+        val glowArgb = glowColor.toArgb()
+        val rAura = (spread * 0.65f).coerceAtLeast(1f)
+        val rMid = (spread * 0.35f).coerceAtLeast(1f)
+
+        val aura = auraPaint ?: android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeCap = android.graphics.Paint.Cap.ROUND
+            strokeJoin = android.graphics.Paint.Join.ROUND
+        }.also { auraPaint = it }
+        aura.maskFilter = LeanbackBlurFilterCache.get(rAura)
+        aura.strokeWidth = (spread * 0.75f).coerceAtLeast(4f)
+        aura.color = ColorUtils.setAlphaComponent(glowArgb, (85f * glowColor.alpha).toInt().coerceIn(0, 255))
+
+        val mid = midPaint ?: android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeCap = android.graphics.Paint.Cap.ROUND
+            strokeJoin = android.graphics.Paint.Join.ROUND
+        }.also { midPaint = it }
+        mid.maskFilter = LeanbackBlurFilterCache.get(rMid)
+        mid.strokeWidth = (spread * 0.40f).coerceAtLeast(2f)
+        mid.color = ColorUtils.setAlphaComponent(glowArgb, (185f * glowColor.alpha).toInt().coerceIn(0, 255))
     }
 
     private fun applyZIndexTarget(nowFocused: Boolean) {
@@ -633,7 +658,7 @@ private class LightweightCardVisualNode(
         val showBorder = hasFocusOrPress && !suppressed && focusedBorder != Border.None
 
         if (showGlow) {
-            glowPaint?.let { drawGlowOutline(it) }
+            drawGlowOutline()
         }
 
         drawContent()
@@ -643,20 +668,37 @@ private class LightweightCardVisualNode(
         }
     }
 
-    private fun DrawScope.drawGlowOutline(paint: Paint) {
+    private fun DrawScope.drawGlowOutline() {
+        val aura = auraPaint ?: return
+        val mid = midPaint ?: return
+        val outline = glowOutlineCache.get(shape, size, layoutDirection, this)
         drawIntoCanvas { canvas ->
-            when (val outline = glowOutlineCache.get(shape, size, layoutDirection, this)) {
-                is Outline.Rectangle -> canvas.drawRect(outline.rect, paint)
-                is Outline.Rounded -> canvas.drawRoundRect(
-                    left = 0f,
-                    top = 0f,
-                    right = size.width,
-                    bottom = size.height,
-                    radiusX = outline.roundRect.topLeftCornerRadius.x,
-                    radiusY = outline.roundRect.topLeftCornerRadius.y,
-                    paint = paint
-                )
-                is Outline.Generic -> canvas.drawPath(outline.path, paint)
+            val nativeCanvas = canvas.nativeCanvas
+            glowPath.reset()
+            when (outline) {
+                is Outline.Rounded -> {
+                    glowPath.addRoundRect(
+                        0f,
+                        0f,
+                        size.width,
+                        size.height,
+                        outline.roundRect.topLeftCornerRadius.x,
+                        outline.roundRect.topLeftCornerRadius.y,
+                        android.graphics.Path.Direction.CW
+                    )
+                    nativeCanvas.drawPath(glowPath, aura)
+                    nativeCanvas.drawPath(glowPath, mid)
+                }
+                is Outline.Rectangle -> {
+                    glowPath.addRect(0f, 0f, size.width, size.height, android.graphics.Path.Direction.CW)
+                    nativeCanvas.drawPath(glowPath, aura)
+                    nativeCanvas.drawPath(glowPath, mid)
+                }
+                is Outline.Generic -> {
+                    // Generic shapes fallback without allocating a native path copy.
+                    nativeCanvas.drawRect(0f, 0f, size.width, size.height, aura)
+                    nativeCanvas.drawRect(0f, 0f, size.width, size.height, mid)
+                }
             }
         }
     }

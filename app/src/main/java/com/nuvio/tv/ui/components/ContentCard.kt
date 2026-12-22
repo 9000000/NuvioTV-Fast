@@ -276,6 +276,15 @@ fun ContentCard(
         } else {
             item.poster
         }
+        val posterFocusRing = com.nuvio.tv.ui.theme.rememberPosterFocusRingStyle(
+            imageUrl = imageUrl,
+            isFocused = isFocused
+        )
+        val posterFocusGlow = com.nuvio.tv.ui.theme.rememberPosterFocusGlow(
+            imageUrl = imageUrl,
+            focusRingStyle = posterFocusRing,
+            isFocused = isFocused
+        )
         val revalidationKey = com.nuvio.tv.core.image.rememberImageRevalidationKey(imageUrl)
         val imageModel = remember(imageUrl, requestWidthPx, requestHeightPx, revalidationKey) {
             val builder = ImageRequest.Builder(context)
@@ -394,9 +403,10 @@ fun ContentCard(
             shape = cardShape,
             containerColor = Color.Transparent,
             focusedBorder = Border(
-                border = NuvioTheme.focusRing.border(posterCardStyle.focusedBorderWidth),
+                border = posterFocusRing.border(posterCardStyle.focusedBorderWidth),
                 shape = cardShape
             ),
+            focusedGlow = posterFocusGlow,
             focusedScale = posterCardStyle.focusedScale
         ) {
             Box(

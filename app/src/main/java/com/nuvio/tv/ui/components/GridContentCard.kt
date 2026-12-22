@@ -116,6 +116,12 @@ fun GridContentCard(
         imageUrl = effectiveImageUrl,
         isFocused = isFocused
     )
+    val posterFocusGlow = com.nuvio.tv.ui.theme.rememberPosterFocusGlow(
+        imageUrl = effectiveImageUrl,
+        focusRingStyle = posterFocusRing,
+        isFocused = isFocused,
+        enabled = animationsEnabled
+    )
 
     Column(
         modifier = modifier
@@ -193,6 +199,7 @@ fun GridContentCard(
                 border = posterFocusRing.border(posterCardStyle.focusedBorderWidth),
                 shape = cardShape
             ),
+            focusedGlow = posterFocusGlow,
             focusedScale = if (animationsEnabled) posterCardStyle.focusedScale else 1f
         ) {
             Box(

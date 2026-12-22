@@ -130,6 +130,11 @@ internal fun FastExpandedContinueWatchingCard(
     val backgroundPainter = remember(bgCardColor) { ColorPainter(bgCardColor) }
     val cardDepthStyle = LocalCardDepthStyle.current
     val focusRingStyle = rememberPosterFocusRingStyle(imageUrl = effectiveImageModel, isFocused = effectivelyFocused)
+    val focusGlow = com.nuvio.tv.ui.theme.rememberPosterFocusGlow(
+        imageUrl = effectiveImageModel,
+        focusRingStyle = focusRingStyle,
+        isFocused = effectivelyFocused
+    )
     val focusedBorder = remember(focusRingStyle, cwCardShape) {
         Border(
             border = focusRingStyle.border(PosterFocusedBorderWidth, alpha = 1.0f),
@@ -179,7 +184,8 @@ internal fun FastExpandedContinueWatchingCard(
         shape = cwCardShape,
         containerColor = NuvioTheme.colors.BackgroundCard,
         focusedScale = 1f,
-        focusedBorder = focusedBorder
+        focusedBorder = focusedBorder,
+        focusedGlow = focusGlow
     ) {
         Column(
             modifier = Modifier.nuvioCardDepth(

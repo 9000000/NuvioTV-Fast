@@ -81,6 +81,7 @@ import androidx.media3.common.Player
 import com.nuvio.tv.R
 import com.nuvio.tv.ui.leanback.core.LeanbackColorEngine
 import com.nuvio.tv.ui.leanback.core.PlayStoreGlowView
+import com.nuvio.tv.ui.leanback.core.rememberLeanbackThemeStyle
 import com.nuvio.tv.ui.theme.NuvioTheme
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -480,26 +481,39 @@ private fun GuideGridChannelTile(
         { extracted: Int -> dominantColorInt = extracted }
     }
 
-    val resolvedGlowInt = resolveChannelGlowColor(dominantColorInt)
-    // Focus border follows the channel's dominant logo color (same tint as the glow core).
+    val leanbackThemeStyle = rememberLeanbackThemeStyle()
+    val rawGlowInt = resolveChannelGlowColor(dominantColorInt)
+    val resolvedGlowInt = leanbackThemeStyle.resolveGlowColor(
+        dominantColor = rawGlowInt,
+        fallbackColor = DEFAULT_TILE_GLOW_COLOR
+    )
+    val resolvedBorderInt = leanbackThemeStyle.resolveFocusedBorderColor(
+        dominantColor = rawGlowInt,
+        blendWithDominant = true
+    )
     val animatedFocusBorderColor by animateColorAsState(
-        targetValue = Color(ColorUtils.blendARGB(resolvedGlowInt, AndroidColor.WHITE, 0.15f)),
+        targetValue = if (leanbackThemeStyle.hideFocusBorder || resolvedBorderInt == AndroidColor.TRANSPARENT) {
+            Color(0x28FFFFFF)
+        } else {
+            Color(ColorUtils.blendARGB(resolvedBorderInt, AndroidColor.WHITE, 0.15f))
+        },
         animationSpec = tween(durationMillis = 120),
         label = "channelTileFocusBorderColor"
     )
 
     val borderColor = when {
-        isFocused -> animatedFocusBorderColor
+        isFocused && !leanbackThemeStyle.hideFocusBorder -> animatedFocusBorderColor
         isPlaying -> LIVE_RED
         else -> Color(0x28FFFFFF)
     }
     val borderWidth = when {
-        isFocused -> 2.dp
+        isFocused && !leanbackThemeStyle.hideFocusBorder -> 2.dp
         isPlaying -> 1.5.dp
         else -> 0.5.dp
     }
+    val bgTintInt = if (resolvedGlowInt != AndroidColor.TRANSPARENT) resolvedGlowInt else rawGlowInt
     val bgColor = when {
-        isFocused -> Color(ColorUtils.blendARGB(AndroidColor.rgb(26, 26, 36), resolvedGlowInt, 0.14f))
+        isFocused -> Color(ColorUtils.blendARGB(AndroidColor.rgb(26, 26, 36), bgTintInt, 0.14f))
         isPlaying -> Color(0xFF221C24)
         else -> CardBgColor
     }
@@ -514,7 +528,10 @@ private fun GuideGridChannelTile(
             deferredGlowReady = true
         }
     }
-    val showGlow = isFocused && (!deferGlow || deferredGlowReady)
+    val showGlow = isFocused &&
+        !leanbackThemeStyle.hideFocusBorder &&
+        resolvedGlowInt != AndroidColor.TRANSPARENT &&
+        (!deferGlow || deferredGlowReady)
 
     val density = LocalDensity.current
     val cornerRadiusPx = with(density) { 10.dp.toPx() }

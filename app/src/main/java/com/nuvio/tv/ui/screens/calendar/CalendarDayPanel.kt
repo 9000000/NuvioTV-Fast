@@ -232,11 +232,22 @@ private fun CalendarEpisodeRow(
                 .build()
         }
     }
+    val posterFocusRing = com.nuvio.tv.ui.theme.rememberPosterFocusRingStyle(
+        imageUrl = image,
+        isFocused = focused
+    )
+    val posterFocusGlow = com.nuvio.tv.ui.theme.rememberPosterFocusGlow(
+        imageUrl = image,
+        focusRingStyle = posterFocusRing,
+        isFocused = focused,
+        elevation = 14.dp
+    )
     LightweightCard(
         onClick = onClick,
         shape = shape,
         containerColor = if (focused) NuvioTheme.colors.FocusBackground else Color.Transparent,
-        focusedBorder = Border(border = NuvioTheme.focusRing.border(2.dp), shape = shape),
+        focusedBorder = Border(border = posterFocusRing.border(2.dp), shape = shape),
+        focusedGlow = posterFocusGlow,
         modifier = Modifier
             .fillMaxWidth()
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)

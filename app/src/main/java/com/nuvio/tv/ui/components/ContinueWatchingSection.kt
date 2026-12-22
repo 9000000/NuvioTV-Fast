@@ -702,6 +702,15 @@ fun ContinueWatchingCard(
     
     val bgCardColor = NuvioTheme.colors.BackgroundCard
     val backgroundPainter = remember(bgCardColor) { androidx.compose.ui.graphics.painter.ColorPainter(bgCardColor) }
+    val posterFocusRing = com.nuvio.tv.ui.theme.rememberPosterFocusRingStyle(
+        imageUrl = effectiveImageModel,
+        isFocused = isFocused
+    )
+    val posterFocusGlow = com.nuvio.tv.ui.theme.rememberPosterFocusGlow(
+        imageUrl = effectiveImageModel,
+        focusRingStyle = posterFocusRing,
+        isFocused = isFocused
+    )
 
     LightweightCard(
         onClick = {
@@ -749,10 +758,11 @@ fun ContinueWatchingCard(
             Border.None
         } else {
             Border(
-                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                border = posterFocusRing.border(NuvioTheme.spacing.xxs),
                 shape = cwCardShape
             )
-        }
+        },
+        focusedGlow = if (textBelowArtwork) androidx.tv.material3.Glow.None else posterFocusGlow
     ) {
         if (isWideStyle) {
             WideCardContent(
@@ -817,7 +827,7 @@ fun ContinueWatchingCard(
                     .then(
                         if (textBelowArtwork && isFocused) {
                             Modifier.border(
-                                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
+                                border = posterFocusRing.border(NuvioTheme.spacing.xxs),
                                 shape = cwClipShape
                             )
                         } else {

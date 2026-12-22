@@ -411,11 +411,19 @@ private fun RowScope.MonthCell(
         cell.day != null -> NuvioTheme.colors.BackgroundCard
         else -> NuvioTheme.colors.BackgroundCard.copy(alpha = 0.45f)
     }
+    val posterFocusRing = NuvioTheme.posterFocusRing
+    val posterFocusGlow = com.nuvio.tv.ui.theme.rememberPosterFocusGlow(
+        imageUrl = null,
+        focusRingStyle = posterFocusRing,
+        isFocused = focused,
+        elevation = 12.dp
+    )
     LightweightCard(
         onClick = { onClick(cell) },
         shape = shape,
         containerColor = containerColor,
-        focusedBorder = Border(border = NuvioTheme.focusRing.border(2.dp), shape = shape),
+        focusedBorder = Border(border = posterFocusRing.border(2.dp), shape = shape),
+        focusedGlow = posterFocusGlow,
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
