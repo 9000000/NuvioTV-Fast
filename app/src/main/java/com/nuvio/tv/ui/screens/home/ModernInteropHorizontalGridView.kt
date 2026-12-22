@@ -16,8 +16,8 @@ import com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec
 import com.nuvio.tv.ui.leanback.core.LeanbackCollapseTransitionHelper
 
 internal const val MAX_HORIZONTAL_LOOKAHEAD = 2
-private const val HORIZONTAL_REPEAT_INTERVAL_MS = 85L
-private const val HORIZONTAL_HOLD_SCROLL_DURATION_MS = 105
+private const val HORIZONTAL_REPEAT_INTERVAL_MS = 115L
+private const val HORIZONTAL_HOLD_SCROLL_DURATION_MS = 140
 private val HORIZONTAL_HOLD_LINEAR_INTERPOLATOR = LinearInterpolator()
 
 internal fun computeNextHorizontalTargetPosition(

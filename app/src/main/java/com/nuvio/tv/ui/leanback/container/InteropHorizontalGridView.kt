@@ -17,8 +17,8 @@ import com.nuvio.tv.ui.leanback.core.LeanbackCollapseTransitionHelper
 import com.nuvio.tv.ui.leanback.holder.LeanbackBaseViewHolder
 import com.nuvio.tv.ui.screens.home.computeNextHorizontalTargetPosition
 
-private const val HORIZONTAL_REPEAT_INTERVAL_MS = 85L
-private const val HORIZONTAL_HOLD_SCROLL_DURATION_MS = 105
+private const val HORIZONTAL_REPEAT_INTERVAL_MS = 115L
+private const val HORIZONTAL_HOLD_SCROLL_DURATION_MS = 140
 private val HORIZONTAL_HOLD_LINEAR_INTERPOLATOR = LinearInterpolator()
 
 /**
