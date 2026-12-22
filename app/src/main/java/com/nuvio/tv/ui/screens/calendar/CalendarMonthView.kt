@@ -1,9 +1,10 @@
 package com.nuvio.tv.ui.screens.calendar
 
 import android.text.format.DateFormat
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -40,14 +41,12 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -339,9 +338,14 @@ private fun MonthGrid(
     val slideDistancePx = with(LocalDensity.current) { MonthSlideDistance.toPx() }
     val slide = remember { Animatable(0f) }
     val slideSign = if (isRtlLayout()) -1f else 1f
+    val isRtl = isRtlLayout()
+    val openSidebar = com.nuvio.tv.LocalOpenSidebar.current
+    val cellShape = remember { RoundedCornerShape(10.dp) }
+    val selectedColor = NuvioTheme.focusRing.solidColor
+    val selectedBorder = remember(selectedColor) { BorderStroke(1.5.dp, selectedColor.copy(alpha = 0.7f)) }
+    val animationsEnabled = NuvioTheme.animationsEnabled
     var shownMonth by remember { mutableStateOf(month) }
     val slideEasing = NuvioTheme.motion.easings.emphasized
-    val animationsEnabled = NuvioTheme.animationsEnabled
     LaunchedEffect(month) {
         val direction = month.compareTo(shownMonth).sign
         shownMonth = month
@@ -371,12 +375,19 @@ private fun MonthGrid(
                         .fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(CellGap)
                 ) {
-                    week.forEach { cell ->
+                    week.forEachIndexed { dayIndex, cell ->
+                        val isLeadingEdge = if (isRtl) dayIndex == week.lastIndex else dayIndex == 0
                         key(cell.date.toEpochDay()) {
                             MonthCell(
                                 cell = cell,
+                                shape = cellShape,
+                                selectedBorder = selectedBorder,
                                 isSelected = isSelected,
                                 focusRequester = requesters.getValue(cell.date),
+                                animationsEnabled = animationsEnabled,
+                                isLeadingEdge = isLeadingEdge,
+                                isRtl = isRtl,
+                                openSidebar = openSidebar,
                                 onFocused = onCellFocused,
                                 onClick = onCellClick
                             )
@@ -392,19 +403,18 @@ private fun MonthGrid(
 @Composable
 private fun RowScope.MonthCell(
     cell: CalendarMonthCell,
+    shape: RoundedCornerShape,
+    selectedBorder: BorderStroke,
     isSelected: (LocalDate) -> Boolean,
     focusRequester: FocusRequester,
+    animationsEnabled: Boolean,
+    isLeadingEdge: Boolean,
+    isRtl: Boolean,
+    openSidebar: (() -> Unit)?,
     onFocused: (LocalDate) -> Unit,
     onClick: (CalendarMonthCell) -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scaleState = animateFloatAsState(
-        targetValue = if (focused) CELL_FOCUS_SCALE else 1f,
-        animationSpec = NuvioMotion.focusTween(),
-        label = "calendarCellScale"
-    )
-    val shape = remember { RoundedCornerShape(10.dp) }
-    val selectedColor = NuvioTheme.focusRing.solidColor
     val containerColor = when {
         focused -> NuvioTheme.colors.FocusBackground
         !cell.inMonth -> Color.Transparent
@@ -416,35 +426,41 @@ private fun RowScope.MonthCell(
         imageUrl = null,
         focusRingStyle = posterFocusRing,
         isFocused = focused,
+        enabled = animationsEnabled,
         elevation = 12.dp
     )
+    val showSelectedOutline = !focused && isSelected(cell.date)
     LightweightCard(
         onClick = { onClick(cell) },
         shape = shape,
         containerColor = containerColor,
         focusedBorder = Border(border = posterFocusRing.border(2.dp), shape = shape),
         focusedGlow = posterFocusGlow,
+        focusedScale = if (animationsEnabled) CELL_FOCUS_SCALE else 1f,
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
-            .graphicsLayer {
-                val s = scaleState.value
-                scaleX = s
-                scaleY = s
-            }
-            .drawWithContent {
-                drawContent()
-                if (!focused && isSelected(cell.date)) {
-                    val stroke = 1.5.dp.toPx()
-                    drawRoundRect(
-                        color = selectedColor.copy(alpha = 0.7f),
-                        topLeft = androidx.compose.ui.geometry.Offset(stroke / 2, stroke / 2),
-                        size = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke),
-                        cornerRadius = CornerRadius(10.dp.toPx()),
-                        style = Stroke(stroke)
-                    )
+            .then(if (showSelectedOutline) Modifier.border(selectedBorder, shape) else Modifier)
+            .then(
+                if (isLeadingEdge && openSidebar != null) {
+                    Modifier.onPreviewKeyEvent { event ->
+                        val native = event.nativeKeyEvent
+                        val towardSidebar = if (isRtl) {
+                            native.keyCode == AndroidKeyEvent.KEYCODE_DPAD_RIGHT
+                        } else {
+                            native.keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT
+                        }
+                        if (native.action == AndroidKeyEvent.ACTION_DOWN && towardSidebar) {
+                            openSidebar()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                } else {
+                    Modifier
                 }
-            }
+            )
             .focusRequester(focusRequester)
             .onFocusChanged { state ->
                 focused = state.isFocused
@@ -455,9 +471,8 @@ private fun RowScope.MonthCell(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(NuvioTheme.spacing.xs)
-                .graphicsLayer { alpha = if (cell.inMonth) 1f else 0.4f }
         ) {
-            DayNumber(cell = cell)
+            DayNumber(cell = cell, alpha = if (cell.inMonth) 1f else 0.4f)
             if (cell.artwork.isNotEmpty()) {
                 ArtworkStack(
                     artwork = cell.artwork,
@@ -471,29 +486,30 @@ private fun RowScope.MonthCell(
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun DayNumber(cell: CalendarMonthCell) {
+private fun DayNumber(cell: CalendarMonthCell, alpha: Float = 1f) {
     val text = cell.date.dayOfMonth.toString()
     if (cell.isToday) {
         Box(
             modifier = Modifier
                 .size(22.dp)
                 .clip(CircleShape)
-                .background(NuvioTheme.focusRing.solidColor),
+                .background(NuvioTheme.focusRing.solidColor.copy(alpha = alpha)),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
-                color = NuvioTheme.colors.Background
+                color = NuvioTheme.colors.Background.copy(alpha = alpha)
             )
         }
     } else {
+        val baseColor = if (cell.day != null) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextSecondary
         Text(
             text = text,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (cell.day != null) FontWeight.Bold else FontWeight.Medium,
-            color = if (cell.day != null) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextSecondary,
+            color = baseColor.copy(alpha = baseColor.alpha * alpha),
             modifier = Modifier.padding(start = NuvioTheme.spacing.xxs)
         )
     }
@@ -520,7 +536,7 @@ private fun ArtworkStack(
                         ImageRequest.Builder(context)
                             .data(it)
                             .size(width = widthPx, height = heightPx)
-                            .crossfade(true)
+                            .crossfade(false)
                             .build()
                     }
                 }

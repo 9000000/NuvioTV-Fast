@@ -72,9 +72,16 @@ fun UpdateBannerHost(
     val update = state.update ?: state.installedUpdate
     val showBanner = state.showBanner && update != null
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            content()
+        }
+
         AnimatedVisibility(
             visible = showBanner,
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter),
             enter = expandVertically(
                 expandFrom = Alignment.Top,
                 animationSpec = tween(durationMillis = 300)
@@ -98,14 +105,6 @@ fun UpdateBannerHost(
                     onDismiss = onDismissBanner
                 )
             }
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-        ) {
-            content()
         }
     }
 
