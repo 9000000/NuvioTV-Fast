@@ -7,11 +7,11 @@ import com.nuvio.tv.LocaleCache
 import com.nuvio.tv.core.build.AppFeaturePolicy
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.core.poster.CustomPosterScreen
-import com.nuvio.tv.core.poster.patternForScreen
-import com.nuvio.tv.core.poster.withCustomPosterUrls
+import com.nuvio.tv.core.poster.withHomeLandscapePosters
 import com.nuvio.tv.core.tmdb.TmdbEnrichment
 import com.nuvio.tv.data.mediaserver.ServerItemRef
 import com.nuvio.tv.data.trailer.TrailerPlaybackSource
+import com.nuvio.tv.domain.model.CatalogRow
 import com.nuvio.tv.domain.model.FocusedPosterTrailerPlaybackTarget
 import com.nuvio.tv.domain.model.HomeImdbRatingsVisibility
 import com.nuvio.tv.domain.model.DetailImdbRatingsVisibility
@@ -309,6 +309,7 @@ private data class ContinueWatchingPosterInput(
     val enabled: Boolean,
     val pattern: String,
     val screens: Set<CustomPosterScreen>,
+    val catalogRows: List<CatalogRow>,
     val continueWatchingItems: List<ContinueWatchingItem>,
     val upcomingItems: List<ContinueWatchingItem>,
 )
@@ -341,6 +342,7 @@ internal fun HomeViewModel.observeModernHomePresentationPipeline() {
                                 enabled = state.continueWatchingEnabled,
                                 pattern = state.customPosterUrlPattern,
                                 screens = state.customPosterEnabledScreens,
+                                catalogRows = state.catalogRows,
                                 continueWatchingItems = state.continueWatchingItems,
                                 upcomingItems = state.upcomingItems,
                             )
@@ -350,14 +352,17 @@ internal fun HomeViewModel.observeModernHomePresentationPipeline() {
                             if (!input.enabled) {
                                 ContinueWatchingPosterOverlay(emptyList(), emptyList())
                             } else {
-                                val pattern = patternForScreen(
-                                    input.pattern,
-                                    CustomPosterScreen.CONTINUE_WATCHING,
-                                    input.screens,
-                                )
                                 ContinueWatchingPosterOverlay(
-                                    continueWatchingItems = input.continueWatchingItems.withCustomPosterUrls(pattern),
-                                    upcomingItems = input.upcomingItems.withCustomPosterUrls(pattern),
+                                    continueWatchingItems = input.continueWatchingItems.withHomeLandscapePosters(
+                                        catalogRows = input.catalogRows,
+                                        customPosterPattern = input.pattern,
+                                        enabledScreens = input.screens
+                                    ),
+                                    upcomingItems = input.upcomingItems.withHomeLandscapePosters(
+                                        catalogRows = input.catalogRows,
+                                        customPosterPattern = input.pattern,
+                                        enabledScreens = input.screens
+                                    ),
                                 )
                             }
                         }
@@ -370,6 +375,8 @@ internal fun HomeViewModel.observeModernHomePresentationPipeline() {
                             continueWatchingItems = overlay.continueWatchingItems,
                             upcomingItems = overlay.upcomingItems,
                             useLandscapePosters = state.modernLandscapePostersEnabled,
+                            alwaysShowLandscapeClearlogo = state.alwaysShowLandscapeClearlogo,
+                            continueWatchingCardStyle = state.continueWatchingCardStyle,
                             showCatalogTypeSuffix = state.catalogTypeSuffixEnabled,
                             showFullReleaseDate = state.showFullReleaseDate,
                             showImdbRatings = state.homeImdbRatingsVisibility.showRatings,
@@ -386,9 +393,12 @@ internal fun HomeViewModel.observeModernHomePresentationPipeline() {
                                 && old.continueWatchingItems == new.continueWatchingItems
                                 && old.upcomingItems == new.upcomingItems
                                 && old.useLandscapePosters == new.useLandscapePosters
+                                && old.alwaysShowLandscapeClearlogo == new.alwaysShowLandscapeClearlogo
+                                && old.continueWatchingCardStyle == new.continueWatchingCardStyle
                                 && old.showCatalogTypeSuffix == new.showCatalogTypeSuffix
                                 && old.showFullReleaseDate == new.showFullReleaseDate
                                 && old.showImdbRatings == new.showImdbRatings
+                                && old.detailImdbRatingsVisibility == new.detailImdbRatingsVisibility
                                 && old.localeTag == new.localeTag
                                 && old.catalogRows.size == new.catalogRows.size
                         }

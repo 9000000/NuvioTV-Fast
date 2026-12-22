@@ -101,7 +101,7 @@ internal fun FastExpandedContinueWatchingCard(
     var logoLoadFailed by remember(rawLogoUrl) { mutableStateOf(false) }
 
     val effectiveImageModel = if (usesFallbackImage) fallbackImageModel else imageModel
-    val showExpandedOverlay = expandedArtwork.showOverlay || usesFallbackImage
+    val showExpandedOverlay = false
     val expandedLogoUrl = rawLogoUrl?.takeIf { !logoLoadFailed }
     val titleText = remember(progress, nextUp) { progress?.name ?: nextUp?.name.orEmpty() }
 

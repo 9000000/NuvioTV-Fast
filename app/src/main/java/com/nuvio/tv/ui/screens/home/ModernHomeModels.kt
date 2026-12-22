@@ -628,7 +628,7 @@ internal fun buildContinueWatchingItem(
         payload = ModernPayload.ContinueWatching(
             item = item,
             fallbackImageUrl = expandedArtwork.fallbackUrl,
-            showClearlogoOverlay = expandedArtwork.showOverlay
+            showClearlogoOverlay = false
         )
     )
 }

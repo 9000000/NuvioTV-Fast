@@ -1,9 +1,17 @@
 package com.nuvio.tv.ui.components
 
+import com.nuvio.tv.core.poster.CustomPosterScreen
+import com.nuvio.tv.core.poster.withHomeLandscapePosters
+import com.nuvio.tv.domain.model.CatalogRow
+import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.ContinueWatchingCardStyle
+import com.nuvio.tv.domain.model.MetaPreview
+import com.nuvio.tv.domain.model.PosterShape
 import com.nuvio.tv.domain.model.WatchProgress
 import com.nuvio.tv.ui.screens.home.ContinueWatchingItem
 import com.nuvio.tv.ui.screens.home.NextUpInfo
+import com.nuvio.tv.ui.screens.home.logoUrl
+import com.nuvio.tv.ui.screens.home.resolveExpandedBackdropArtwork
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -267,5 +275,146 @@ class ContinueWatchingImageModelTest {
         Thread.sleep(45L)
         assertFalse("https://img.example/poster.jpg" in set)
         assertEquals(0, set.size)
+    }
+
+    @Test
+    fun `expanded continue watching artwork prefers custom landscape poster over backdrop and ignores episode thumbnail`() {
+        val item = inProgress(
+            poster = "poster.jpg",
+            backdrop = "backdrop.jpg",
+            thumbnail = "thumb.jpg"
+        ).copy(
+            progress = inProgress().progress.copy(
+                poster = "poster.jpg",
+                backdrop = "backdrop.jpg",
+                logo = "logo.png"
+            ),
+            customLandscapePoster = "custom-landscape.jpg",
+            originalPoster = "raw-poster.jpg"
+        )
+
+        val resolved = item.resolveExpandedBackdropArtwork(alwaysShowLandscapeClearlogo = false)
+
+        assertEquals("custom-landscape.jpg", resolved.imageUrl)
+        assertEquals("backdrop.jpg", resolved.fallbackUrl)
+        assertEquals("logo.png", item.logoUrl)
+        assertTrue(resolved.usesLandscapePosterArt)
+        assertFalse(resolved.showOverlay)
+    }
+
+    @Test
+    fun `expanded continue watching artwork uses backdrop when override is on or no custom landscape`() {
+        val itemWithCustom = nextUp(
+            poster = "poster.jpg",
+            backdrop = "backdrop.jpg",
+            thumbnail = "thumb.jpg"
+        ).copy(
+            info = nextUp().info.copy(
+                poster = "poster.jpg",
+                backdrop = "backdrop.jpg",
+                logo = "logo.png",
+                thumbnail = "thumb.jpg"
+            ),
+            customLandscapePoster = "custom-landscape.jpg"
+        )
+
+        val overrideOn = itemWithCustom.resolveExpandedBackdropArtwork(alwaysShowLandscapeClearlogo = true)
+        assertEquals("backdrop.jpg", overrideOn.imageUrl)
+        assertEquals("poster.jpg", overrideOn.fallbackUrl)
+        assertEquals("logo.png", itemWithCustom.logoUrl)
+        assertFalse(overrideOn.usesLandscapePosterArt)
+
+        val withoutCustom = itemWithCustom.copy(customLandscapePoster = null)
+            .resolveExpandedBackdropArtwork(alwaysShowLandscapeClearlogo = false)
+        assertEquals("backdrop.jpg", withoutCustom.imageUrl)
+    }
+
+    @Test
+    fun `expanded continue watching artwork falls back to poster and skips broken urls without ever using episode thumbnail`() {
+        brokenImageUrls.add("backdrop.jpg")
+        val inProgressItem = inProgress(
+            poster = "poster.jpg",
+            backdrop = "backdrop.jpg",
+            thumbnail = "thumb.jpg"
+        )
+        val inProgressResolved = inProgressItem.resolveExpandedBackdropArtwork(
+            alwaysShowLandscapeClearlogo = false,
+            brokenUrls = brokenImageUrls
+        )
+        assertEquals("poster.jpg", inProgressResolved.imageUrl)
+
+        val thumbnailOnlyUpcoming = nextUp(
+            poster = null,
+            backdrop = null,
+            thumbnail = "thumb.jpg",
+            hasAired = false
+        )
+        val upcomingResolved = thumbnailOnlyUpcoming.resolveExpandedBackdropArtwork(
+            alwaysShowLandscapeClearlogo = false
+        )
+        assertNull(upcomingResolved.imageUrl)
+    }
+
+    @Test
+    fun `continue watching inherits addon and catalog landscapePoster and falls back to home custom poster pattern`() {
+        val cwItem = inProgress(
+            poster = "poster.jpg",
+            backdrop = "tmdb-backdrop.jpg",
+            thumbnail = "thumb.jpg"
+        ).copy(
+            progress = inProgress().progress.copy(
+                contentId = "tt123456",
+                poster = "poster.jpg",
+                backdrop = "tmdb-backdrop.jpg",
+                logo = "clearlogo.png"
+            )
+        )
+        val catalogRow = CatalogRow(
+            addonId = "addon1",
+            addonName = "Addon",
+            addonBaseUrl = "https://addon.example",
+            catalogId = "cat1",
+            catalogName = "Trending",
+            type = ContentType.MOVIE,
+            items = listOf(
+                MetaPreview(
+                    id = "tmdb:999",
+                    imdbId = "tt123456",
+                    type = ContentType.MOVIE,
+                    name = "Ramayana",
+                    poster = "poster.jpg",
+                    posterShape = PosterShape.POSTER,
+                    background = "tmdb-backdrop.jpg",
+                    logo = "clearlogo.png",
+                    description = null,
+                    releaseInfo = "2026",
+                    imdbRating = null,
+                    genres = emptyList(),
+                    landscapePoster = "https://addon.example/ramayana-landscape-title.jpg"
+                )
+            )
+        )
+
+        val enriched = listOf(cwItem).withHomeLandscapePosters(
+            catalogRows = listOf(catalogRow),
+            customPosterPattern = "",
+            enabledScreens = CustomPosterScreen.ALL
+        ).single()
+
+        val resolved = enriched.resolveExpandedBackdropArtwork(alwaysShowLandscapeClearlogo = false)
+        assertEquals("https://addon.example/ramayana-landscape-title.jpg", resolved.imageUrl)
+        assertEquals("tmdb-backdrop.jpg", resolved.fallbackUrl)
+        assertTrue(resolved.usesLandscapePosterArt)
+        assertFalse(resolved.showOverlay)
+
+        // When only HOME screen is enabled for custom posters, CW inherits the HOME {shape}=landscape URL.
+        val fromHomePattern = listOf(cwItem).withHomeLandscapePosters(
+            catalogRows = emptyList(),
+            customPosterPattern = "https://posters.example/{shape}/{imdb_id}.jpg",
+            enabledScreens = setOf(CustomPosterScreen.HOME)
+        ).single()
+        val resolvedFromHome = fromHomePattern.resolveExpandedBackdropArtwork(alwaysShowLandscapeClearlogo = false)
+        assertEquals("https://posters.example/landscape/tt123456.jpg", resolvedFromHome.imageUrl)
+        assertTrue(resolvedFromHome.usesLandscapePosterArt)
     }
 }
