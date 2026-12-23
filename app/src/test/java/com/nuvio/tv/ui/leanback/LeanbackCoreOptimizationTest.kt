@@ -778,6 +778,18 @@ class LeanbackCoreOptimizationTest {
         assertEquals(dominantNeon, rainbowStyle.resolveGlowColor(dominantNeon))
         assertEquals(dominantNeon, themeStyle.resolveGlowColor(dominantNeon))
         assertEquals(0xFFF59E0B.toInt(), themeStyle.resolveGlowColor(0, fallbackColor = 0xFFF59E0B.toInt()))
+
+        // 6. PRISM -> marks isPrismBorder = true, isRainbowBorder = false, and disables Skia glow bloom
+        val prismRingColor = 0xFFEAF2FF.toInt()
+        val prismStyle = com.nuvio.tv.ui.leanback.core.LeanbackThemeStyle(
+            posterBorderStyle = com.nuvio.tv.domain.model.PosterBorderStyle.PRISM,
+            focusRingColor = prismRingColor,
+            focusGradientColors = listOf(0xFF84B6FF.toInt(), 0xFFFFFFFF.toInt(), 0xFFFFBA74.toInt())
+        )
+        assertTrue(prismStyle.isPrismBorder)
+        assertTrue(!prismStyle.isRainbowBorder)
+        assertEquals(prismRingColor, prismStyle.resolveFocusedBorderColor(dominantNeon, blendWithDominant = true))
+        assertEquals(0, prismStyle.resolveGlowColor(dominantNeon))
     }
 
     @Test
@@ -1278,6 +1290,71 @@ class LeanbackCoreOptimizationTest {
         // Updating backdropUrl updates the stored item cleanly
         adapter.submitItems(listOf(baseItem.copy(backdropUrl = "https://example.com/b2.jpg")))
         assertEquals("https://example.com/b2.jpg", (adapter.getItem(0) as LeanbackCardItem.Poster).backdropUrl)
+    }
+
+    @Test
+    fun `modern horizontal grid resets scroll state unconditionally on idle and skips intermediate ring moves`() {
+        val root = listOf(java.io.File("src/main/java"), java.io.File("app/src/main/java")).first { it.isDirectory }
+        val gridSource = java.io.File(root, "com/nuvio/tv/ui/screens/home/ModernInteropHorizontalGridView.kt").readText()
+        val scrollListener = gridSource
+            .substringAfter("override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int)")
+            .substringBefore("override fun onScrolled(")
+
+        // Regression guard for commit 0bc5e7b4c: there must only be one isReturningToFirstActive() guard
+        // inside onScrollStateChanged, and idle cleanup must run outside it.
+        val guardCount = Regex("if \\(isReturningToFirstActive\\(\\)\\)").findAll(scrollListener).count()
+        assertEquals(1, guardCount)
+        val afterGuard = scrollListener.substringAfter("clearReturningToFirst()")
+        assertTrue(afterGuard.contains("isHoldingHorizontalKey = false"))
+        assertTrue(afterGuard.contains("pendingTargetPosition = RecyclerView.NO_POSITION"))
+        assertTrue(afterGuard.contains("syncHorizontalScrollSignal(false)"))
+        assertTrue(afterGuard.contains("rowAdapter?.flushPendingFocusedItem()"))
+        assertTrue(afterGuard.contains("rowAdapter?.onScrollSettled()"))
+        assertTrue(afterGuard.contains("floatingRingView?.onScrollSettled()"))
+
+        val selectedListener = gridSource
+            .substringAfter("override fun onChildViewHolderSelected(")
+            .substringBefore("val totalCount = rowAdapter?.itemCount")
+        assertTrue(selectedListener.contains("if (!isIntermediateWhilePending)"))
+
+        val adapterSource = java.io.File(root, "com/nuvio/tv/ui/screens/home/LeanbackModernRowAdapter.kt").readText()
+        val focusGuard = adapterSource
+            .substringAfter("// Placeholder-to-Data Focus Guard")
+            .substringBefore("val hostRv = attachedRecyclerView")
+        assertTrue(focusGuard.contains("rv.activePendingTargetPosition()"))
+
+        // Regression guard: spurious SCROLL_STATE_IDLE during setSelectedPositionSmooth and
+        // backward transient selections emitted by GridLayoutManager must be ignored.
+        assertTrue(scrollListener.contains("if (isDispatchingHorizontalMove)"))
+        assertTrue(selectedListener.contains("if (isBackwardGlitchSelection(position))"))
+        assertTrue(gridSource.contains("private fun dispatchSelectedPosition("))
+
+        val rowSource = java.io.File(root, "com/nuvio/tv/ui/screens/home/LeanbackModernRow.kt").readText()
+        assertTrue(rowSource.contains("if (initialFocusPosition in items.indices && !gridView.hasFocus() && !initialScrollApplied)"))
+
+        // Regression guard: deferred requestChildFocus while busy layout must drop stale old children
+        val requestChildFocusBody = gridSource
+            .substringAfter("override fun requestChildFocus(child: View?, focused: View?)")
+            .substringBefore("super.requestChildFocus(child, focused)\n        val target")
+        assertTrue(requestChildFocusBody.contains("childStillFocused"))
+        assertTrue(requestChildFocusBody.contains("childPos != liveTarget"))
+
+        val classicSource = java.io.File(root, "com/nuvio/tv/ui/leanback/container/InteropHorizontalGridView.kt").readText()
+        val classicRequestChildFocus = classicSource
+            .substringAfter("override fun requestChildFocus(child: View?, focused: View?)")
+            .substringBefore("override fun clearChildFocus")
+        assertTrue(classicRequestChildFocus.contains("childStillFocused"))
+        assertTrue(classicRequestChildFocus.contains("childPos != liveTarget"))
+
+        // Regression guard: avoid Leanback PF_FORCE_FULL_LAYOUT smooth-scroll abort when isLayoutRequested
+        assertTrue(gridSource.contains("if (smooth && isLayoutRequested && isAttachedToWindow && !isDetaching)"))
+        assertTrue(classicSource.contains("if (isLayoutRequested && isAttachedToWindow)"))
+        assertTrue(adapterSource.contains("internal class FixedSizePosterImageView"))
+        assertTrue(adapterSource.contains("private fun View.setOverlayVisible("))
+        // Ensure no temporary HScrollTrace debug logs remain
+        assertTrue(!gridSource.contains("HScrollTrace"))
+        assertTrue(!adapterSource.contains("HScrollTrace"))
+        assertTrue(!rowSource.contains("HScrollTrace"))
     }
 
     private fun createUniversalAdapter(): LeanbackUniversalAdapter = LeanbackUniversalAdapter(

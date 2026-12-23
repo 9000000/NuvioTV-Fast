@@ -60,9 +60,12 @@ data class LayoutSettingsUiState(
     val catalogAddonNameEnabled: Boolean = true,
     val catalogTypeSuffixEnabled: Boolean = true,
     val classicFocusGradientEnabled: Boolean = false,
-    val focusedPosterBackdropExpandEnabled: Boolean = true,
-    val focusedPosterBackdropExpandDelaySeconds: Int = 3,
-    val focusedPosterBackdropTrailerEnabled: Boolean = false,
+    val focusedPosterBackdropExpandEnabled: Boolean =
+        com.nuvio.tv.core.config.ForkDefaults.FOCUSED_POSTER_BACKDROP_EXPAND_ENABLED,
+    val focusedPosterBackdropExpandDelaySeconds: Int =
+        com.nuvio.tv.core.config.ForkDefaults.FOCUSED_POSTER_BACKDROP_EXPAND_DELAY_SECONDS,
+    val focusedPosterBackdropTrailerEnabled: Boolean =
+        com.nuvio.tv.core.config.ForkDefaults.FOCUSED_POSTER_BACKDROP_TRAILER_ENABLED,
     val focusedPosterBackdropTrailerMuted: Boolean = true,
     val focusedPosterTrailerContinueInDetails: Boolean = false,
     val focusedPosterBackdropTrailerPlaybackTarget: FocusedPosterTrailerPlaybackTarget =

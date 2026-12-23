@@ -115,9 +115,43 @@ class InteropHorizontalGridView @JvmOverloads constructor(
     private var lastHorizontalKeyTime = 0L
     private var lastVerticalKeyTime = 0L
     private var pendingTargetPosition = RecyclerView.NO_POSITION
+    private var deferredSmoothTarget = RecyclerView.NO_POSITION
+    private var deferredSmoothToken = 0
+
+    private fun cancelDeferredSmoothSelection() {
+        deferredSmoothTarget = RecyclerView.NO_POSITION
+        deferredSmoothToken++
+    }
+
+    private fun flushDeferredSmoothSelection(token: Int, fallbackTarget: Int) {
+        if (token != deferredSmoothToken || !isAttachedToWindow) return
+        cancelDeferredSmoothSelection()
+        val total = universalAdapter?.itemCount ?: 0
+        if (total <= 0) return
+        val liveTarget = pendingTargetPosition
+            .takeIf { it in 0 until total }
+            ?: fallbackTarget.coerceIn(0, total - 1)
+        setSelectedPositionSmooth(liveTarget)
+    }
+
+    private fun dispatchSmoothSelection(target: Int) {
+        cancelDeferredSmoothSelection()
+        if (isLayoutRequested && isAttachedToWindow) {
+            deferredSmoothTarget = target
+            val token = deferredSmoothToken
+            postOnAnimation {
+                if (token == deferredSmoothToken && deferredSmoothTarget != RecyclerView.NO_POSITION && !isLayoutRequested) {
+                    flushDeferredSmoothSelection(token, deferredSmoothTarget)
+                }
+            }
+            return
+        }
+        setSelectedPositionSmooth(target)
+    }
     var restoredPosition: Int = 0
 
     fun prepareForRowChange() {
+        cancelDeferredSmoothSelection()
         collapseTransitionHelper.cancel(resetTranslations = true)
         universalAdapter?.collapseExpandedCardImmediate()
         val wasHolding = isHoldingHorizontalKey
@@ -130,6 +164,7 @@ class InteropHorizontalGridView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
+        cancelDeferredSmoothSelection()
         collapseTransitionHelper.cancel(resetTranslations = true)
     }
 
@@ -294,9 +329,24 @@ class InteropHorizontalGridView @JvmOverloads constructor(
     override fun requestChildFocus(child: View?, focused: View?) {
         if (isBusyLayout) {
             post {
-                if (isAttachedToWindow && child != null && isChildOfThis(child)) {
-                    super.requestChildFocus(child, focused)
+                if (!isAttachedToWindow || child == null || !isChildOfThis(child)) {
+                    return@post
                 }
+                val childPos = getChildAdapterPosition(child)
+                val liveTarget = when {
+                    pendingTargetPosition != RecyclerView.NO_POSITION -> pendingTargetPosition
+                    selectedPosition != RecyclerView.NO_POSITION -> selectedPosition
+                    else -> RecyclerView.NO_POSITION
+                }
+                val childStillFocused = child.hasFocus() || (focused != null && focused.hasFocus())
+                if (!childStillFocused ||
+                    (liveTarget != RecyclerView.NO_POSITION &&
+                        childPos != RecyclerView.NO_POSITION &&
+                        childPos != liveTarget)
+                ) {
+                    return@post
+                }
+                super.requestChildFocus(child, focused)
             }
             return
         }
@@ -365,6 +415,11 @@ class InteropHorizontalGridView @JvmOverloads constructor(
         } catch (e: Exception) {
             android.util.Log.e("InteropHorizontalGridView", "Layout error in row", e)
         }
+        if (deferredSmoothTarget != RecyclerView.NO_POSITION) {
+            val target = deferredSmoothTarget
+            val token = deferredSmoothToken
+            post { flushDeferredSmoothSelection(token, target) }
+        }
     }
 
     override fun removeViewAt(index: Int) {
@@ -401,6 +456,7 @@ class InteropHorizontalGridView @JvmOverloads constructor(
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
         if (!gainFocus) {
+            cancelDeferredSmoothSelection()
             val wasHolding = isHoldingHorizontalKey
             isHoldingHorizontalKey = false
             pendingTargetPosition = RecyclerView.NO_POSITION
@@ -581,7 +637,7 @@ class InteropHorizontalGridView @JvmOverloads constructor(
                     }
                     return
                 }
-                setSelectedPositionSmooth(target)
+                dispatchSmoothSelection(target)
                 if (!isHoldingHorizontalKey) {
                     val nextVh = findViewHolderForAdapterPosition(target)
                     if (nextVh != null) {

@@ -1,6 +1,7 @@
 package com.nuvio.tv.ui.components
 
 import com.nuvio.tv.ui.screens.home.continueWatchingItemKey
+import com.nuvio.tv.ui.theme.prismFocusRing
 
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.BorderStroke
@@ -702,6 +703,8 @@ fun ContinueWatchingCard(
     
     val bgCardColor = NuvioTheme.colors.BackgroundCard
     val backgroundPainter = remember(bgCardColor) { androidx.compose.ui.graphics.painter.ColorPainter(bgCardColor) }
+    val isPrismBorder = com.nuvio.tv.ui.theme.LocalPosterBorderStyle.current ==
+        com.nuvio.tv.domain.model.PosterBorderStyle.PRISM
     val posterFocusRing = com.nuvio.tv.ui.theme.rememberPosterFocusRingStyle(
         imageUrl = effectiveImageModel,
         isFocused = isFocused
@@ -762,7 +765,8 @@ fun ContinueWatchingCard(
                 shape = cwCardShape
             )
         },
-        focusedGlow = if (textBelowArtwork) androidx.tv.material3.Glow.None else posterFocusGlow
+        focusedGlow = if (textBelowArtwork) androidx.tv.material3.Glow.None else posterFocusGlow,
+        prismBorderEnabled = !textBelowArtwork && isPrismBorder
     ) {
         if (isWideStyle) {
             WideCardContent(
@@ -823,9 +827,20 @@ fun ContinueWatchingCard(
                             Modifier
                         }
                     )
+                    .then(
+                        if (textBelowArtwork && isFocused && isPrismBorder) {
+                            Modifier.prismFocusRing(
+                                isFocused = true,
+                                shape = cwClipShape,
+                                enabled = true
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
                     .clip(cwClipShape)
                     .then(
-                        if (textBelowArtwork && isFocused) {
+                        if (textBelowArtwork && isFocused && !isPrismBorder) {
                             Modifier.border(
                                 border = posterFocusRing.border(NuvioTheme.spacing.xxs),
                                 shape = cwClipShape

@@ -17,9 +17,12 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.core.graphics.ColorUtils
 import androidx.recyclerview.widget.RecyclerView
+import com.nuvio.tv.ui.leanback.core.FocusArrivalTracker
 import com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec
 import com.nuvio.tv.ui.leanback.core.LeanbackThemeStyle
+import com.nuvio.tv.ui.leanback.core.PrismGlintPainter
 import com.nuvio.tv.ui.leanback.core.SkiaFocusBloomPainter
+import kotlin.random.Random
 
 internal val DEFAULT_MODERN_FOCUS_COLOR: Int = Color.parseColor("#F59E0B")
 
@@ -70,7 +73,11 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
     var themeStyle: LeanbackThemeStyle = LeanbackThemeStyle.Default
         set(value) {
             if (field != value) {
+                val wasPrism = field.isPrismBorder
                 field = value
+                if (wasPrism && !value.isPrismBorder) {
+                    cancelPrismArrival()
+                }
                 borderWidthPx = TypedValue.applyDimension(
                     TypedValue.COMPLEX_UNIT_DIP,
                     value.borderWidthDp,
@@ -107,6 +114,9 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
         set(value) {
             if (field != value) {
                 field = value
+                if (!value && themeStyle.isPrismBorder) {
+                    cancelPrismArrival()
+                }
                 applyThemeColors(lastDominantColor)
                 syncSoftwareLayer()
                 invalidate()
@@ -122,6 +132,43 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
     }
 
     private val bloomPainter = SkiaFocusBloomPainter()
+
+    private enum class PrismAnimMode { IDLE, ARRIVE_SWEEP, ORBIT, ORBIT_SETTLE, EXPAND_SPIN }
+
+    private val prismDensity: Float = context.resources.displayMetrics.density
+    private var prismPainter: PrismGlintPainter? = null
+    private var prismMode: PrismAnimMode = PrismAnimMode.IDLE
+    private var prismArrived: Float = 1f
+    private var prismSide: Int = 0
+    private var prismStartPhase: Float = Random.nextFloat()
+    private var prismOrbitPhase: Float = 0f
+    private var prismOrbitFlash: Float = 1f
+    private var prismOrbitGrow: Float = 1f
+    private var prismUseExplicitPhase: Boolean = false
+    private var prismHoldOrbitRequested: Boolean = false
+    private var prismOrbitPosted: Boolean = false
+    private var pendingPrismSweepAfterMorph: Boolean = false
+    private var prismAnimator: ValueAnimator? = null
+    private var savedNonPrismElevationPx: Float = -1f
+
+    private val prismOrbitFrameRunnable = Runnable {
+        prismOrbitPosted = false
+        if (!isAttachedToWindow || visibility != VISIBLE || !themeStyle.isPrismBorder || !isGlowEnabled) {
+            return@Runnable
+        }
+        val now = android.os.SystemClock.uptimeMillis()
+        if (prismHoldOrbitRequested || PrismGlintPainter.isOrbitActive(now)) {
+            prismMode = PrismAnimMode.ORBIT
+            prismUseExplicitPhase = true
+            prismOrbitPhase = PrismGlintPainter.currentOrbitPhase(now)
+            prismOrbitFlash = PrismGlintPainter.ORBIT_FLASH
+            prismOrbitGrow = PrismGlintPainter.ORBIT_GROW
+            invalidate()
+            scheduleNextPrismOrbitFrame()
+        } else {
+            startPrismOrbitSettle(now)
+        }
+    }
 
     private val ringPath = Path()
     private val tempRect = Rect()
@@ -240,6 +287,7 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         cancelRingSizeMorph()
+        cancelPrismArrival()
         attachTargetObserver(null)
         pendingBufferLayoutPosted = false
         if (layerType != LAYER_TYPE_NONE) {
@@ -252,6 +300,191 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
         ringSizeAnimator = null
         morphTargetWidthPx = -1
         morphTargetHeightPx = -1
+    }
+
+    private fun scheduleNextPrismOrbitFrame() {
+        if (prismOrbitPosted || !isAttachedToWindow) return
+        prismOrbitPosted = true
+        postOnAnimation(prismOrbitFrameRunnable)
+    }
+
+    private fun stopPrismOrbitLoop() {
+        if (prismOrbitPosted) {
+            removeCallbacks(prismOrbitFrameRunnable)
+            prismOrbitPosted = false
+        }
+    }
+
+    /**
+     * Enables or releases continuous 360° Prism Glint orbit while holding a D-pad direction.
+     * On release, smoothly decelerates to rest over [PrismGlintPainter.ORBIT_SETTLE_MS].
+     */
+    fun setPrismHoldOrbit(active: Boolean) {
+        if (prismHoldOrbitRequested == active) {
+            if (active && themeStyle.isPrismBorder && isGlowEnabled) {
+                PrismGlintPainter.pulseOrbit(FocusArrivalTracker.recent())
+                if (prismMode != PrismAnimMode.ORBIT) {
+                    startPrismOrbit(FocusArrivalTracker.recent())
+                }
+            }
+            return
+        }
+        prismHoldOrbitRequested = active
+        if (!themeStyle.isPrismBorder || !isGlowEnabled) return
+        if (active) {
+            startPrismOrbit(FocusArrivalTracker.recent())
+        } else if (prismMode == PrismAnimMode.ORBIT) {
+            stopPrismOrbitLoop()
+            startPrismOrbitSettle(android.os.SystemClock.uptimeMillis())
+        }
+    }
+
+    private fun startPrismOrbit(side: Int = FocusArrivalTracker.recent()) {
+        if (!themeStyle.isPrismBorder || !isGlowEnabled) return
+        prismAnimator?.cancel()
+        prismAnimator = null
+        val now = android.os.SystemClock.uptimeMillis()
+        prismOrbitPhase = PrismGlintPainter.pulseOrbit(side = side, nowMs = now)
+        prismMode = PrismAnimMode.ORBIT
+        prismUseExplicitPhase = true
+        prismOrbitFlash = PrismGlintPainter.ORBIT_FLASH
+        prismOrbitGrow = PrismGlintPainter.ORBIT_GROW
+        invalidate()
+        scheduleNextPrismOrbitFrame()
+    }
+
+    private fun startPrismOrbitSettle(nowMs: Long) {
+        stopPrismOrbitLoop()
+        prismAnimator?.cancel()
+        prismAnimator = null
+        val startPhase = PrismGlintPainter.endOrbitWindow(nowMs)
+        val dir = PrismGlintPainter.currentOrbitDirection()
+        prismMode = PrismAnimMode.ORBIT_SETTLE
+        prismUseExplicitPhase = true
+        prismOrbitPhase = startPhase
+        prismAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = PrismGlintPainter.ORBIT_SETTLE_MS.toLong()
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener { anim ->
+                val eased = PrismGlintPainter.ease(anim.animatedFraction)
+                prismOrbitPhase = startPhase + dir * PrismGlintPainter.ORBIT_SETTLE_TRAVEL * eased
+                prismOrbitFlash = PrismGlintPainter.lerpToUnit(PrismGlintPainter.ORBIT_FLASH, eased)
+                prismOrbitGrow = PrismGlintPainter.lerpToUnit(PrismGlintPainter.ORBIT_GROW, eased)
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (prismAnimator === animation) {
+                        prismAnimator = null
+                        prismMode = PrismAnimMode.IDLE
+                        prismOrbitFlash = 1f
+                        prismOrbitGrow = 1f
+                    }
+                }
+            })
+            start()
+        }
+    }
+
+    /** Spins the Prism glints one full 360° revolution when a vertical poster auto-expands. */
+    private fun startPrismExpandSpin() {
+        if (!themeStyle.isPrismBorder || !isGlowEnabled) return
+        stopPrismOrbitLoop()
+        prismHoldOrbitRequested = false
+        prismAnimator?.cancel()
+        prismAnimator = null
+        val startPhase = if (prismUseExplicitPhase) {
+            prismOrbitPhase
+        } else {
+            prismPainter?.resolveRestingPhase(prismSide, prismStartPhase) ?: prismStartPhase
+        }
+        prismMode = PrismAnimMode.EXPAND_SPIN
+        prismUseExplicitPhase = true
+        prismOrbitPhase = startPhase
+        prismOrbitFlash = PrismGlintPainter.EXPAND_SPIN_FLASH
+        prismOrbitGrow = PrismGlintPainter.EXPAND_SPIN_GROW
+        invalidate()
+        prismAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = PrismGlintPainter.EXPAND_SPIN_MS
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener { anim ->
+                val eased = PrismGlintPainter.ease(anim.animatedFraction)
+                prismOrbitPhase = startPhase + PrismGlintPainter.EXPAND_SPIN_TRAVEL * eased
+                prismOrbitFlash = PrismGlintPainter.lerpToUnit(PrismGlintPainter.EXPAND_SPIN_FLASH, eased)
+                prismOrbitGrow = PrismGlintPainter.lerpToUnit(PrismGlintPainter.EXPAND_SPIN_GROW, eased)
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (prismAnimator === animation) {
+                        prismAnimator = null
+                        prismMode = PrismAnimMode.IDLE
+                        prismOrbitFlash = 1f
+                        prismOrbitGrow = 1f
+                    }
+                }
+            })
+            start()
+        }
+    }
+
+    private fun startPrismArrival(forceSweep: Boolean = false) {
+        if (!themeStyle.isPrismBorder) return
+        val side = FocusArrivalTracker.recent()
+        if (!isGlowEnabled) {
+            cancelPrismArrival()
+            invalidate()
+            return
+        }
+        if (!forceSweep && prismHoldOrbitRequested) {
+            startPrismOrbit(side)
+            return
+        }
+        val isRapid = !forceSweep && PrismGlintPainter.registerArrival(side = side)
+        if (isRapid) {
+            startPrismOrbit(side)
+            return
+        }
+        stopPrismOrbitLoop()
+        prismAnimator?.cancel()
+        prismAnimator = null
+        prismMode = PrismAnimMode.ARRIVE_SWEEP
+        prismUseExplicitPhase = false
+        prismSide = side
+        prismStartPhase = Random.nextFloat()
+        prismArrived = 0f
+        invalidate()
+        prismAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = PrismGlintPainter.ARRIVE_MS.toLong()
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener { anim ->
+                prismArrived = PrismGlintPainter.ease(anim.animatedFraction)
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (prismAnimator === animation) {
+                        prismAnimator = null
+                        prismMode = PrismAnimMode.IDLE
+                        prismArrived = 1f
+                    }
+                }
+            })
+            start()
+        }
+    }
+
+    private fun cancelPrismArrival() {
+        stopPrismOrbitLoop()
+        prismHoldOrbitRequested = false
+        pendingPrismSweepAfterMorph = false
+        prismAnimator?.cancel()
+        prismAnimator = null
+        prismMode = PrismAnimMode.IDLE
+        prismUseExplicitPhase = false
+        prismArrived = 1f
+        prismOrbitFlash = 1f
+        prismOrbitGrow = 1f
     }
 
     /**
@@ -338,6 +571,14 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
                         allowShrink = true
                     )
                     val grid = (parentView as? ModernRowContainerLayout)?.gridView
+                    if (pendingPrismSweepAfterMorph) {
+                        pendingPrismSweepAfterMorph = false
+                        if (prismHoldOrbitRequested) {
+                            startPrismOrbit(FocusArrivalTracker.recent())
+                        } else {
+                            startPrismArrival(forceSweep = true)
+                        }
+                    }
                     if (grid == null || grid.scrollState == RecyclerView.SCROLL_STATE_IDLE) {
                         onScrollSettled()
                     }
@@ -351,11 +592,25 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
     }
 
     private fun syncSoftwareLayer() {
+        if (savedNonPrismElevationPx < 0f && elevation > 0f) {
+            savedNonPrismElevationPx = elevation
+        }
+        val desiredElevation = if (themeStyle.isPrismBorder) {
+            0f
+        } else if (savedNonPrismElevationPx >= 0f) {
+            savedNonPrismElevationPx
+        } else {
+            elevation
+        }
+        if (elevation != desiredElevation) {
+            elevation = desiredElevation
+        }
         val needsSoftware = isAttachedToWindow &&
             visibility == VISIBLE &&
             isGlowEnabled &&
             !isAnimatingTargetSize &&
-            !themeStyle.hideFocusBorder
+            !themeStyle.hideFocusBorder &&
+            !themeStyle.isPrismBorder
         val desiredLayer = if (needsSoftware) LAYER_TYPE_SOFTWARE else LAYER_TYPE_NONE
         if (layerType != desiredLayer) {
             setLayerType(desiredLayer, null)
@@ -364,6 +619,13 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
 
     private fun applyThemeColors(dominantColor: Int) {
         lastDominantColor = dominantColor
+        if (themeStyle.isPrismBorder) {
+            if (cachedRainbowShader != null || borderPaint.shader != null) {
+                borderPaint.shader = null
+                cachedRainbowShader = null
+            }
+            return
+        }
         val resolvedGlowColor = themeStyle.resolveGlowColor(
             dominantColor = dominantColor,
             fallbackColor = DEFAULT_MODERN_FOCUS_COLOR
@@ -377,7 +639,7 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
     }
 
     private fun syncRainbowShader(drawWidthPx: Float = drawnCardWidthPx.toFloat(), drawHeightPx: Float = drawnCardHeightPx.toFloat()) {
-        if (!themeStyle.isRainbowBorder) {
+        if (!themeStyle.isRainbowBorder || themeStyle.isPrismBorder) {
             borderPaint.shader = null
             cachedRainbowShader = null
             return
@@ -495,6 +757,53 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
         val h = if (drawnCardHeightPx > 0) minOf(drawnCardHeightPx.toFloat(), availH) else availH
         if (w <= 0f || h <= 0f) return
 
+        if (themeStyle.isPrismBorder) {
+            val painter = prismPainter ?: PrismGlintPainter().also { prismPainter = it }
+            if (isAnimatingTargetSize) {
+                painter.drawMorphHairlines(
+                    canvas = canvas,
+                    left = pad,
+                    top = pad,
+                    right = pad + w,
+                    bottom = pad + h,
+                    cornerRadiusPx = cornerRadiusPx,
+                    density = prismDensity,
+                    offsetDp = PrismGlintPainter.DEFAULT_OFFSET_DP,
+                    fadeAlpha = 1f
+                )
+            } else {
+                painter.updateGeometry(
+                    left = pad,
+                    top = pad,
+                    right = pad + w,
+                    bottom = pad + h,
+                    cornerRadiusPx = cornerRadiusPx,
+                    isOval = false,
+                    density = prismDensity,
+                    offsetDp = PrismGlintPainter.DEFAULT_OFFSET_DP,
+                    rich = true
+                )
+                if (prismUseExplicitPhase) {
+                    painter.drawAtPhase(
+                        canvas = canvas,
+                        phase = prismOrbitPhase,
+                        flashMultiplier = prismOrbitFlash,
+                        growMultiplier = prismOrbitGrow,
+                        fadeAlpha = 1f
+                    )
+                } else {
+                    painter.draw(
+                        canvas = canvas,
+                        arrived = prismArrived,
+                        side = prismSide,
+                        startPhase = prismStartPhase,
+                        fadeAlpha = 1f
+                    )
+                }
+            }
+            return
+        }
+
         ringPath.reset()
         if (cornerRadiusPx > 0f) {
             ringPath.addRoundRect(pad, pad, pad + w, pad + h, cornerRadiusPx, cornerRadiusPx, Path.Direction.CW)
@@ -597,6 +906,9 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
             }
         } else {
             applyThemeColors(dominantColor)
+            if (targetChanged && themeStyle.isPrismBorder) {
+                pendingPrismSweepAfterMorph = true
+            }
             if (visibility != VISIBLE || alpha < 1f) {
                 alpha = 1f
                 visibility = VISIBLE
@@ -628,6 +940,7 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
 
         // While holding horizontal D-pad on uniform-width cards, keep the anchored ring steady
         // without re-rasterizing LAYER_TYPE_SOFTWARE blur filters on every passing card.
+        // For Prism border, keep the continuous 360° orbit running smoothly during the hold.
         if (keepColorIfVisible &&
             !isExpandedCard &&
             !useLivePosition &&
@@ -638,6 +951,9 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
             width == expectedViewW &&
             height == expectedViewH
         ) {
+            if (themeStyle.isPrismBorder && isGlowEnabled) {
+                setPrismHoldOrbit(true)
+            }
             return
         }
 
@@ -664,6 +980,13 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
         )
 
         applyThemeColors(dominantColor)
+        if (themeStyle.isPrismBorder) {
+            if (keepColorIfVisible) {
+                setPrismHoldOrbit(true)
+            } else if (targetChanged && !isExpandedCard) {
+                startPrismArrival()
+            }
+        }
         updateDrawnDimensions(
             cardWidthPx = resolvedCardW,
             cardHeightPx = resolvedCardH,
@@ -674,7 +997,9 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
         translationX = resolvedX
         translationY = targetY
 
-        if (!animated) {
+        // Show Prism ring at full opacity immediately so its peak 0..150ms arrival flash (1.9x)
+        // is never dimmed by an alpha fade-in or flattened by an offscreen alpha layer.
+        if (!animated || themeStyle.isPrismBorder) {
             alpha = 1f
             visibility = VISIBLE
         } else if (visibility != VISIBLE || alpha <= 0f) {
@@ -733,6 +1058,8 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
         if (resolvedCardW <= 0 || resolvedCardH <= 0) return
 
         cancelRingSizeMorph()
+        val wasAnimatingSize = isAnimatingTargetSize
+        val prevDrawnW = drawnCardWidthPx
         currentTargetView = target
         attachTargetObserver(target)
         isTrackingExpandedTarget = isExpandedCard
@@ -752,6 +1079,16 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
             bufferCardWidthPx = bufferCardWidthPx ?: resolvedCardW,
             allowShrink = !isAnimatingWidth
         )
+
+        val didExpandWidth = wasAnimatingSize || (prevDrawnW > 0 && resolvedCardW > prevDrawnW)
+        if (themeStyle.isPrismBorder &&
+            isGlowEnabled &&
+            isExpandedCard &&
+            !isAnimatingWidth &&
+            didExpandWidth
+        ) {
+            startPrismExpandSpin()
+        }
 
         val grid = (parent as? ModernRowContainerLayout)?.gridView
         val isRowAnimatingWidth = (grid?.adapter as? LeanbackRowAdapter)?.hasAnimatingWidthCard == true
@@ -813,6 +1150,9 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
     }
 
     fun onScrollSettled() {
+        if (prismHoldOrbitRequested) {
+            setPrismHoldOrbit(false)
+        }
         if (visibility != VISIBLE) return
         val parent = parent as? ViewGroup ?: return
         val target = currentTargetView
@@ -885,6 +1225,7 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
     ) {
         animate().cancel()
         cancelRingSizeMorph()
+        cancelPrismArrival()
         currentTargetView = null
         attachTargetObserver(null)
         isTrackingExpandedTarget = false
@@ -900,6 +1241,12 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
         )
         this.cornerRadiusPx = cornerRadiusPx
         applyThemeColors(dominantColor)
+        // During vertical glide/step overlay, run continuous orbit without consuming registerArrival()
+        // so handing focus to the destination row still sweeps/settles seamlessly.
+        if (themeStyle.isPrismBorder && isGlowEnabled) {
+            prismHoldOrbitRequested = true
+            startPrismOrbit(FocusArrivalTracker.recent())
+        }
         translationX = xPx - glowMarginPx
         translationY = yPx - glowMarginPx
         if (visibility != VISIBLE || alpha < 1f) {
@@ -911,6 +1258,7 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
     fun hideRing(immediate: Boolean = false) {
         animate().cancel()
         cancelRingSizeMorph()
+        cancelPrismArrival()
         currentTargetView = null
         attachTargetObserver(null)
         isTrackingExpandedTarget = false

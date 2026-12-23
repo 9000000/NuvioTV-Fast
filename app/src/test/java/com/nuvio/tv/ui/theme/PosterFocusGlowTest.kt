@@ -94,4 +94,21 @@ class PosterFocusGlowTest {
         )
         assertEquals(fallbackRainbow, rainbowGlow.elevationColor)
     }
+
+    @Test
+    fun `PRISM uses non-transparent sentinel ring and yields Glow None`() {
+        val prismRing = createPosterFocusRingStyle(PosterBorderStyle.PRISM, ThemeColors.Ocean)
+        assertEquals(PosterPrismFocusRingStyle, prismRing)
+        assertEquals(
+            Glow.None,
+            resolvePosterFocusGlow(
+                borderStyle = PosterBorderStyle.PRISM,
+                focusRingStyle = prismRing,
+                dominantColorArgb = 0xFF22C55E.toInt(),
+                isFocused = true,
+                elevation = 18.dp
+            )
+        )
+        assertEquals(PosterBorderStyle.POSTER_COLOR, PosterBorderStyle.Default)
+    }
 }

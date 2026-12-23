@@ -200,7 +200,8 @@ fun GridContentCard(
                 shape = cardShape
             ),
             focusedGlow = posterFocusGlow,
-            focusedScale = if (animationsEnabled) posterCardStyle.focusedScale else 1f
+            focusedScale = if (animationsEnabled) posterCardStyle.focusedScale else 1f,
+            prismBorderEnabled = com.nuvio.tv.ui.theme.LocalPosterBorderStyle.current == com.nuvio.tv.domain.model.PosterBorderStyle.PRISM
         ) {
             Box(
                 modifier = Modifier

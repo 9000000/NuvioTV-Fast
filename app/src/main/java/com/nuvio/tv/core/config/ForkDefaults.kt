@@ -26,4 +26,13 @@ object ForkDefaults {
     const val AMBIENT_TIMEOUT_MINUTES: Int = 1
     val AMBIENT_DISPLAY_MODE: AmbientDisplayMode = AmbientDisplayMode.TRAILER
     const val AMBIENT_TRAILER_AUDIO_ENABLED: Boolean = true
+
+    // Layout / Focused poster expand & trailer autoplay defaults
+    const val FOCUSED_POSTER_BACKDROP_EXPAND_ENABLED: Boolean = true
+    const val FOCUSED_POSTER_BACKDROP_EXPAND_DELAY_SECONDS: Int = 2
+    const val FOCUSED_POSTER_BACKDROP_TRAILER_ENABLED: Boolean = true
+
+    // Stream search & ExoPlayer native memory defaults
+    const val SHOW_STREAM_SEARCH: Boolean = true
+    const val NUVIO_PERFORMANCE_MODE_ENABLED: Boolean = true
 }

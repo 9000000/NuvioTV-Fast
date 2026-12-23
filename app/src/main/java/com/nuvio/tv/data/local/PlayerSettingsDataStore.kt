@@ -522,7 +522,7 @@ data class PlayerSettings(
         const val MIN_PARALLEL_CHUNK_SIZE_KB = 256
         const val MAX_PARALLEL_CHUNK_SIZE_KB = 128 * 1024
         const val DEFAULT_ENABLE_HTTP2 = false
-        const val DEFAULT_NUVIO_PERFORMANCE_MODE_ENABLED = false
+        const val DEFAULT_NUVIO_PERFORMANCE_MODE_ENABLED = ForkDefaults.NUVIO_PERFORMANCE_MODE_ENABLED
     }
 }
 
@@ -2113,7 +2113,7 @@ class PlayerSettingsDataStore @Inject constructor(
         store().edit { prefs ->
             // Native exo installs its own buffer profile when it is turned on, so resetting to the
             // exo custom values here would leave the mode running on settings it never chose.
-            val nativeEnabled = prefs[nuvioPerformanceModeEnabledKey] ?: false
+            val nativeEnabled = isNativeMemoryActive(prefs)
             prefs[minBufferMsKey] = BufferSettings.DEFAULT_MIN_BUFFER_MS
             prefs[maxBufferMsKey] = BufferSettings.DEFAULT_MAX_BUFFER_MS
             prefs[bufferForPlaybackMsKey] = BufferSettings.DEFAULT_BUFFER_FOR_PLAYBACK_MS

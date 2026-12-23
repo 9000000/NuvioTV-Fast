@@ -436,7 +436,7 @@ fun LeanbackModernRow(
             )
             rowGrids?.put(rowKey, gridView)
             adapter.submitItems(items)
-            if (initialFocusPosition in items.indices && !gridView.hasFocus()) {
+            if (initialFocusPosition in items.indices && !gridView.hasFocus() && !initialScrollApplied) {
                 gridView.restoredPosition = initialFocusPosition
                 if (initialFocusPosition != lastAppliedInitialPosition &&
                     initialFocusPosition in 0 until adapter.itemCount

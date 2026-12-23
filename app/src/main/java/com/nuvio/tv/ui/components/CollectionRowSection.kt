@@ -7,6 +7,7 @@
 package com.nuvio.tv.ui.components
 
 import com.nuvio.tv.ui.theme.NuvioTheme
+import com.nuvio.tv.ui.theme.prismFocusRing
 import com.nuvio.tv.ui.util.contentTextDirection
 
 import androidx.compose.foundation.layout.Arrangement
@@ -264,6 +265,8 @@ private fun FolderCard(
 
     val shape = RoundedCornerShape(posterCardStyle.cornerRadius)
     val cardDepthStyle = LocalCardDepthStyle.current
+    val isPrismBorder = com.nuvio.tv.ui.theme.LocalPosterBorderStyle.current ==
+        com.nuvio.tv.domain.model.PosterBorderStyle.PRISM
     val activeImageUrl = collectionFolderCardImageUrl(folder, isFocused)
     val posterFocusRing = com.nuvio.tv.ui.theme.rememberPosterFocusRingStyle(
         imageUrl = activeImageUrl ?: folder.coverImageUrl,
@@ -275,7 +278,7 @@ private fun FolderCard(
         cover = loadedCover.value,
         isFocused = isFocused,
         fallbackSeed = "${collection.title}:${folder.title}:${folder.coverEmoji.orEmpty()}",
-        enabled = collection.focusGlowEnabled
+        enabled = collection.focusGlowEnabled && !isPrismBorder
     )
 
     Card(
@@ -287,17 +290,22 @@ private fun FolderCard(
             .onFocusChanged {
                 isFocused = it.isFocused
                 if (it.isFocused) onFocused()
-            },
+            }
+            .prismFocusRing(isFocused = isFocused, shape = shape, enabled = isPrismBorder),
         shape = CardDefaults.shape(shape = shape),
         colors = CardDefaults.colors(
             containerColor = NuvioTheme.colors.BackgroundCard,
             focusedContainerColor = NuvioTheme.colors.BackgroundCard
         ),
         border = CardDefaults.border(
-            focusedBorder = Border(
-                border = posterFocusRing.border(posterCardStyle.focusedBorderWidth),
-                shape = shape
-            )
+            focusedBorder = if (isPrismBorder) {
+                Border.None
+            } else {
+                Border(
+                    border = posterFocusRing.border(posterCardStyle.focusedBorderWidth),
+                    shape = shape
+                )
+            }
         ),
         scale = CardDefaults.scale(focusedScale = posterCardStyle.focusedScale),
         glow = cardGlow

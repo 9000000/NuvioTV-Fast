@@ -42,6 +42,21 @@ val PosterFocusedBorderWidth: Dp = 4.dp
 
 val PosterFocusGlowElevation: Dp = 18.dp
 
+val PosterPrismColors: List<Color> = listOf(
+    Color(0xFF84B6FF), // Xanh lạnh
+    Color(0xFFFFFFFF), // Lõi trắng
+    Color(0xFFFFBA74)  // Vàng ấm
+)
+
+/**
+ * Non-transparent sentinel style for [PosterBorderStyle.PRISM] so `hideFocusBorder` stays false
+ * and fallback callers render a cohesive prism-tinted border.
+ */
+val PosterPrismFocusRingStyle: NuvioFocusRingStyle = NuvioFocusRingStyle(
+    solidColor = Color(0xFFEAF2FF),
+    gradientColors = PosterPrismColors
+)
+
 val PosterFocusRingStyle: NuvioFocusRingStyle = NuvioFocusRingStyle(
     solidColor = Color(0xFFFF2A55),
     gradientColors = PosterRainbowColors
@@ -76,6 +91,7 @@ fun createPosterFocusRingStyle(
     PosterBorderStyle.THEME -> createFocusRingStyle(palette) // follows theme accent (dev branch default)
     PosterBorderStyle.POSTER_COLOR -> PosterDynamicFallbackFocusRingStyle
     PosterBorderStyle.RAINBOW -> PosterFocusRingStyle
+    PosterBorderStyle.PRISM -> PosterPrismFocusRingStyle
     PosterBorderStyle.SOLID_WHITE -> NuvioFocusRingStyle(
         solidColor = Color.White,
         gradientColors = listOf(Color.White)
@@ -208,6 +224,7 @@ internal fun resolvePosterFocusGlow(
                 fallbackColor
             }
         }
+        PosterBorderStyle.PRISM,
         PosterBorderStyle.NONE -> return Glow.None
     }
     return Glow(elevationColor = glowColor, elevation = elevation)
@@ -228,7 +245,7 @@ fun rememberPosterFocusGlow(
     elevation: Dp = PosterFocusGlowElevation
 ): Glow {
     val borderStyle = LocalPosterBorderStyle.current
-    if (!isFocused || !enabled || borderStyle == PosterBorderStyle.NONE) {
+    if (!isFocused || !enabled || borderStyle == PosterBorderStyle.NONE || borderStyle == PosterBorderStyle.PRISM) {
         return Glow.None
     }
 

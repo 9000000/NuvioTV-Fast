@@ -137,13 +137,15 @@ fun ContentCard(
     val longPressKeyTracker = rememberLongPressKeyTracker()
     var interactionNonce by remember { mutableIntStateOf(0) }
     var isBackdropExpanded by remember { mutableStateOf(false) }
+    var prismExpandSpinTrigger by remember { mutableIntStateOf(0) }
     var trailerFirstFrameRendered by remember(trailerPreviewUrl) { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    if (onBackdropExpandedChanged != null) {
-        LaunchedEffect(isBackdropExpanded) {
-            onBackdropExpandedChanged(isBackdropExpanded)
+    LaunchedEffect(isBackdropExpanded) {
+        if (isBackdropExpanded && isFocused && !globalLandscape) {
+            prismExpandSpinTrigger++
         }
+        onBackdropExpandedChanged?.invoke(isBackdropExpanded)
     }
     // The card always tracks live focus so the title marquee can scroll while the card is focused,
     // even when the backdrop-expand / trailer features (which otherwise drive isFocused) are off.
@@ -407,7 +409,9 @@ fun ContentCard(
                 shape = cardShape
             ),
             focusedGlow = posterFocusGlow,
-            focusedScale = posterCardStyle.focusedScale
+            focusedScale = posterCardStyle.focusedScale,
+            prismBorderEnabled = com.nuvio.tv.ui.theme.LocalPosterBorderStyle.current == com.nuvio.tv.domain.model.PosterBorderStyle.PRISM,
+            prismExpandSpinTrigger = prismExpandSpinTrigger
         ) {
             Box(
                 modifier = Modifier

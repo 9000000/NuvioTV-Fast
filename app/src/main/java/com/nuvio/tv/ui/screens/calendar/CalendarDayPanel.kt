@@ -248,6 +248,7 @@ private fun CalendarEpisodeRow(
         containerColor = if (focused) NuvioTheme.colors.FocusBackground else Color.Transparent,
         focusedBorder = Border(border = posterFocusRing.border(2.dp), shape = shape),
         focusedGlow = posterFocusGlow,
+        prismBorderEnabled = com.nuvio.tv.ui.theme.LocalPosterBorderStyle.current == com.nuvio.tv.domain.model.PosterBorderStyle.PRISM,
         modifier = Modifier
             .fillMaxWidth()
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)

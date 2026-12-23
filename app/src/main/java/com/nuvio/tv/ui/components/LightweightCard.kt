@@ -36,7 +36,11 @@ import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import com.nuvio.tv.ui.leanback.core.FocusArrivalTracker
+import com.nuvio.tv.ui.leanback.core.PrismGlintPainter
 import com.nuvio.tv.ui.leanback.core.SkiaFocusBloomPainter
+import androidx.compose.runtime.withFrameMillis
+import kotlin.random.Random
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyInputModifierNode
 import androidx.compose.ui.layout.Measurable
@@ -88,9 +92,12 @@ fun LightweightCard(
     focusedGlow: Glow = Glow.None,
     focusedScale: Float = 1f,
     suppressFocusChrome: State<Boolean>? = null,
+    prismBorderEnabled: Boolean = false,
+    prismExpandSpinTrigger: Int = 0,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val effectiveFocusedScale = if (NuvioTheme.animationsEnabled) focusedScale else 1f
+    val animationsEnabled = NuvioTheme.animationsEnabled
+    val effectiveFocusedScale = if (animationsEnabled) focusedScale else 1f
     val cardModifier = buildLightweightCardModifier(
         onClick = onClick,
         shape = shape,
@@ -99,7 +106,10 @@ fun LightweightCard(
         focusedBorder = focusedBorder,
         focusedGlow = focusedGlow,
         focusedScale = effectiveFocusedScale,
-        suppressFocusChrome = suppressFocusChrome
+        suppressFocusChrome = suppressFocusChrome,
+        prismBorderEnabled = prismBorderEnabled,
+        prismAnimateEnabled = animationsEnabled,
+        prismExpandSpinTrigger = prismExpandSpinTrigger
     )
     CompositionLocalProvider(LocalContentColor provides contentColorFor(containerColor)) {
         Column(modifier = cardModifier, content = content)
@@ -145,7 +155,10 @@ private fun buildLightweightCardModifier(
     focusedGlow: Glow,
     focusedScale: Float,
     suppressFocusChrome: State<Boolean>?,
-    contentModifier: Modifier = Modifier
+    contentModifier: Modifier = Modifier,
+    prismBorderEnabled: Boolean = false,
+    prismAnimateEnabled: Boolean = true,
+    prismExpandSpinTrigger: Int = 0
 ): Modifier {
     val hasEligibleGlow = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
         focusedGlow != Glow.None &&
@@ -184,7 +197,10 @@ private fun buildLightweightCardModifier(
                 glowBlurRadiusPx = glowBlurRadiusPx,
                 glowColor = glowColor,
                 focusedScale = focusedScale,
-                suppressFocusChrome = suppressFocusChrome
+                suppressFocusChrome = suppressFocusChrome,
+                prismBorderEnabled = prismBorderEnabled,
+                prismAnimateEnabled = prismAnimateEnabled,
+                prismExpandSpinTrigger = prismExpandSpinTrigger
             )
         )
         .background(containerColor, shape)
@@ -350,7 +366,10 @@ private data class LightweightCardVisualElement(
     val glowBlurRadiusPx: Float,
     val glowColor: Color,
     val focusedScale: Float,
-    val suppressFocusChrome: State<Boolean>?
+    val suppressFocusChrome: State<Boolean>?,
+    val prismBorderEnabled: Boolean,
+    val prismAnimateEnabled: Boolean,
+    val prismExpandSpinTrigger: Int
 ) : ModifierNodeElement<LightweightCardVisualNode>() {
     override fun create() = LightweightCardVisualNode(
         bridge = bridge,
@@ -360,7 +379,10 @@ private data class LightweightCardVisualElement(
         glowBlurRadiusPx = glowBlurRadiusPx,
         glowColor = glowColor,
         focusedScale = focusedScale,
-        suppressFocusChrome = suppressFocusChrome
+        suppressFocusChrome = suppressFocusChrome,
+        prismBorderEnabled = prismBorderEnabled,
+        prismAnimateEnabled = prismAnimateEnabled,
+        prismExpandSpinTrigger = prismExpandSpinTrigger
     )
 
     override fun update(node: LightweightCardVisualNode) {
@@ -372,7 +394,10 @@ private data class LightweightCardVisualElement(
             glowBlurRadiusPx = glowBlurRadiusPx,
             glowColor = glowColor,
             focusedScale = focusedScale,
-            suppressFocusChrome = suppressFocusChrome
+            suppressFocusChrome = suppressFocusChrome,
+            prismBorderEnabled = prismBorderEnabled,
+            prismAnimateEnabled = prismAnimateEnabled,
+            prismExpandSpinTrigger = prismExpandSpinTrigger
         )
     }
 
@@ -389,7 +414,10 @@ private class LightweightCardVisualNode(
     private var glowBlurRadiusPx: Float,
     private var glowColor: Color,
     private var focusedScale: Float,
-    private var suppressFocusChrome: State<Boolean>?
+    private var suppressFocusChrome: State<Boolean>?,
+    private var prismBorderEnabled: Boolean,
+    private var prismAnimateEnabled: Boolean,
+    private var prismExpandSpinTrigger: Int
 ) : LayoutModifierNode,
     DrawModifierNode,
     Modifier.Node() {
@@ -405,6 +433,15 @@ private class LightweightCardVisualNode(
     private var scaleJob: Job? = null
 
     private var bloomPainter: SkiaFocusBloomPainter? = null
+    private var prismPainter: PrismGlintPainter? = null
+    private var prismArrived: Float = 1f
+    private var prismSide: Int = 0
+    private var prismStartPhase: Float = 0f
+    private var prismUseExplicitPhase: Boolean = false
+    private var prismOrbitPhase: Float = 0f
+    private var prismOrbitFlash: Float = 1f
+    private var prismOrbitGrow: Float = 1f
+    private var prismJob: Job? = null
     private val glowPath = android.graphics.Path()
     private val glowOutlineCache = OutlineCache()
     private val borderOutlineCache = OutlineCache()
@@ -426,7 +463,10 @@ private class LightweightCardVisualNode(
         glowBlurRadiusPx: Float,
         glowColor: Color,
         focusedScale: Float,
-        suppressFocusChrome: State<Boolean>?
+        suppressFocusChrome: State<Boolean>?,
+        prismBorderEnabled: Boolean,
+        prismAnimateEnabled: Boolean,
+        prismExpandSpinTrigger: Int
     ) {
         val prevBorder = this.focusedBorder
         val prevShape = this.shape
@@ -435,6 +475,8 @@ private class LightweightCardVisualNode(
         val prevGlowColor = this.glowColor
         val prevScale = this.focusedScale
         val prevSuppress = this.suppressFocusChrome
+        val prevPrism = this.prismBorderEnabled
+        val prevExpandSpinTrigger = this.prismExpandSpinTrigger
 
         val bridgeChanged = this.bridge !== bridge
         if (bridgeChanged) {
@@ -449,8 +491,21 @@ private class LightweightCardVisualNode(
         this.glowColor = glowColor
         this.focusedScale = focusedScale
         this.suppressFocusChrome = suppressFocusChrome
+        this.prismBorderEnabled = prismBorderEnabled
+        this.prismAnimateEnabled = prismAnimateEnabled
+        this.prismExpandSpinTrigger = prismExpandSpinTrigger
 
-        if (hasEligibleGlow && (!prevHasGlow || prevGlowBlur != glowBlurRadiusPx || prevGlowColor != glowColor)) {
+        if (!prismBorderEnabled && prevPrism) {
+            cancelPrismArrival()
+        } else if (prismExpandSpinTrigger != prevExpandSpinTrigger &&
+            prismExpandSpinTrigger > 0 &&
+            focused &&
+            prismBorderEnabled &&
+            prismAnimateEnabled
+        ) {
+            startPrismExpandSpin()
+        }
+        if (hasEligibleGlow && !prismBorderEnabled && (!prevHasGlow || prevGlowBlur != glowBlurRadiusPx || prevGlowColor != glowColor)) {
             applyGlowShadowLayer()
         }
         if (bridgeChanged) {
@@ -462,7 +517,8 @@ private class LightweightCardVisualNode(
         }
         if (isAttached && (focused || pressed)) {
             if (prevBorder != focusedBorder || prevShape != shape || prevHasGlow != hasEligibleGlow ||
-                prevGlowBlur != glowBlurRadiusPx || prevGlowColor != glowColor || prevSuppress != suppressFocusChrome
+                prevGlowBlur != glowBlurRadiusPx || prevGlowColor != glowColor ||
+                prevSuppress != suppressFocusChrome || prevPrism != prismBorderEnabled
             ) {
                 invalidateChrome()
             }
@@ -530,10 +586,16 @@ private class LightweightCardVisualNode(
         val targetFocused = bridge.focused
         val targetPressed = bridge.pressed
         val stateChanged = focused != targetFocused || pressed != targetPressed
+        val prevFocused = focused
         focused = targetFocused
         pressed = targetPressed
         if (stateChanged || targetFocused || targetPressed) {
             applyZIndexTarget(targetFocused)
+            if (targetFocused && !prevFocused) {
+                startPrismArrival()
+            } else if (!targetFocused) {
+                cancelPrismArrival()
+            }
             if (isAttached && (focusedScale != 1f || scaleAnimatable != null)) {
                 val scaleTarget = if (targetFocused && !targetPressed) focusedScale else 1f
                 val durationMs = if (targetFocused && !targetPressed) FOCUS_SCALE_DURATION_MS else UNFOCUS_SCALE_DURATION_MS
@@ -545,11 +607,112 @@ private class LightweightCardVisualNode(
         }
     }
 
+    private fun startPrismArrival() {
+        if (!prismBorderEnabled || !isAttached) return
+        prismJob?.cancel()
+        prismJob = null
+        prismSide = FocusArrivalTracker.recent()
+        prismStartPhase = Random.nextFloat()
+        if (!prismAnimateEnabled) {
+            prismUseExplicitPhase = false
+            prismArrived = 1f
+            return
+        }
+        val isRapid = PrismGlintPainter.registerArrival(side = prismSide)
+        if (isRapid) {
+            prismUseExplicitPhase = true
+            prismOrbitPhase = PrismGlintPainter.currentOrbitPhase()
+            prismOrbitFlash = PrismGlintPainter.ORBIT_FLASH
+            prismOrbitGrow = PrismGlintPainter.ORBIT_GROW
+            prismJob = coroutineScope.launch {
+                while (true) {
+                    withFrameMillis { it }
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (PrismGlintPainter.isOrbitActive(now)) {
+                        prismOrbitPhase = PrismGlintPainter.currentOrbitPhase(now)
+                        prismOrbitFlash = PrismGlintPainter.ORBIT_FLASH
+                        prismOrbitGrow = PrismGlintPainter.ORBIT_GROW
+                        invalidateChrome()
+                    } else {
+                        val settleStart = PrismGlintPainter.endOrbitWindow(now)
+                        val dir = PrismGlintPainter.currentOrbitDirection()
+                        val settleBegin = withFrameMillis { it }
+                        while (true) {
+                            val elapsed = withFrameMillis { (it - settleBegin).toFloat() }
+                                .coerceAtMost(PrismGlintPainter.ORBIT_SETTLE_MS)
+                            val eased = PrismGlintPainter.ease((elapsed / PrismGlintPainter.ORBIT_SETTLE_MS).coerceIn(0f, 1f))
+                            prismOrbitPhase = settleStart + dir * PrismGlintPainter.ORBIT_SETTLE_TRAVEL * eased
+                            prismOrbitFlash = PrismGlintPainter.lerpToUnit(PrismGlintPainter.ORBIT_FLASH, eased)
+                            prismOrbitGrow = PrismGlintPainter.lerpToUnit(PrismGlintPainter.ORBIT_GROW, eased)
+                            invalidateChrome()
+                            if (elapsed >= PrismGlintPainter.ORBIT_SETTLE_MS) break
+                        }
+                        break
+                    }
+                }
+            }
+            return
+        }
+        prismUseExplicitPhase = false
+        prismArrived = 0f
+        prismJob = coroutineScope.launch {
+            val startMs = withFrameMillis { it }
+            while (true) {
+                val elapsedMs = withFrameMillis { (it - startMs).toFloat() }
+                    .coerceAtMost(PrismGlintPainter.ARRIVE_MS.toFloat())
+                prismArrived = PrismGlintPainter.ease((elapsedMs / PrismGlintPainter.ARRIVE_MS).coerceIn(0f, 1f))
+                invalidateChrome()
+                if (elapsedMs >= PrismGlintPainter.ARRIVE_MS) break
+            }
+        }
+    }
+
+    private fun startPrismExpandSpin() {
+        if (!prismBorderEnabled || !prismAnimateEnabled || !isAttached) return
+        prismJob?.cancel()
+        prismJob = null
+        val startPhase = if (prismUseExplicitPhase) {
+            prismOrbitPhase
+        } else {
+            prismPainter?.resolveRestingPhase(prismSide, prismStartPhase) ?: prismStartPhase
+        }
+        prismUseExplicitPhase = true
+        prismOrbitPhase = startPhase
+        prismOrbitFlash = PrismGlintPainter.EXPAND_SPIN_FLASH
+        prismOrbitGrow = PrismGlintPainter.EXPAND_SPIN_GROW
+        invalidateChrome()
+        prismJob = coroutineScope.launch {
+            val startMs = withFrameMillis { it }
+            val durationMs = PrismGlintPainter.EXPAND_SPIN_MS.toFloat()
+            while (true) {
+                val elapsedMs = withFrameMillis { (it - startMs).toFloat() }.coerceAtMost(durationMs)
+                val eased = PrismGlintPainter.ease((elapsedMs / durationMs).coerceIn(0f, 1f))
+                prismOrbitPhase = startPhase + PrismGlintPainter.EXPAND_SPIN_TRAVEL * eased
+                prismOrbitFlash = PrismGlintPainter.lerpToUnit(PrismGlintPainter.EXPAND_SPIN_FLASH, eased)
+                prismOrbitGrow = PrismGlintPainter.lerpToUnit(PrismGlintPainter.EXPAND_SPIN_GROW, eased)
+                invalidateChrome()
+                if (elapsedMs >= durationMs) break
+            }
+            prismOrbitFlash = 1f
+            prismOrbitGrow = 1f
+        }
+    }
+
+    private fun cancelPrismArrival() {
+        prismJob?.cancel()
+        prismJob = null
+        prismUseExplicitPhase = false
+        prismArrived = 1f
+        prismOrbitFlash = 1f
+        prismOrbitGrow = 1f
+    }
+
     private fun clearTransientState() {
         zIndexJob?.cancel()
         zIndexJob = null
         scaleJob?.cancel()
         scaleJob = null
+        cancelPrismArrival()
         focused = false
         pressed = false
         bridge.clearInteractionState()
@@ -589,6 +752,11 @@ private class LightweightCardVisualNode(
         }
 
         applyZIndexTarget(nowFocused)
+        if (nowFocused) {
+            startPrismArrival()
+        } else {
+            cancelPrismArrival()
+        }
 
         if (isAttached && (focusedScale != 1f || scaleAnimatable != null)) {
             val scaleTarget = if (nowFocused && !pressed) focusedScale else 1f
@@ -634,8 +802,8 @@ private class LightweightCardVisualNode(
         chromeVersion.intValue
         val hasFocusOrPress = focused || pressed
         val suppressed = hasFocusOrPress && suppressFocusChrome?.value == true
-        val showGlow = focused && !pressed && !suppressed && hasEligibleGlow
-        val showBorder = hasFocusOrPress && !suppressed && focusedBorder != Border.None
+        val showGlow = focused && !pressed && !suppressed && hasEligibleGlow && !prismBorderEnabled
+        val showBorder = hasFocusOrPress && !suppressed && (prismBorderEnabled || focusedBorder != Border.None)
 
         drawContent()
 
@@ -679,6 +847,42 @@ private class LightweightCardVisualNode(
     }
 
     private fun DrawScope.drawBorderOutline() {
+        if (prismBorderEnabled) {
+            val painter = prismPainter ?: PrismGlintPainter().also { prismPainter = it }
+            val outline = borderOutlineCache.get(shape, size, layoutDirection, this)
+            val cornerRadiusPx = (outline as? Outline.Rounded)?.roundRect?.topLeftCornerRadius?.x ?: 0f
+            painter.updateGeometry(
+                left = 0f,
+                top = 0f,
+                right = size.width,
+                bottom = size.height,
+                cornerRadiusPx = cornerRadiusPx,
+                isOval = false,
+                density = density,
+                offsetDp = PrismGlintPainter.DEFAULT_OFFSET_DP,
+                rich = true
+            )
+            drawIntoCanvas { canvas ->
+                if (prismUseExplicitPhase) {
+                    painter.drawAtPhase(
+                        canvas = canvas.nativeCanvas,
+                        phase = prismOrbitPhase,
+                        flashMultiplier = prismOrbitFlash,
+                        growMultiplier = prismOrbitGrow,
+                        fadeAlpha = 1f
+                    )
+                } else {
+                    painter.draw(
+                        canvas = canvas.nativeCanvas,
+                        arrived = prismArrived,
+                        side = prismSide,
+                        startPhase = prismStartPhase,
+                        fadeAlpha = 1f
+                    )
+                }
+            }
+            return
+        }
         val border = focusedBorder
         val borderShape = if (border.shape == DefaultBorderShape) shape else border.shape
         val strokeWidthPx = border.border.width.toPx()

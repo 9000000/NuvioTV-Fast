@@ -58,10 +58,11 @@
     <string name="poster_border_blue">Xanh lam trơn</string>
     <string name="poster_border_gold">Vàng kim trơn</string>
     <string name="poster_border_none">Không có viền</string>
-    <string name="poster_border_poster_color">Theo màu poster</string>
+    <string name="poster_border_poster_color">Theo màu poster (Mặc định)</string>
+    <string name="poster_border_prism">Lấp lánh lăng kính</string>
     <string name="poster_border_rainbow">Cầu vồng</string>
     <string name="poster_border_red">Đỏ trơn</string>
-    <string name="poster_border_theme">Theo chủ đề (Mặc định)</string>
+    <string name="poster_border_theme">Theo chủ đề</string>
     <string name="poster_border_white">Trắng trơn</string>
     <string name="settings_content_discovery_addons_subtitle">Quản lý tiện ích, thứ tự danh mục và bộ sưu tập</string>
     <string name="settings_extensions">Tiện ích mở rộng</string>

@@ -121,6 +121,36 @@ class CustomDataStoresMigrationTest {
         assertEquals(1, categories.count { it == SettingsCategory.EXTENSIONS })
     }
 
+    @Test
+    fun `CustomUiPreferencesDataStore fresh install uses requested defaults`() = runTest {
+        val stores = mutableMapOf<String, DataStore<Preferences>>()
+        val factory = fakeFactory(stores, backgroundScope)
+        val profileManager = fakeProfileManager(1)
+
+        val customUiStore = CustomUiPreferencesDataStore(factory, profileManager)
+        val defaults = customUiStore.preferences.first()
+
+        assertEquals(PosterBorderStyle.POSTER_COLOR, defaults.posterBorderStyle)
+        assertEquals(AmbientDisplayMode.TRAILER, defaults.ambientDisplayMode)
+        assertTrue(defaults.ambientTrailerAudioEnabled)
+        assertTrue(defaults.showStreamSearch)
+    }
+
+    @Test
+    fun `CustomUiPreferencesDataStore falls back invalid border enum to POSTER_COLOR`() = runTest {
+        val stores = mutableMapOf<String, DataStore<Preferences>>()
+        val factory = fakeFactory(stores, backgroundScope)
+        val profileManager = fakeProfileManager(1)
+
+        factory.get(1, CustomUiPreferencesDataStore.FEATURE).edit {
+            it[CustomUiPreferencesDataStore.posterBorderStyleKey] = "REMOVED_LEGACY_STYLE"
+        }
+
+        val customUiStore = CustomUiPreferencesDataStore(factory, profileManager)
+        val prefs = customUiStore.preferences.first()
+        assertEquals(PosterBorderStyle.POSTER_COLOR, prefs.posterBorderStyle)
+    }
+
     private fun fakeProfileManager(profileId: Int): ProfileManager {
         val pm = mockk<ProfileManager>(relaxed = true)
         every { pm.activeProfileId } returns MutableStateFlow(profileId)

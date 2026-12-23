@@ -88,6 +88,7 @@ abstract class LeanbackBaseViewHolder(
 
     // Reuse a single focus border drawable to eliminate per-frame allocations
     val focusBorderDrawable = LeanbackFocusBorderDrawable(cornerRadiusPx = cornerRadiusPx)
+    private var wasFocusedForPrism: Boolean = false
 
     // Reuse a single placeholder background drawable to eliminate GC churn on recycle
     protected val placeholderBackgroundDrawable = GradientDrawable().apply {
@@ -153,7 +154,7 @@ abstract class LeanbackBaseViewHolder(
         val isFastScrollingVertical = (adapter.attachedRecyclerView as? InteropVerticalGridView)?.isHoldingVerticalKey == true
         if (isFastScrollingHorizontal || isFastScrollingVertical) return@Runnable
         val style = adapter.themeStyle
-        if (root.hasFocus() && adapter.animationsEnabled() && !style.hideFocusBorder) {
+        if (root.hasFocus() && adapter.animationsEnabled() && !style.hideFocusBorder && !style.isPrismBorder) {
             glowView.glowColor = style.resolveGlowColor(currentDominantColor)
             glowView.visibility = View.VISIBLE
         }
@@ -235,6 +236,8 @@ abstract class LeanbackBaseViewHolder(
         val style = adapter.themeStyle
         if (hasFocus) {
             if (style.hideFocusBorder) {
+                wasFocusedForPrism = false
+                focusBorderDrawable.cancelPrismArrival()
                 cardContainer.foreground = null
                 glowView.visibility = View.GONE
             } else {
@@ -250,27 +253,48 @@ abstract class LeanbackBaseViewHolder(
                 focusBorderDrawable.configure(
                     widthPx = resolvedBorderWidthPx,
                     color = borderColor,
-                    rainbowColors = if (style.isRainbowBorder) style.focusGradientColors else null
+                    rainbowColors = if (style.isRainbowBorder) style.focusGradientColors else null,
+                    isPrism = style.isPrismBorder,
+                    prismRich = true,
+                    density = root.resources.displayMetrics.density
                 )
                 cardContainer.foreground = focusBorderDrawable
 
-                if (anim) {
-                    val isFastScrollingHorizontal = (adapter.attachedRecyclerView as? InteropHorizontalGridView)?.isHoldingHorizontalKey == true
-                    val isFastScrollingVertical = (adapter.attachedRecyclerView as? InteropVerticalGridView)?.isHoldingVerticalKey == true
-                    if (isFastScrollingHorizontal || isFastScrollingVertical) {
-                        glowView.visibility = View.GONE
-                        root.postDelayed(deferredGlowRunnable, 120L)
-                    } else {
-                        glowView.glowColor = style.resolveGlowColor(currentDominantColor)
-                        glowView.visibility = View.VISIBLE
+                if (style.isPrismBorder) {
+                    glowView.visibility = View.GONE
+                    if (!wasFocusedForPrism) {
+                        wasFocusedForPrism = true
+                        focusBorderDrawable.triggerPrismArrival(animate = anim)
                     }
                 } else {
-                    glowView.visibility = View.GONE
+                    wasFocusedForPrism = false
+                    if (anim) {
+                        val isFastScrollingHorizontal = (adapter.attachedRecyclerView as? InteropHorizontalGridView)?.isHoldingHorizontalKey == true
+                        val isFastScrollingVertical = (adapter.attachedRecyclerView as? InteropVerticalGridView)?.isHoldingVerticalKey == true
+                        if (isFastScrollingHorizontal || isFastScrollingVertical) {
+                            glowView.visibility = View.GONE
+                            root.postDelayed(deferredGlowRunnable, 120L)
+                        } else {
+                            glowView.glowColor = style.resolveGlowColor(currentDominantColor)
+                            glowView.visibility = View.VISIBLE
+                        }
+                    } else {
+                        glowView.visibility = View.GONE
+                    }
                 }
             }
         } else {
+            wasFocusedForPrism = false
+            focusBorderDrawable.cancelPrismArrival()
             glowView.visibility = View.GONE
             cardContainer.foreground = null
+        }
+    }
+
+    protected fun triggerPrismExpandSpin() {
+        val style = adapter.themeStyle
+        if (root.hasFocus() && style.isPrismBorder && !style.hideFocusBorder) {
+            focusBorderDrawable.triggerPrismExpandSpin(animate = adapter.animationsEnabled())
         }
     }
 
@@ -286,6 +310,8 @@ abstract class LeanbackBaseViewHolder(
 
     open fun unbind() {
         root.removeCallbacks(deferredGlowRunnable)
+        wasFocusedForPrism = false
+        focusBorderDrawable.cancelPrismArrival()
         currentItem = null
         glowView.visibility = View.GONE
         cardContainer.foreground = null

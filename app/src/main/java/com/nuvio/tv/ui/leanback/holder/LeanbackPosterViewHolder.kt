@@ -681,6 +681,9 @@ class LeanbackPosterViewHolder(
             if (root.hasFocus()) {
                 super.updateFocusVisual(true)
                 if (expanded) {
+                    if (targetWidthPx > startW) {
+                        triggerPrismExpandSpin()
+                    }
                     cardContainer.post {
                         if (root.hasFocus() && isBackdropExpanded) {
                             gridView?.ensureExpandedCardVisible(cardContainer)
@@ -725,6 +728,7 @@ class LeanbackPosterViewHolder(
                     if (root.hasFocus()) {
                         super@LeanbackPosterViewHolder.updateFocusVisual(true)
                         if (isBackdropExpanded) {
+                            triggerPrismExpandSpin()
                             gridView?.ensureExpandedCardVisible(cardContainer)
                         }
                     }

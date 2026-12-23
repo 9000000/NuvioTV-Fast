@@ -437,6 +437,7 @@ private fun RowScope.MonthCell(
         focusedBorder = Border(border = posterFocusRing.border(2.dp), shape = shape),
         focusedGlow = posterFocusGlow,
         focusedScale = if (animationsEnabled) CELL_FOCUS_SCALE else 1f,
+        prismBorderEnabled = com.nuvio.tv.ui.theme.LocalPosterBorderStyle.current == com.nuvio.tv.domain.model.PosterBorderStyle.PRISM,
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()

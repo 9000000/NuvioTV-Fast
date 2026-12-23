@@ -1188,7 +1188,9 @@ private fun EpisodeCard(
         focusedBorder = Border(
             border = focusRingBorder,
             shape = shape
-        )
+        ),
+        prismBorderEnabled = com.nuvio.tv.ui.theme.LocalPosterBorderStyle.current ==
+            com.nuvio.tv.domain.model.PosterBorderStyle.PRISM
     ) {
         Box(
             modifier = Modifier

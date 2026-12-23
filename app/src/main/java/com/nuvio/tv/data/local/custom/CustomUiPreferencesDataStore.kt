@@ -37,7 +37,7 @@ data class CustomUiPreferences(
     val posterBorderStyle: PosterBorderStyle = PosterBorderStyle.Default,
     val ambientDisplayMode: AmbientDisplayMode = ForkDefaults.AMBIENT_DISPLAY_MODE,
     val ambientTrailerAudioEnabled: Boolean = ForkDefaults.AMBIENT_TRAILER_AUDIO_ENABLED,
-    val showStreamSearch: Boolean = false
+    val showStreamSearch: Boolean = ForkDefaults.SHOW_STREAM_SEARCH
 )
 
 @Singleton
@@ -150,7 +150,7 @@ class CustomUiPreferencesDataStore @Inject constructor(
             runCatching { AmbientDisplayMode.valueOf(it) }.getOrDefault(ForkDefaults.AMBIENT_DISPLAY_MODE)
         } ?: ForkDefaults.AMBIENT_DISPLAY_MODE,
         ambientTrailerAudioEnabled = prefs[ambientTrailerAudioEnabledKey] ?: ForkDefaults.AMBIENT_TRAILER_AUDIO_ENABLED,
-        showStreamSearch = prefs[showStreamSearchKey] ?: false
+        showStreamSearch = prefs[showStreamSearchKey] ?: ForkDefaults.SHOW_STREAM_SEARCH
     )
 
     suspend fun setStartupTab(tab: StartupTab) {

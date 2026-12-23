@@ -95,7 +95,7 @@ internal fun ExtensionsSettingsContent(
     onNavigateToAddons: () -> Unit
 ) {
     var selectedSection by remember { mutableStateOf(ExtensionsSection.Hub) }
-    var hubReturnSection by remember { mutableStateOf(ExtensionsSection.LiveTv) }
+    var hubReturnSection by remember { mutableStateOf(ExtensionsSection.FastUiTweaks) }
 
     val hubFocusRequester = remember { FocusRequester() }
     val subFocusRequesters = remember {
@@ -167,14 +167,11 @@ private fun ExtensionsHubPane(
 ) {
     val listState = rememberLazyListState()
     val entryFocusModifier: (ExtensionsSection) -> Modifier = { section ->
-        val req = if (section == hubReturnSection) {
-            subFocusRequesters[section] ?: initialFocusRequester
-        } else if (section == ExtensionsSection.LiveTv && initialFocusRequester != null) {
-            initialFocusRequester
-        } else {
-            null
-        }
-        if (req != null) Modifier.focusRequester(req) else Modifier
+        val subReq = if (section == hubReturnSection) subFocusRequesters[section] else null
+        val initReq = if (section == ExtensionsSection.FastUiTweaks) initialFocusRequester else null
+        Modifier
+            .then(if (subReq != null) Modifier.focusRequester(subReq) else Modifier)
+            .then(if (initReq != null) Modifier.focusRequester(initReq) else Modifier)
     }
 
     Column(
@@ -198,6 +195,30 @@ private fun ExtensionsHubPane(
                     contentPadding = PaddingValues(bottom = NuvioTheme.spacing.sm),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    item(key = "ext_sec_ui") {
+                        SettingsSectionLabel(text = stringResource(R.string.settings_extensions_section_ui))
+                    }
+                    item(key = "ext_fast_ui") {
+                        SettingsActionRow(
+                            title = stringResource(R.string.settings_extensions_fast_ui_title),
+                            subtitle = stringResource(R.string.settings_extensions_fast_ui_subtitle),
+                            leadingIcon = Icons.Default.Speed,
+                            onClick = { onSelectSection(ExtensionsSection.FastUiTweaks) },
+                            modifier = entryFocusModifier(ExtensionsSection.FastUiTweaks)
+                        )
+                    }
+                    if (AppFeaturePolicy.inAppTrailerPlaybackEnabled) {
+                        item(key = "ext_ambient") {
+                            SettingsActionRow(
+                                title = stringResource(R.string.settings_extensions_ambient_title),
+                                subtitle = stringResource(R.string.settings_extensions_ambient_subtitle),
+                                leadingIcon = Icons.Default.Movie,
+                                onClick = { onSelectSection(ExtensionsSection.AmbientTrailer) },
+                                modifier = entryFocusModifier(ExtensionsSection.AmbientTrailer)
+                            )
+                        }
+                    }
+
                     item(key = "ext_sec_media") {
                         SettingsSectionLabel(text = stringResource(R.string.settings_extensions_section_media))
                     }
@@ -261,30 +282,6 @@ private fun ExtensionsHubPane(
                             leadingIcon = Icons.Default.Dns,
                             onClick = { onSelectSection(ExtensionsSection.Dns) },
                             modifier = entryFocusModifier(ExtensionsSection.Dns)
-                        )
-                    }
-
-                    item(key = "ext_sec_ui") {
-                        SettingsSectionLabel(text = stringResource(R.string.settings_extensions_section_ui))
-                    }
-                    if (AppFeaturePolicy.inAppTrailerPlaybackEnabled) {
-                        item(key = "ext_ambient") {
-                            SettingsActionRow(
-                                title = stringResource(R.string.settings_extensions_ambient_title),
-                                subtitle = stringResource(R.string.settings_extensions_ambient_subtitle),
-                                leadingIcon = Icons.Default.Movie,
-                                onClick = { onSelectSection(ExtensionsSection.AmbientTrailer) },
-                                modifier = entryFocusModifier(ExtensionsSection.AmbientTrailer)
-                            )
-                        }
-                    }
-                    item(key = "ext_fast_ui") {
-                        SettingsActionRow(
-                            title = stringResource(R.string.settings_extensions_fast_ui_title),
-                            subtitle = stringResource(R.string.settings_extensions_fast_ui_subtitle),
-                            leadingIcon = Icons.Default.Speed,
-                            onClick = { onSelectSection(ExtensionsSection.FastUiTweaks) },
-                            modifier = entryFocusModifier(ExtensionsSection.FastUiTweaks)
                         )
                     }
                 }
@@ -633,7 +630,7 @@ private fun FastUiTweaksPane(
             },
             onDismiss = { showPosterBorderDialog = false },
             width = 380.dp,
-            maxHeight = 340.dp
+            maxHeight = 380.dp
         )
     }
 }
@@ -643,6 +640,7 @@ private fun PosterBorderStyle.localizedName(): String = when (this) {
     PosterBorderStyle.THEME -> stringResource(R.string.poster_border_theme)
     PosterBorderStyle.POSTER_COLOR -> stringResource(R.string.poster_border_poster_color)
     PosterBorderStyle.RAINBOW -> stringResource(R.string.poster_border_rainbow)
+    PosterBorderStyle.PRISM -> stringResource(R.string.poster_border_prism)
     PosterBorderStyle.SOLID_WHITE -> stringResource(R.string.poster_border_white)
     PosterBorderStyle.SOLID_RED -> stringResource(R.string.poster_border_red)
     PosterBorderStyle.SOLID_BLUE -> stringResource(R.string.poster_border_blue)

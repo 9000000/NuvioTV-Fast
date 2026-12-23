@@ -1,6 +1,7 @@
 package com.nuvio.tv.ui.screens.home
 
 import com.nuvio.tv.ui.theme.NuvioTheme
+import com.nuvio.tv.ui.theme.prismFocusRing
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.State
@@ -976,6 +977,9 @@ private fun SeeAllGridCard(
     val seeAllCardShape = RoundedCornerShape(posterCardStyle.cornerRadius)
     val cardDepthStyle = LocalCardDepthStyle.current
     val globalLandscape = LocalLandscapePosterMode.current
+    var isFocused by remember { mutableStateOf(false) }
+    val isPrismBorder = com.nuvio.tv.ui.theme.LocalPosterBorderStyle.current ==
+        com.nuvio.tv.domain.model.PosterBorderStyle.PRISM
     val effectiveCardHeight = if (globalLandscape) {
         posterCardStyle.width / PosterShape.LANDSCAPE.aspectRatio()
     } else {
@@ -991,8 +995,12 @@ private fun SeeAllGridCard(
                     if (globalLandscape) Modifier.fillMaxWidth().aspectRatio(PosterShape.LANDSCAPE.aspectRatio())
                     else Modifier.width(posterCardStyle.width).height(effectiveCardHeight)
                 )
-                .onFocusChanged { if (it.isFocused) onFocused() }
-                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
+                .onFocusChanged {
+                    isFocused = it.isFocused
+                    if (it.isFocused) onFocused()
+                }
+                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                .prismFocusRing(isFocused = isFocused, shape = seeAllCardShape, enabled = isPrismBorder),
             shape = CardDefaults.shape(
                 shape = seeAllCardShape
             ),
@@ -1001,10 +1009,14 @@ private fun SeeAllGridCard(
                 focusedContainerColor = NuvioTheme.colors.BackgroundCard
             ),
             border = CardDefaults.border(
-                focusedBorder = Border(
-                    border = NuvioTheme.posterFocusRing.border(posterCardStyle.focusedBorderWidth),
-                    shape = seeAllCardShape
-                )
+                focusedBorder = if (isPrismBorder) {
+                    Border.None
+                } else {
+                    Border(
+                        border = NuvioTheme.posterFocusRing.border(posterCardStyle.focusedBorderWidth),
+                        shape = seeAllCardShape
+                    )
+                }
             ),
             scale = CardDefaults.scale(
                 focusedScale = posterCardStyle.focusedScale
@@ -1066,6 +1078,8 @@ private fun GridCollectionFolderCard(
     val cardShape = RoundedCornerShape(posterCardStyle.cornerRadius)
     val cardDepthStyle = LocalCardDepthStyle.current
     var isFocused by remember { mutableStateOf(false) }
+    val isPrismBorder = com.nuvio.tv.ui.theme.LocalPosterBorderStyle.current ==
+        com.nuvio.tv.domain.model.PosterBorderStyle.PRISM
     val activeImageUrl = collectionFolderCardImageUrl(folder, isFocused)
     val posterFocusRing = com.nuvio.tv.ui.theme.rememberPosterFocusRingStyle(
         imageUrl = activeImageUrl ?: folder.coverImageUrl,
@@ -1077,7 +1091,7 @@ private fun GridCollectionFolderCard(
         cover = loadedCover.value,
         isFocused = isFocused,
         fallbackSeed = "$collectionTitle:${folder.title}:${folder.coverEmoji.orEmpty()}",
-        enabled = focusGlowEnabled
+        enabled = focusGlowEnabled && !isPrismBorder
     )
     val folderAspectRatio = when (folder.tileShape) {
         PosterShape.LANDSCAPE -> 16f / 9f
@@ -1093,17 +1107,22 @@ private fun GridCollectionFolderCard(
             .onFocusChanged {
                 isFocused = it.isFocused
                 if (it.isFocused) onFocused()
-            },
+            }
+            .prismFocusRing(isFocused = isFocused, shape = cardShape, enabled = isPrismBorder),
         shape = CardDefaults.shape(shape = cardShape),
         colors = CardDefaults.colors(
             containerColor = NuvioTheme.colors.BackgroundCard,
             focusedContainerColor = NuvioTheme.colors.BackgroundCard
         ),
         border = CardDefaults.border(
-            focusedBorder = Border(
-                border = posterFocusRing.border(posterCardStyle.focusedBorderWidth),
-                shape = cardShape
-            )
+            focusedBorder = if (isPrismBorder) {
+                Border.None
+            } else {
+                Border(
+                    border = posterFocusRing.border(posterCardStyle.focusedBorderWidth),
+                    shape = cardShape
+                )
+            }
         ),
         scale = CardDefaults.scale(focusedScale = posterCardStyle.focusedScale),
         glow = cardGlow

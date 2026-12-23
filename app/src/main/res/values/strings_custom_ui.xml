@@ -58,10 +58,11 @@
     <string name="poster_border_blue">Solid Blue</string>
     <string name="poster_border_gold">Solid Gold</string>
     <string name="poster_border_none">None</string>
-    <string name="poster_border_poster_color">Poster Color (Dynamic)</string>
+    <string name="poster_border_poster_color">Poster Color (Default)</string>
+    <string name="poster_border_prism">Prism Glint</string>
     <string name="poster_border_rainbow">Rainbow</string>
     <string name="poster_border_red">Solid Red</string>
-    <string name="poster_border_theme">Theme accent (Default)</string>
+    <string name="poster_border_theme">Theme accent</string>
     <string name="poster_border_white">Solid White</string>
     <string name="settings_content_discovery_addons_subtitle">Manage add-ons, catalog order, and collections</string>
     <string name="settings_extensions">Extensions</string>

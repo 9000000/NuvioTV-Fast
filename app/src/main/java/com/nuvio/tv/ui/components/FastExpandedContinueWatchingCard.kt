@@ -185,7 +185,8 @@ internal fun FastExpandedContinueWatchingCard(
         containerColor = NuvioTheme.colors.BackgroundCard,
         focusedScale = 1f,
         focusedBorder = focusedBorder,
-        focusedGlow = focusGlow
+        focusedGlow = focusGlow,
+        prismBorderEnabled = com.nuvio.tv.ui.theme.LocalPosterBorderStyle.current == com.nuvio.tv.domain.model.PosterBorderStyle.PRISM
     ) {
         Column(
             modifier = Modifier.nuvioCardDepth(
