@@ -11,6 +11,9 @@ tvprovider = "1.0.0"
 leanback = "1.2.0"
 lifecycleRuntimeKtx = "2.8.7"
 activityCompose = "1.11.0"
+dpadRecyclerView = "1.5.0-beta01"
+fragmentKtx = "1.8.6"
+constraintLayout = "2.2.1"
 
 # New dependencies
 hilt = "2.58"
@@ -63,6 +66,12 @@ androidx-tv-material = { group = "androidx.tv", name = "tv-material", version.re
 androidx-tvprovider = { group = "androidx.tvprovider", name = "tvprovider", version.ref = "tvprovider" }
 androidx-leanback = { group = "androidx.leanback", name = "leanback", version.ref = "leanback" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycleRuntimeKtx" }
+androidx-lifecycle-viewmodel-ktx = { group = "androidx.lifecycle", name = "lifecycle-viewmodel-ktx", version.ref = "lifecycleRuntimeKtx" }
+androidx-fragment-ktx = { group = "androidx.fragment", name = "fragment-ktx", version.ref = "fragmentKtx" }
+androidx-fragment-testing = { group = "androidx.fragment", name = "fragment-testing", version.ref = "fragmentKtx" }
+androidx-constraintlayout = { group = "androidx.constraintlayout", name = "constraintlayout", version.ref = "constraintLayout" }
+dpadrecyclerview = { group = "com.rubensousa.dpadrecyclerview", name = "dpadrecyclerview", version.ref = "dpadRecyclerView" }
+dpadrecyclerview-testing = { group = "com.rubensousa.dpadrecyclerview", name = "dpadrecyclerview-testing", version.ref = "dpadRecyclerView" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
 
 # Hilt

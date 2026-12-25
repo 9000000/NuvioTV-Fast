@@ -3,4 +3,38 @@
     <item name="player_view_subtitle_typography_tag" type="id" />
     <item name="player_view_subtitle_position_tag" type="id" />
     <item name="player_view_libass_font_scale_tag" type="id" />
+
+    <!-- Globally unique RecyclerView ViewType IDs for DpadPoolManager -->
+    <item name="vt_dpad_poster" type="id" />
+    <item name="vt_dpad_poster_landscape" type="id" />
+    <item name="vt_dpad_episode" type="id" />
+    <item name="vt_dpad_avatar" type="id" />
+    <item name="vt_dpad_modern_card" type="id" />
+    <item name="vt_dpad_row_section" type="id" />
+    <item name="vt_dpad_hero" type="id" />
+    <item name="vt_dpad_stream" type="id" />
+    <item name="vt_dpad_chip" type="id" />
+    <item name="vt_dpad_livetv_group" type="id" />
+    <item name="vt_dpad_livetv_channel" type="id" />
+    <item name="vt_dpad_livetv_program" type="id" />
+    <item name="vt_dpad_calendar_day" type="id" />
+    <item name="vt_dpad_calendar_agenda" type="id" />
+    <item name="vt_dpad_settings_header" type="id" />
+    <item name="vt_dpad_settings_toggle" type="id" />
+    <item name="vt_dpad_settings_picker" type="id" />
+    <item name="vt_dpad_settings_slider" type="id" />
+    <item name="vt_dpad_settings_action" type="id" />
+    <item name="vt_dpad_settings_nav" type="id" />
+    <item name="vt_dpad_settings_info" type="id" />
+    <item name="vt_dpad_settings_swatches" type="id" />
+    <item name="vt_dpad_settings_icons" type="id" />
+    <item name="vt_dpad_settings_reorder" type="id" />
+    <item name="vt_dpad_settings_banner" type="id" />
+    <item name="vt_dpad_settings_divider" type="id" />
+    <item name="vt_dpad_detail_hero" type="id" />
+    <item name="vt_dpad_detail_seasons" type="id" />
+    <item name="vt_dpad_detail_ratings" type="id" />
+    <item name="vt_dpad_detail_comments" type="id" />
+    <item name="vt_dpad_detail_logos" type="id" />
+    <item name="vt_dpad_simple_row" type="id" />
 </resources>

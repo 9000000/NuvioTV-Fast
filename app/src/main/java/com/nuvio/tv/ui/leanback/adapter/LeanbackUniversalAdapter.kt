@@ -6,6 +6,7 @@ import android.view.ViewGroup
 import androidx.leanback.widget.BaseGridView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
+import com.rubensousa.dpadrecyclerview.DpadRecyclerView
 import coil3.SingletonImageLoader
 import com.nuvio.tv.core.image.HomeImageLoadingProfile
 import com.nuvio.tv.domain.model.isPlaceholder
@@ -419,6 +420,7 @@ class LeanbackUniversalAdapter(
 
         val hadFocus = rv.hasFocus()
         val prevSelectedPos = when (rv) {
+            is DpadRecyclerView -> rv.getSelectedPosition().coerceAtLeast(0)
             is BaseGridView -> rv.selectedPosition.coerceAtLeast(0)
             else -> 0
         }
@@ -485,8 +487,9 @@ class LeanbackUniversalAdapter(
                     else -> rv.hasFocus()
                 }
                 if (rv.isAttachedToWindow && !cardStillHasFocus && mayTake) {
-                    if (rv is BaseGridView) {
-                        rv.setSelectedPosition(safePos)
+                    when (rv) {
+                        is DpadRecyclerView -> rv.setSelectedPosition(safePos)
+                        is BaseGridView -> rv.setSelectedPosition(safePos)
                     }
                     val vh = rv.findViewHolderForAdapterPosition(safePos)
                     if (vh != null) {
@@ -756,9 +759,11 @@ class LeanbackUniversalAdapter(
         val count = items.size
         if (count <= 1 || !hasRealItems(items)) return
         val (firstVisible, lastVisible) = LeanbackArtworkLoader.resolveVisibleBounds(rv)
-        val focusedPosition = (rv as? BaseGridView)?.selectedPosition
-            ?.takeIf { it in 0 until count }
-            ?: if (firstVisible >= 0) firstVisible else 0
+        val focusedPosition = when (rv) {
+            is DpadRecyclerView -> rv.getSelectedPosition().takeIf { it in 0 until count }
+            is BaseGridView -> rv.selectedPosition.takeIf { it in 0 until count }
+            else -> null
+        } ?: if (firstVisible >= 0) firstVisible else 0
         prefetchRowIndices(
             context = context,
             focusedPosition = focusedPosition,

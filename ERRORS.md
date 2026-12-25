@@ -91,3 +91,38 @@
 - **Status**: Fixed
 
 ---
+
+## [2026-12-25 09:52] - KSP/Hilt rejected `native` as a Java package segment
+
+- **Type**: Syntax
+- **Severity**: Low
+- **File**: `app/src/main/java/com/nuvio/tv/ui/theme/native/NativeThemeController.kt:36`
+- **Agent**: Antigravity
+- **Root Cause**: Placed `@Singleton class NativeThemeController` in package `com.nuvio.tv.ui.theme.native`, where `native` is a reserved Java keyword rejected by Hilt/KSP Java codegen.
+- **Error Message**:
+  ```
+  e: [ksp] The name 'native' cannot be used as a package name because it is a Java keyword.
+  ```
+- **Fix Applied**: Moved all pure-Android theme files to `com.nuvio.tv.ui.dpad.theme` and updated all imports.
+- **Prevention**: Never use Java reserved keywords (`native`, `default`, `package`, `class`, `interface`) as Kotlin package segments in Hilt/KSP modules.
+- **Status**: Fixed
+
+---
+
+## [2026-12-25 10:07] - Kotlin compiler daemon OOM (`GC overhead limit exceeded`) on full Compose IR recompile
+
+- **Type**: Process
+- **Severity**: Medium
+- **File**: `gradle.properties:9`
+- **Agent**: Antigravity
+- **Root Cause**: `org.gradle.jvmargs` was set to `-Xmx6144m` but `kotlin.daemon.jvmargs` was unset, leaving the Kotlin compiler daemon at default heap during full Compose IR codegen across 1,370+ files.
+- **Error Message**:
+  ```
+  Caused by: java.lang.OutOfMemoryError: GC overhead limit exceeded
+  Not enough memory to run compilation. Try to increase it via 'gradle.properties': kotlin.daemon.jvmargs=-Xmx<size>
+  ```
+- **Fix Applied**: Added `kotlin.daemon.jvmargs=-Xmx4096m` to `gradle.properties`.
+- **Prevention**: Keep `kotlin.daemon.jvmargs=-Xmx4096m` set while Compose IR coexists during Strangler-Fig migration (Phases 1-8).
+- **Status**: Fixed
+
+---
