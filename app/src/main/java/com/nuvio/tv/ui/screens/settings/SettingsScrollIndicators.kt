@@ -18,13 +18,16 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 
-private const val INDICATOR_FADE_MS = 150
 private val IndicatorIconSize = NuvioTheme.spacing.xxl
 private val IndicatorEdgeInset = NuvioTheme.spacing.xxs
 
@@ -37,36 +40,32 @@ internal fun BoxScope.SettingsVerticalScrollIndicators(
     forceBackward: Boolean = false,
     forceForward: Boolean = false
 ) {
-    AnimatedVisibility(
-        visible = (state.canScrollBackward || forceBackward) && !suppressBackward,
+    val showBackward by remember(state, suppressBackward, forceBackward) {
+        derivedStateOf { (state.canScrollBackward || forceBackward) && !suppressBackward }
+    }
+    val showForward by remember(state, suppressForward, forceForward) {
+        derivedStateOf { (state.canScrollForward || forceForward) && !suppressForward }
+    }
+    Icon(
+        imageVector = Icons.Default.KeyboardArrowUp,
+        contentDescription = null,
+        tint = NuvioTheme.colors.TextSecondary.copy(alpha = 0.55f),
         modifier = modifier
             .align(Alignment.TopCenter)
-            .padding(top = IndicatorEdgeInset),
-        enter = fadeIn(animationSpec = tween(INDICATOR_FADE_MS)),
-        exit = fadeOut(animationSpec = tween(INDICATOR_FADE_MS))
-    ) {
-        Icon(
-            imageVector = Icons.Default.KeyboardArrowUp,
-            contentDescription = null,
-            tint = NuvioTheme.colors.TextSecondary.copy(alpha = 0.55f),
-            modifier = Modifier.size(IndicatorIconSize)
-        )
-    }
-    AnimatedVisibility(
-        visible = (state.canScrollForward || forceForward) && !suppressForward,
+            .padding(top = IndicatorEdgeInset)
+            .size(IndicatorIconSize)
+            .graphicsLayer { alpha = if (showBackward) 1f else 0f }
+    )
+    Icon(
+        imageVector = Icons.Default.KeyboardArrowDown,
+        contentDescription = null,
+        tint = NuvioTheme.colors.TextSecondary.copy(alpha = 0.55f),
         modifier = modifier
             .align(Alignment.BottomCenter)
-            .padding(bottom = IndicatorEdgeInset),
-        enter = fadeIn(animationSpec = tween(INDICATOR_FADE_MS)),
-        exit = fadeOut(animationSpec = tween(INDICATOR_FADE_MS))
-    ) {
-        Icon(
-            imageVector = Icons.Default.KeyboardArrowDown,
-            contentDescription = null,
-            tint = NuvioTheme.colors.TextSecondary.copy(alpha = 0.55f),
-            modifier = Modifier.size(IndicatorIconSize)
-        )
-    }
+            .padding(bottom = IndicatorEdgeInset)
+            .size(IndicatorIconSize)
+            .graphicsLayer { alpha = if (showForward) 1f else 0f }
+    )
 }
 
 @Composable
@@ -74,34 +73,26 @@ internal fun BoxScope.SettingsHorizontalScrollIndicators(
     state: ScrollableState,
     modifier: Modifier = Modifier
 ) {
-    AnimatedVisibility(
-        visible = state.canScrollBackward,
+    val showBackward by remember(state) { derivedStateOf { state.canScrollBackward } }
+    val showForward by remember(state) { derivedStateOf { state.canScrollForward } }
+    Icon(
+        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+        contentDescription = null,
+        tint = NuvioTheme.colors.TextSecondary.copy(alpha = 0.55f),
         modifier = modifier
             .align(Alignment.CenterStart)
-            .padding(start = IndicatorEdgeInset),
-        enter = fadeIn(animationSpec = tween(INDICATOR_FADE_MS)),
-        exit = fadeOut(animationSpec = tween(INDICATOR_FADE_MS))
-    ) {
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-            contentDescription = null,
-            tint = NuvioTheme.colors.TextSecondary.copy(alpha = 0.55f),
-            modifier = Modifier.size(IndicatorIconSize)
-        )
-    }
-    AnimatedVisibility(
-        visible = state.canScrollForward,
+            .padding(start = IndicatorEdgeInset)
+            .size(IndicatorIconSize)
+            .graphicsLayer { alpha = if (showBackward) 1f else 0f }
+    )
+    Icon(
+        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+        contentDescription = null,
+        tint = NuvioTheme.colors.TextSecondary.copy(alpha = 0.55f),
         modifier = modifier
             .align(Alignment.CenterEnd)
-            .padding(end = IndicatorEdgeInset),
-        enter = fadeIn(animationSpec = tween(INDICATOR_FADE_MS)),
-        exit = fadeOut(animationSpec = tween(INDICATOR_FADE_MS))
-    ) {
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = NuvioTheme.colors.TextSecondary.copy(alpha = 0.55f),
-            modifier = Modifier.size(IndicatorIconSize)
-        )
-    }
+            .padding(end = IndicatorEdgeInset)
+            .size(IndicatorIconSize)
+            .graphicsLayer { alpha = if (showForward) 1f else 0f }
+    )
 }

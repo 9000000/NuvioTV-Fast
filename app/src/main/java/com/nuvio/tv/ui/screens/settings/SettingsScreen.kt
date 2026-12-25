@@ -191,6 +191,23 @@ fun SettingsScreen(
     experienceModeViewModel: ExperienceModeSettingsViewModel = hiltViewModel(),
     partyViewModel: PartyViewModel = hiltViewModel()
 ) {
+    // [CUSTOM-HOOK: M20-NativeSettingsEngine] Delegate to 60fps Native Leanback Settings Engine
+    com.nuvio.tv.ui.screens.settings.nativeengine.FastSettingsScreen(
+        showBuiltInHeader = showBuiltInHeader,
+        onNavigateToAddons = onNavigateToAddons,
+        onNavigateToPlugins = onNavigateToPlugins,
+        onNavigateToCatalogOrder = onNavigateToCatalogOrder,
+        onNavigateToCollections = onNavigateToCollections,
+        onNavigateToAuthQrSignIn = onNavigateToAuthQrSignIn,
+        onNavigateToManageProfiles = onNavigateToManageProfiles,
+        onNavigateToSupportersContributors = onNavigateToSupportersContributors,
+        onNavigateToLicensesAttributions = onNavigateToLicensesAttributions,
+        onNavigateToWatchParty = onNavigateToWatchParty,
+        profileViewModel = profileViewModel,
+        experienceModeViewModel = experienceModeViewModel,
+        partyViewModel = partyViewModel
+    )
+    return
     val isPrimaryProfileActive by profileViewModel.isPrimaryProfileActive.collectAsStateWithLifecycle()
     val isAddonManagementReadOnly by profileViewModel.isAddonManagementReadOnly.collectAsStateWithLifecycle()
     val isWatchPartyAvailable by partyViewModel.party.available.collectAsStateWithLifecycle()

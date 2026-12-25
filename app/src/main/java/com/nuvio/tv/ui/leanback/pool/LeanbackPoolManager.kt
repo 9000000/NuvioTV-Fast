@@ -21,6 +21,17 @@ object LeanbackPoolManager {
     const val VIEW_TYPE_MODERN_ROW = 200
     const val VIEW_TYPE_CLASSIC_HERO = 201
     const val VIEW_TYPE_CLASSIC_ROW = 202
+    // Dedicated view types for Native Leanback Settings Engine (Level 3).
+    const val VIEW_TYPE_SETTINGS_SECTION_HEADER = 300
+    const val VIEW_TYPE_SETTINGS_COLLAPSIBLE = 301
+    const val VIEW_TYPE_SETTINGS_TOGGLE = 302
+    const val VIEW_TYPE_SETTINGS_ACTION = 303
+    const val VIEW_TYPE_SETTINGS_SLIDER = 304
+    const val VIEW_TYPE_SETTINGS_CHOICE_STRIP = 305
+    const val VIEW_TYPE_SETTINGS_NOTE = 306
+    const val VIEW_TYPE_SETTINGS_BUTTON = 307
+    const val VIEW_TYPE_SETTINGS_COMPOSE_SLOT = 308
+    const val VIEW_TYPE_SETTINGS_CHOICE_OPTION = 309
 
     fun createSharedPool(
         maxPosters: Int = 40,
@@ -61,6 +72,21 @@ object LeanbackPoolManager {
             setMaxRecycledViews(VIEW_TYPE_MODERN_ROW, maxModernRows)
             setMaxRecycledViews(VIEW_TYPE_CLASSIC_ROW, maxClassicRows)
             setMaxRecycledViews(VIEW_TYPE_CLASSIC_HERO, maxClassicHero)
+        }
+    }
+
+    fun createSettingsPool(): RecyclerView.RecycledViewPool {
+        return RecyclerView.RecycledViewPool().apply {
+            setMaxRecycledViews(VIEW_TYPE_SETTINGS_SECTION_HEADER, 8)
+            setMaxRecycledViews(VIEW_TYPE_SETTINGS_COLLAPSIBLE, 14)
+            setMaxRecycledViews(VIEW_TYPE_SETTINGS_TOGGLE, 24)
+            setMaxRecycledViews(VIEW_TYPE_SETTINGS_ACTION, 24)
+            setMaxRecycledViews(VIEW_TYPE_SETTINGS_SLIDER, 10)
+            setMaxRecycledViews(VIEW_TYPE_SETTINGS_CHOICE_STRIP, 6)
+            setMaxRecycledViews(VIEW_TYPE_SETTINGS_NOTE, 8)
+            setMaxRecycledViews(VIEW_TYPE_SETTINGS_BUTTON, 6)
+            setMaxRecycledViews(VIEW_TYPE_SETTINGS_COMPOSE_SLOT, 2)
+            setMaxRecycledViews(VIEW_TYPE_SETTINGS_CHOICE_OPTION, 20)
         }
     }
 }

@@ -110,3 +110,22 @@
 - **Status**: Fixed
 
 ---
+
+## [2026-12-25 18:08] - Missing extension imports & non-inline lambda for `@Composable` `stringResource` in `FastSettingsBuilders.kt`
+
+- **Type**: Syntax
+- **Severity**: Low
+- **File**: `app/src/main/java/com/nuvio/tv/ui/screens/settings/nativeengine/FastSettingsBuilders.kt:168`, `app/src/main/java/com/nuvio/tv/ui/screens/settings/nativeengine/FastSettingsModels.kt:275`
+- **Agent**: Antigravity
+- **Root Cause**: `FastSettingsBuilders.kt` lived in subpackage `settings.nativeengine`, so extension functions `PartyMedia.displayTitle()` and `LayoutSettingsUiState.focusedPosterHasOptions()` required explicit imports; additionally `buildFlatCollapsibleSettingsRows` was non-`inline`, preventing `@Composable` `stringResource()` calls inside its `children` lambda.
+- **Error Message**:
+  ```
+  e: FastSettingsBuilders.kt:168:37 Unresolved reference 'displayTitle'.
+  e: FastSettingsBuilders.kt:1094:43 Unresolved reference 'focusedPosterHasOptions'.
+  e: FastSettingsBuilders.kt:907:45 @Composable invocations can only happen from the context of a @Composable function
+  ```
+- **Fix Applied**: Marked `buildFlatCollapsibleSettingsRows` as `inline` in `FastSettingsModels.kt` and added explicit imports for `displayTitle` and `focusedPosterHasOptions` in `FastSettingsBuilders.kt`.
+- **Prevention**: Mark pure builder helpers that may be called from `@Composable` scopes with `inline`, and always verify package-scoped extension imports when placing files in subpackages.
+- **Status**: Fixed
+
+---
