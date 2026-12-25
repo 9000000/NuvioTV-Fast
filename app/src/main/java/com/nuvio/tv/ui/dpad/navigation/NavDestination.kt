@@ -288,6 +288,8 @@ sealed interface NavDestination {
 
     data object LiveTvSettings : NavDestination { override val routeKey = Screen.LiveTvSettings.route }
     data object Tracking : NavDestination { override val routeKey = Screen.Tracking.route }
+    data object Trakt : NavDestination { override val routeKey = "trakt" }
+    data object Simkl : NavDestination { override val routeKey = "simkl" }
     data object TmdbSettings : NavDestination { override val routeKey = Screen.TmdbSettings.route }
     data object TorrServerSettings : NavDestination { override val routeKey = Screen.TorrServerSettings.route }
     data object ThemeSettings : NavDestination { override val routeKey = Screen.ThemeSettings.route }
