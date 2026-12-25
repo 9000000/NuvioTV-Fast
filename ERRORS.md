@@ -74,3 +74,21 @@
 - **Status**: Fixed
 
 ---
+
+## [2026-12-25 15:18] - Source-inspection test in `LeanbackCoreOptimizationTest` failed after deleting `LeanbackModernRow.kt`
+
+- **Type**: Process
+- **Severity**: Medium
+- **File**: `app/src/test/java/com/nuvio/tv/ui/leanback/LeanbackCoreOptimizationTest.kt:1332`
+- **Agent**: Antigravity
+- **Root Cause**: Removed the fork-only `LeanbackModernRow.kt` during Phase 1 migration to `ModernHomeRowsAdapter.kt` without checking source-text inspection tests in `app/src/test/` that read `LeanbackModernRow.kt` via `java.io.File`.
+- **Error Message**:
+  ```
+  LeanbackCoreOptimizationTest > modern horizontal grid resets scroll state unconditionally on idle and skips intermediate ring moves FAILED
+      java.io.FileNotFoundException at LeanbackCoreOptimizationTest.kt:1332
+  ```
+- **Fix Applied**: Tightened `ModernHomeRowsAdapter.applyRowConfigAndItems` to only restore horizontal `selectedPosition` when `rowKeyChanged == true` (never rewinding a live bound row on in-place updates) and updated `LeanbackCoreOptimizationTest.kt:1332` to inspect `ModernHomeRowsAdapter.kt` for that invariant and zero `HScrollTrace` logs.
+- **Prevention**: Before deleting any source file, grep `app/src/test` for its filename (`.kt`) in addition to symbol names so source-inspection tests are updated together.
+- **Status**: Fixed
+
+---

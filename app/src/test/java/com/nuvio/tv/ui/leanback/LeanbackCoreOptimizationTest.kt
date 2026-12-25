@@ -1329,8 +1329,8 @@ class LeanbackCoreOptimizationTest {
         assertTrue(selectedListener.contains("if (isBackwardGlitchSelection(position))"))
         assertTrue(gridSource.contains("private fun dispatchSelectedPosition("))
 
-        val rowSource = java.io.File(root, "com/nuvio/tv/ui/screens/home/LeanbackModernRow.kt").readText()
-        assertTrue(rowSource.contains("if (initialFocusPosition in items.indices && !gridView.hasFocus() && !initialScrollApplied)"))
+        val rowSource = java.io.File(root, "com/nuvio/tv/ui/screens/home/ModernHomeRowsAdapter.kt").readText()
+        assertTrue(rowSource.contains("if (items.isNotEmpty() && rowKeyChanged)"))
 
         // Regression guard: deferred requestChildFocus while busy layout must drop stale old children
         val requestChildFocusBody = gridSource

@@ -1,7 +1,6 @@
 package com.nuvio.tv.ui.screens.home
 
 import android.os.SystemClock
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -136,7 +135,7 @@ internal fun FastHomePosterWarmup(
     viewport: HomePosterViewport,
     rowGrids: Map<String, HorizontalGridView>,
     focusedItemByRow: Map<String, Int>,
-    verticalRowListState: LazyListState,
+    isVerticalScrolling: () -> Boolean,
     isVerticalGlideActive: () -> Boolean,
     isConstrainedDevice: Boolean,
     rowCardDimensionsPx: (String) -> Triple<Int, Int, Float>
@@ -145,13 +144,14 @@ internal fun FastHomePosterWarmup(
     val loader = context.imageLoader
     val latestRowGrids = rememberUpdatedState(rowGrids)
     val latestFocused = rememberUpdatedState(focusedItemByRow)
+    val latestIsVerticalScrolling = rememberUpdatedState(isVerticalScrolling)
     val latestIsVerticalGlide = rememberUpdatedState(isVerticalGlideActive)
     val latestCardDims = rememberUpdatedState(rowCardDimensionsPx)
 
-    LaunchedEffect(viewport, loader, verticalRowListState, isConstrainedDevice) {
+    LaunchedEffect(viewport, loader, isConstrainedDevice) {
         fun isIdle(): Boolean =
             !viewport.scrolling &&
-                !verticalRowListState.isScrollInProgress &&
+                !latestIsVerticalScrolling.value() &&
                 !latestIsVerticalGlide.value() &&
                 !LeanbackArtworkLoader.isHoldScrolling
 

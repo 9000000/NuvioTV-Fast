@@ -9,18 +9,13 @@ package com.nuvio.tv.ui.screens.home
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.BringIntoViewSpec
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -127,7 +122,6 @@ fun ModernHomeContent(
     blockLeftOnFirstExpandedItem: Boolean = false
 ) {
     val onRowItemFocusedPassedDown = rememberUpdatedState(onRowItemFocusedCallback)
-    val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
     val sidebarExpanded = LocalSidebarExpanded.current
     val isSidebarExpanded = rememberUpdatedState(sidebarExpanded)
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -187,15 +181,14 @@ fun ModernHomeContent(
     val activeRowKeys = carouselLookups.activeRowKeys
     val activeCatalogItemIds = carouselLookups.activeCatalogItemIds
 
-    val verticalRowListState = rememberLazyListState(
-        initialFirstVisibleItemIndex = focusState.verticalScrollIndex,
-        initialFirstVisibleItemScrollOffset = focusState.verticalScrollOffset
+    val verticalScrollState = rememberHomeVerticalScrollState(
+        initialFirstVisibleRowIndex = focusState.verticalScrollIndex,
+        initialFirstVisibleRowOffsetPx = focusState.verticalScrollOffset
     )
-    val isVerticalRowsScrollingState = remember(verticalRowListState) {
-        derivedStateOf { verticalRowListState.isScrollInProgress }
+    val isVerticalRowsScrollingState = remember(verticalScrollState) {
+        derivedStateOf { verticalScrollState.isScrollInProgress }
     }
 
-    val rowListStates = remember { HashMap<String, LazyListState>() }
     val loadMoreRequestedTotals = remember { HashMap<String, Int>() }
 
     val focusedItemByRow = remember { HashMap<String, Int>() }
@@ -292,14 +285,14 @@ fun ModernHomeContent(
 
     LaunchedEffect(scrollToTopTrigger) {
         if (scrollToTopTrigger > 0) {
-            verticalRowListState.scrollToItem(0, 0)
+            verticalScrollState.scrollToRow(0, 0, smooth = false)
         }
     }
 
     val currentView = LocalView.current
     val metricsHolder = PerformanceMetricsState.getHolderForHierarchy(currentView)
-    LaunchedEffect(verticalRowListState) {
-        snapshotFlow { verticalRowListState.isScrollInProgress }
+    LaunchedEffect(verticalScrollState) {
+        snapshotFlow { verticalScrollState.isScrollInProgress }
             .collect { scrolling ->
                 metricsHolder.state?.putState("HomeScrolling", scrolling.toString())
             }
@@ -321,7 +314,7 @@ fun ModernHomeContent(
             shouldActivateFocusedPosterFlow,
             trailerPlaybackTarget,
             uiState.focusedPosterBackdropExpandDelaySeconds,
-            verticalRowListState.isScrollInProgress,
+            verticalScrollState.isScrollInProgress,
             // Re-run when the sidebar takes/returns focus so a pending expand cannot
             // complete while the user is on the Home button (#2815).
             isSidebarExpanded.value
@@ -331,7 +324,7 @@ fun ModernHomeContent(
             endedHeroTrailerFocusKey = null
             if (!shouldActivateFocusedPosterFlow) return@LaunchedEffect
             if (isSidebarExpanded.value) return@LaunchedEffect
-            if (verticalRowListState.isScrollInProgress) return@LaunchedEffect
+            if (verticalScrollState.isScrollInProgress) return@LaunchedEffect
             val selection = focusedCatalogSelection.value ?: return@LaunchedEffect
             if (selection.payload !is ModernPayload.Catalog) return@LaunchedEffect
             val expansionDelayMs = (uiState.focusedPosterBackdropExpandDelaySeconds.coerceAtLeast(0) * 1000L).coerceAtLeast(150L)
@@ -339,7 +332,7 @@ fun ModernHomeContent(
             if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
             if (shouldActivateFocusedPosterFlow &&
                 !isSidebarExpanded.value &&
-                !verticalRowListState.isScrollInProgress &&
+                !verticalScrollState.isScrollInProgress &&
                 focusedCatalogSelection.value?.focusKey == selection.focusKey
             ) {
                 expandedCatalogFocusKey.value = selection.focusKey
@@ -349,13 +342,13 @@ fun ModernHomeContent(
         LaunchedEffect(
             focusedCatalogSelection.value?.focusKey,
             effectiveAutoplayEnabled,
-            verticalRowListState.isScrollInProgress
+            verticalScrollState.isScrollInProgress
         ) {
             if (!effectiveAutoplayEnabled) {
                 lastRequestedTrailerFocusKey = null
                 return@LaunchedEffect
             }
-            if (verticalRowListState.isScrollInProgress) return@LaunchedEffect
+            if (verticalScrollState.isScrollInProgress) return@LaunchedEffect
             val selection = focusedCatalogSelection.value ?: run {
                 lastRequestedTrailerFocusKey = null
                 return@LaunchedEffect
@@ -397,16 +390,6 @@ fun ModernHomeContent(
                     if (rowKey == activeRowKey.value) {
                         focusHolder.activeItemIndex = relocatedIndex
                         activeItemIndex.intValue = relocatedIndex
-                        // A focused card that only moves is not scrolled into view, so a card moving
-                        // to the front would stay partly behind the edge the row was scrolled past.
-                        rowListStates[rowKey]?.let { listState ->
-                            if (relocatedIndex < listState.firstVisibleItemIndex ||
-                                (relocatedIndex == listState.firstVisibleItemIndex &&
-                                    listState.firstVisibleItemScrollOffset > 0)
-                            ) {
-                                listState.requestScrollToItem(relocatedIndex)
-                            }
-                        }
                     }
                     // Focus restored on return can still be waiting for its card, as when playback
                     // returns to Home before Continue Watching moves the watched card to the front.
@@ -513,10 +496,10 @@ fun ModernHomeContent(
             !userHasNavigated.value && !focusState.hasSavedFocus -> firstRow
             existingActive != null -> existingActive
             recoveredAfterRemoval -> {
-                val nearestIdx = findNearestNonEmptyRowIndex(
+                val nearestIdx = findNearestNonEmptyRowIndexByVisibleIndices(
                     rows = carouselRows.list,
                     preferredIdx = focusHolder.lastKnownRowIndex,
-                    visibleItems = verticalRowListState.layoutInfo.visibleItemsInfo
+                    visibleIndices = verticalScrollState.visibleRowIndices
                 )
                 if (nearestIdx >= 0) carouselRows.list[nearestIdx] else firstRow
             }
@@ -566,13 +549,13 @@ fun ModernHomeContent(
     LaunchedEffect(focusState.verticalScrollIndex, focusState.verticalScrollOffset) {
         val targetIndex = focusState.verticalScrollIndex
         val targetOffset = focusState.verticalScrollOffset
-        if (verticalRowListState.firstVisibleItemIndex == targetIndex &&
-            verticalRowListState.firstVisibleItemScrollOffset == targetOffset
+        if (verticalScrollState.firstVisibleRowIndex == targetIndex &&
+            verticalScrollState.firstVisibleRowOffsetPx == targetOffset
         ) {
             return@LaunchedEffect
         }
         if (targetIndex > 0 || targetOffset > 0) {
-            verticalRowListState.scrollToItem(targetIndex, targetOffset)
+            verticalScrollState.scrollToRow(targetIndex, targetOffset, smooth = false)
         }
     }
 
@@ -668,7 +651,7 @@ fun ModernHomeContent(
     }
 
     val latestCarouselRows by rememberUpdatedState(carouselRows)
-    val latestVerticalRowListState by rememberUpdatedState(verticalRowListState)
+    val latestVerticalScrollState by rememberUpdatedState(verticalScrollState)
     val latestRowIndexByKey = rememberUpdatedState(rowIndexByKey)
     val latestSavedScrollAnchors by rememberUpdatedState(focusState.catalogRowScrollAnchors)
     DisposableEffect(Unit) {
@@ -706,8 +689,8 @@ fun ModernHomeContent(
                 }.toMap()
 
             onSaveFocusState(
-                latestVerticalRowListState.firstVisibleItemIndex,
-                latestVerticalRowListState.firstVisibleItemScrollOffset,
+                latestVerticalScrollState.firstVisibleRowIndex,
+                latestVerticalScrollState.firstVisibleRowOffsetPx,
                 focusedRowKey,
                 focusedItemKeyByRow,
                 catalogRowScrollStates,
@@ -878,8 +861,8 @@ fun ModernHomeContent(
                     if (focusKey != null && url != null) "$focusKey::${focusedHeroMediaNonce.intValue}::$url" else null
                 }
             }
-            val isScrollStoppedState = remember(verticalRowListState) {
-                derivedStateOf { !verticalRowListState.isScrollInProgress }
+            val isScrollStoppedState = remember(verticalScrollState) {
+                derivedStateOf { !verticalScrollState.isScrollInProgress }
             }
             val shouldPlayCatalogHeroTrailerState = remember(
                 isScrollStoppedState,
@@ -972,7 +955,7 @@ fun ModernHomeContent(
             val heroSceneStateLambda = remember {
                 {
                     val currentLive = latestLiveHeroSceneState.value.value
-                    val isScrolling = latestVerticalRowListState.isScrollInProgress
+                    val isScrolling = latestVerticalScrollState.isScrollInProgress
                     val isSettling = isHeroFocusSettling(
                         activeKey = latestActiveHeroItemKeyState.value.value,
                         settledKey = settledHeroItemKey.value
@@ -1047,17 +1030,6 @@ fun ModernHomeContent(
                 )
             }
             val heroBackdropHeight = remember(screenHeight, rowsViewportHeight, rowTitleHeight) { (screenHeight - rowsViewportHeight + rowTitleHeight + 14.dp).coerceAtMost(screenHeight) }
-            val verticalRowBringIntoViewSpec = remember(localDensity, defaultBringIntoViewSpec) {
-                @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-                object : BringIntoViewSpec {
-                    override val scrollAnimationSpec: AnimationSpec<Float> = androidx.compose.animation.core.snap()
-                    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-                        // Defer all vertical row scrolling to verticalRowListState.animateScrollToItem to prevent
-                        // partial-offset snap requests from interrupting or freezing row transitions.
-                        return 0f
-                    }
-                }
-            }
             val contentFocusRequester = LocalContentFocusRequester.current
             val heroMediaWidthPx = remember(screenWidth, localDensity, fullScreenBackdrop) {
                 with(localDensity) {
@@ -1216,7 +1188,7 @@ fun ModernHomeContent(
             // [CUSTOM-HOOK: M05-LEANBACK] Use FastModernHomeRowsList (keeps upstream ModernHomeRowsList 0-diff)
             FastModernHomeRowsList(
                 carouselRows = carouselRows,
-                verticalRowListState = verticalRowListState,
+                verticalScrollState = verticalScrollState,
                 focusedItemByRow = stableFocusedItemByRow,
                 loadMoreRequestedTotals = stableLoadMoreRequestedTotals,
                 focusState = focusState,
@@ -1228,7 +1200,6 @@ fun ModernHomeContent(
                 rowsViewportHeight = rowsViewportHeight,
                 singleRowMode = singleRowEnabled,
                 catalogBottomPadding = NuvioTheme.spacing.none,
-                verticalRowBringIntoViewSpec = verticalRowBringIntoViewSpec,
                 onRowItemFocusedInternal = onRowItemFocusedInternalLambda,
                 onNavigateToDetail = onNavigateToDetail,
                 onNavigateToFolderDetail = onNavigateToFolderDetail,
