@@ -162,6 +162,8 @@ class ModernHomeVerticalStepHandoffPolicyTest {
         // Bug #3: Deferred smooth selection must coalesce target without cancelling pending flush token
         assertTrue(modernH.contains("val hadPendingFlush = deferredSmoothTarget != RecyclerView.NO_POSITION"))
         assertTrue(classicH.contains("val hadPendingFlush = deferredSmoothTarget != RecyclerView.NO_POSITION"))
+        assertTrue(modernH.contains("scheduleDeferredSmoothFlush("))
+        assertTrue(classicH.contains("scheduleDeferredSmoothFlush("))
 
         // UP offscreen GridLinearSmoothScroller speed factor matches DOWN smoothScrollBy pace
         assertTrue(modernV.contains("setSmoothScrollSpeedFactor(VERTICAL_STEP_SMOOTH_SCROLL_SPEED_FACTOR)"))

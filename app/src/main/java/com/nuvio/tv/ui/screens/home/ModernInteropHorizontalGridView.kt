@@ -302,17 +302,26 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
         executeSelectedPositionNow(liveTarget, smooth = true)
     }
 
+    private fun scheduleDeferredSmoothFlush(token: Int, attempt: Int = 0) {
+        postOnAnimation {
+            if (token != deferredSmoothToken || deferredSmoothTarget == RecyclerView.NO_POSITION || !isAttachedToWindow || isDetaching) {
+                return@postOnAnimation
+            }
+            if (!isLayoutRequested || attempt >= 2) {
+                flushDeferredSmoothSelection(token, deferredSmoothTarget)
+            } else {
+                scheduleDeferredSmoothFlush(token, attempt + 1)
+            }
+        }
+    }
+
     private fun dispatchSelectedPosition(target: Int, smooth: Boolean) {
         if (smooth && isLayoutRequested && isAttachedToWindow && !isDetaching) {
             val hadPendingFlush = deferredSmoothTarget != RecyclerView.NO_POSITION
             deferredSmoothTarget = target
             if (!hadPendingFlush) {
                 val token = ++deferredSmoothToken
-                postOnAnimation {
-                    if (token == deferredSmoothToken && deferredSmoothTarget != RecyclerView.NO_POSITION && !isLayoutRequested) {
-                        flushDeferredSmoothSelection(token, deferredSmoothTarget)
-                    }
-                }
+                scheduleDeferredSmoothFlush(token)
             }
             return
         }
