@@ -206,6 +206,19 @@ class ClassicHomeVerticalGridView @JvmOverloads constructor(
         }
     }
 
+    override fun clearChildFocus(child: View?) {
+        if (isHoldingVerticalKey && isAttachedToWindow && !isSidebarExpandedProvider()) {
+            if (!isFocused) {
+                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                isFocusable = true
+                isFocusableInTouchMode = true
+                super.requestFocus()
+            }
+            return
+        }
+        super.clearChildFocus(child)
+    }
+
     override fun requestFocus(direction: Int, previouslyFocusedRect: Rect?): Boolean {
         if (clearFocusDepth > 0 || isSidebarExpandedProvider()) return false
         if (isHoldingVerticalKey) {
@@ -323,7 +336,7 @@ class ClassicHomeVerticalGridView @JvmOverloads constructor(
         } else {
             isFocusable = true
             isFocusableInTouchMode = true
-            if (!hasFocus()) {
+            if (!isFocused) {
                 super.requestFocus()
             }
             post {
@@ -365,7 +378,7 @@ class ClassicHomeVerticalGridView @JvmOverloads constructor(
             descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
             isFocusable = true
             isFocusableInTouchMode = true
-            if (!hasFocus()) {
+            if (!isFocused) {
                 super.requestFocus()
             }
         }

@@ -249,6 +249,19 @@ class ModernHomeVerticalGridView @JvmOverloads constructor(
         }
     }
 
+    override fun clearChildFocus(child: View?) {
+        if (isHoldingVerticalKey && isAttachedToWindow && !isSidebarExpandedProvider()) {
+            if (!isFocused) {
+                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                isFocusable = true
+                isFocusableInTouchMode = true
+                super.requestFocus()
+            }
+            return
+        }
+        super.clearChildFocus(child)
+    }
+
     override fun requestFocus(direction: Int, previouslyFocusedRect: Rect?): Boolean {
         if (clearFocusDepth > 0 || isSidebarExpandedProvider()) return false
         isNavigatingOutOfGrid = false
@@ -416,7 +429,7 @@ class ModernHomeVerticalGridView @JvmOverloads constructor(
             // recycling the outgoing row never drops focus to Compose/Sidebar.
             isFocusable = true
             isFocusableInTouchMode = true
-            if (!hasFocus()) {
+            if (!isFocused) {
                 super.requestFocus()
             }
             post {
@@ -431,7 +444,6 @@ class ModernHomeVerticalGridView @JvmOverloads constructor(
     }
 
     fun onVerticalHoldRepeat(direction: Int): Boolean {
-        onUserNavigated?.invoke()
         val adapterRef = rowsAdapter ?: return false
         val rows = adapterRef.currentRows()
         if (rows.isEmpty()) return false
@@ -442,6 +454,7 @@ class ModernHomeVerticalGridView @JvmOverloads constructor(
             return true
         }
         lastVerticalRepeatAtMs = now
+        onUserNavigated?.invoke()
 
         val currentKey = activeRowKeyProvider()
         val currentIdx = currentKey?.let { adapterRef.indexOfRowKey(it) }
@@ -473,7 +486,7 @@ class ModernHomeVerticalGridView @JvmOverloads constructor(
             descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
             isFocusable = true
             isFocusableInTouchMode = true
-            if (!hasFocus()) {
+            if (!isFocused) {
                 super.requestFocus()
             }
         }

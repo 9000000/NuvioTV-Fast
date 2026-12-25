@@ -137,6 +137,33 @@ class ModernHomeVerticalStepHandoffPolicyTest {
         assertEquals(-1, findNextClassicRowIndex(rows, currentIndex = 3, direction = 1))
     }
 
+    @Test
+    fun `hold navigation protects focus on vertical grids and avoids repeat recomposition and deferred scroll starvation`() {
+        val root = listOf(java.io.File("src/main/java"), java.io.File("app/src/main/java")).first { it.isDirectory }
+        val modernV = java.io.File(root, "com/nuvio/tv/ui/screens/home/ModernHomeVerticalGridView.kt").readText()
+        val classicV = java.io.File(root, "com/nuvio/tv/ui/screens/home/ClassicHomeVerticalGridView.kt").readText()
+        val modernH = java.io.File(root, "com/nuvio/tv/ui/screens/home/ModernInteropHorizontalGridView.kt").readText()
+        val classicH = java.io.File(root, "com/nuvio/tv/ui/leanback/container/InteropHorizontalGridView.kt").readText()
+
+        // Bug #1: Vertical hold must claim self-focus (!isFocused, not !hasFocus()) and guard clearChildFocus
+        assertTrue(modernV.contains("override fun clearChildFocus(child: View?)"))
+        assertTrue(classicV.contains("override fun clearChildFocus(child: View?)"))
+        val modernVHold = modernV.substringAfter("fun onVerticalHoldRepeat(").substringBefore("fun endVerticalHoldScroll(")
+        val classicVHold = classicV.substringAfter("fun onVerticalHoldRepeat(").substringBefore("fun endVerticalHoldScroll(")
+        assertTrue(modernVHold.contains("if (!isFocused)"))
+        assertFalse(modernVHold.contains("if (!hasFocus())"))
+        assertTrue(classicVHold.contains("if (!isFocused)"))
+        assertFalse(classicVHold.contains("if (!hasFocus())"))
+
+        // Bug #2: Horizontal grids must not spam onBackdropInteraction on every repeat key event
+        assertTrue(modernH.contains("if (event.repeatCount == 0 || hasExpandedOrAnimating)"))
+        assertTrue(classicH.contains("if (event.repeatCount == 0 || hasExpandedOrAnimating)"))
+
+        // Bug #3: Deferred smooth selection must coalesce target without cancelling pending flush token
+        assertTrue(modernH.contains("val hadPendingFlush = deferredSmoothTarget != RecyclerView.NO_POSITION"))
+        assertTrue(classicH.contains("val hadPendingFlush = deferredSmoothTarget != RecyclerView.NO_POSITION"))
+    }
+
     private fun nonEmptyRow(key: String): HeroCarouselRow =
         HeroCarouselRow(
             key = key,

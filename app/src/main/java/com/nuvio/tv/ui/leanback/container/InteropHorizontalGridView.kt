@@ -137,17 +137,20 @@ class InteropHorizontalGridView @JvmOverloads constructor(
     }
 
     private fun dispatchSmoothSelection(target: Int) {
-        cancelDeferredSmoothSelection()
         if (isLayoutRequested && isAttachedToWindow) {
+            val hadPendingFlush = deferredSmoothTarget != RecyclerView.NO_POSITION
             deferredSmoothTarget = target
-            val token = deferredSmoothToken
-            postOnAnimation {
-                if (token == deferredSmoothToken && deferredSmoothTarget != RecyclerView.NO_POSITION && !isLayoutRequested) {
-                    flushDeferredSmoothSelection(token, deferredSmoothTarget)
+            if (!hadPendingFlush) {
+                val token = ++deferredSmoothToken
+                postOnAnimation {
+                    if (token == deferredSmoothToken && deferredSmoothTarget != RecyclerView.NO_POSITION && !isLayoutRequested) {
+                        flushDeferredSmoothSelection(token, deferredSmoothTarget)
+                    }
                 }
             }
             return
         }
+        cancelDeferredSmoothSelection()
         setSelectedPositionSmooth(target)
     }
     var restoredPosition: Int = 0
@@ -627,7 +630,9 @@ class InteropHorizontalGridView @JvmOverloads constructor(
                     collapseTransitionHelper.cancel(resetTranslations = true)
                     adapterRef.collapseExpandedCardImmediate()
                 }
-                onBackdropInteraction?.invoke()
+                if (event.repeatCount == 0 || hasExpandedOrAnimating) {
+                    onBackdropInteraction?.invoke()
+                }
 
                 if (!animationsEnabled) {
                     val nextVh = findViewHolderForAdapterPosition(target)
@@ -662,7 +667,9 @@ class InteropHorizontalGridView @JvmOverloads constructor(
                                 scrollState == RecyclerView.SCROLL_STATE_IDLE
                             adapterRef.collapseExpandedCard(animated = animateInPlace)
                         }
-                        onBackdropInteraction?.invoke()
+                        if (event.repeatCount == 0 || hasExpandedOrAnimating) {
+                            onBackdropInteraction?.invoke()
+                        }
                         pendingTargetPosition = 0
                         if (selectedPosition != 0 && total > 0) {
                             if (animationsEnabled) {
@@ -722,7 +729,9 @@ class InteropHorizontalGridView @JvmOverloads constructor(
                                 scrollState == RecyclerView.SCROLL_STATE_IDLE
                             adapterRef.collapseExpandedCard(animated = animateInPlace)
                         }
-                        onBackdropInteraction?.invoke()
+                        if (event.repeatCount == 0 || hasExpandedOrAnimating) {
+                            onBackdropInteraction?.invoke()
+                        }
                         val lastIdx = (total - 1).coerceAtLeast(0)
                         pendingTargetPosition = lastIdx
                         if (selectedPosition != lastIdx && total > 0) {
@@ -773,7 +782,9 @@ class InteropHorizontalGridView @JvmOverloads constructor(
                         collapseTransitionHelper.cancel(resetTranslations = true)
                         adapterRef.collapseExpandedCardImmediate()
                     }
-                    onBackdropInteraction?.invoke()
+                    if (event.repeatCount == 0 || hasExpandedOrAnimating) {
+                        onBackdropInteraction?.invoke()
+                    }
                     val wasHolding = isHoldingHorizontalKey
                     isHoldingHorizontalKey = false
                     pendingTargetPosition = RecyclerView.NO_POSITION
@@ -802,7 +813,9 @@ class InteropHorizontalGridView @JvmOverloads constructor(
                         collapseTransitionHelper.cancel(resetTranslations = true)
                         adapterRef.collapseExpandedCardImmediate()
                     }
-                    onBackdropInteraction?.invoke()
+                    if (event.repeatCount == 0 || hasExpandedOrAnimating) {
+                        onBackdropInteraction?.invoke()
+                    }
                     val wasHolding = isHoldingHorizontalKey
                     isHoldingHorizontalKey = false
                     pendingTargetPosition = RecyclerView.NO_POSITION
