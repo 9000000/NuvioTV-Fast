@@ -18,6 +18,8 @@ import com.nuvio.tv.ui.leanback.core.LeanbackArtworkLoader
 private const val MODERN_VERTICAL_REPEAT_INTERVAL_MS = 115L
 private const val MODERN_VERTICAL_HOLD_SCROLL_DURATION_MS = 140
 private const val MODERN_VERTICAL_HOLD_IDLE_TIMEOUT_MS = 380L
+internal const val VERTICAL_STEP_SMOOTH_SCROLL_SPEED_FACTOR = 2.8f
+internal const val VERTICAL_HOLD_SMOOTH_SCROLL_SPEED_FACTOR = 1.75f
 private val MODERN_VERTICAL_HOLD_INTERPOLATOR = LinearInterpolator()
 
 internal data class VerticalRowStepResult(
@@ -112,6 +114,8 @@ class ModernHomeVerticalGridView @JvmOverloads constructor(
         itemAnimator = null
         layoutManager?.isItemPrefetchEnabled = true
         setItemViewCacheSize(3)
+        // Match offscreen UP GridLinearSmoothScroller (~81ms default) to onscreen DOWN smoothScrollBy (~250ms).
+        setSmoothScrollSpeedFactor(VERTICAL_STEP_SMOOTH_SCROLL_SPEED_FACTOR)
 
         addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
@@ -208,6 +212,7 @@ class ModernHomeVerticalGridView @JvmOverloads constructor(
         removeCallbacks(holdIdleTimeoutRunnable)
         if (isHoldingVerticalKey) {
             isHoldingVerticalKey = false
+            setSmoothScrollSpeedFactor(VERTICAL_STEP_SMOOTH_SCROLL_SPEED_FACTOR)
             LeanbackArtworkLoader.isHoldScrolling = false
             onFastScrollingChanged?.invoke(false)
         }
@@ -475,6 +480,7 @@ class ModernHomeVerticalGridView @JvmOverloads constructor(
 
         if (!isHoldingVerticalKey) {
             isHoldingVerticalKey = true
+            setSmoothScrollSpeedFactor(VERTICAL_HOLD_SMOOTH_SCROLL_SPEED_FACTOR)
             LeanbackArtworkLoader.isHoldScrolling = true
             HomePosterScroll.reportScrolling()
             onFastScrollingChanged?.invoke(true)
@@ -511,6 +517,7 @@ class ModernHomeVerticalGridView @JvmOverloads constructor(
         removeCallbacks(holdIdleTimeoutRunnable)
         val wasHolding = isHoldingVerticalKey
         isHoldingVerticalKey = false
+        setSmoothScrollSpeedFactor(VERTICAL_STEP_SMOOTH_SCROLL_SPEED_FACTOR)
         LeanbackArtworkLoader.isHoldScrolling = false
         if (wasHolding) {
             onFastScrollingChanged?.invoke(false)

@@ -78,6 +78,7 @@ class ClassicHomeVerticalGridView @JvmOverloads constructor(
         itemAnimator = null
         layoutManager?.isItemPrefetchEnabled = true
         setItemViewCacheSize(3)
+        setSmoothScrollSpeedFactor(VERTICAL_STEP_SMOOTH_SCROLL_SPEED_FACTOR)
 
         addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
@@ -165,6 +166,7 @@ class ClassicHomeVerticalGridView @JvmOverloads constructor(
         removeCallbacks(holdIdleTimeoutRunnable)
         if (isHoldingVerticalKey) {
             isHoldingVerticalKey = false
+            setSmoothScrollSpeedFactor(VERTICAL_STEP_SMOOTH_SCROLL_SPEED_FACTOR)
             LeanbackArtworkLoader.isHoldScrolling = false
             onFastScrollingChanged?.invoke(false)
         }
@@ -371,6 +373,7 @@ class ClassicHomeVerticalGridView @JvmOverloads constructor(
 
         if (!isHoldingVerticalKey) {
             isHoldingVerticalKey = true
+            setSmoothScrollSpeedFactor(VERTICAL_HOLD_SMOOTH_SCROLL_SPEED_FACTOR)
             LeanbackArtworkLoader.isHoldScrolling = true
             HomePosterScroll.reportScrolling()
             onFastScrollingChanged?.invoke(true)
@@ -405,6 +408,7 @@ class ClassicHomeVerticalGridView @JvmOverloads constructor(
         removeCallbacks(holdIdleTimeoutRunnable)
         val wasHolding = isHoldingVerticalKey
         isHoldingVerticalKey = false
+        setSmoothScrollSpeedFactor(VERTICAL_STEP_SMOOTH_SCROLL_SPEED_FACTOR)
         LeanbackArtworkLoader.isHoldScrolling = false
         if (wasHolding) {
             onFastScrollingChanged?.invoke(false)

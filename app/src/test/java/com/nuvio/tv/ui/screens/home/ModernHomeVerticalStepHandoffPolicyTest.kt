@@ -162,6 +162,12 @@ class ModernHomeVerticalStepHandoffPolicyTest {
         // Bug #3: Deferred smooth selection must coalesce target without cancelling pending flush token
         assertTrue(modernH.contains("val hadPendingFlush = deferredSmoothTarget != RecyclerView.NO_POSITION"))
         assertTrue(classicH.contains("val hadPendingFlush = deferredSmoothTarget != RecyclerView.NO_POSITION"))
+
+        // UP offscreen GridLinearSmoothScroller speed factor matches DOWN smoothScrollBy pace
+        assertTrue(modernV.contains("setSmoothScrollSpeedFactor(VERTICAL_STEP_SMOOTH_SCROLL_SPEED_FACTOR)"))
+        assertTrue(classicV.contains("setSmoothScrollSpeedFactor(VERTICAL_STEP_SMOOTH_SCROLL_SPEED_FACTOR)"))
+        assertTrue(modernV.contains("setSmoothScrollSpeedFactor(VERTICAL_HOLD_SMOOTH_SCROLL_SPEED_FACTOR)"))
+        assertTrue(classicV.contains("setSmoothScrollSpeedFactor(VERTICAL_HOLD_SMOOTH_SCROLL_SPEED_FACTOR)"))
     }
 
     private fun nonEmptyRow(key: String): HeroCarouselRow =
