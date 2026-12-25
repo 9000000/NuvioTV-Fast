@@ -1157,7 +1157,7 @@ class LeanbackCoreOptimizationTest {
     }
 
     @Test
-    fun `modern and universal adapters skip background horizontal prefetch while holding horizontal key`() {
+    fun `modern and universal adapters stride-throttle horizontal prefetch while holding horizontal key`() {
         val (standardContext, _) = mockDeviceContext(totalRamBytes = 4L * 1024L * 1024L * 1024L)
         val universalItems = (0 until 30).map { idx ->
             LeanbackCardItem.Poster(
@@ -1187,15 +1187,20 @@ class LeanbackCoreOptimizationTest {
                 attachedRecyclerView = interopGrid
             }
 
-            // While holding LEFT/RIGHT, background prefetch is skipped completely to prevent LOS GC storms.
+            // Position 0 triggers initial prefetch window
             adapter.onFocusedPositionChanged(standardContext, 0, aheadCount = 2, behindCount = 0)
+            assertEquals(
+                listOf("https://example.com/p_1.jpg", "https://example.com/p_2.jpg"),
+                enqueuedRequests.map { it.data.toString() }
+            )
+
+            // Positions 1 and 2 (< stride 3 from 0) are skipped while holding horizontal key
+            enqueuedRequests.clear()
             adapter.onFocusedPositionChanged(standardContext, 1, aheadCount = 2, behindCount = 0)
             adapter.onFocusedPositionChanged(standardContext, 2, aheadCount = 2, behindCount = 0)
-            adapter.onFocusedPositionChanged(standardContext, 3, aheadCount = 2, behindCount = 0)
-            assertTrue("Background horizontal prefetch must pause while holding horizontal key", enqueuedRequests.isEmpty())
+            assertTrue("Prefetch must be throttled for steps smaller than stride 3 while holding key", enqueuedRequests.isEmpty())
 
-            // Releasing the key resumes normal ahead prefetch immediately.
-            every { interopGrid.isHoldingHorizontalKey } returns false
+            // Position 3 (distance 3 from 0) runs prefetch
             adapter.onFocusedPositionChanged(standardContext, 3, aheadCount = 2, behindCount = 0)
             assertEquals(
                 listOf("https://example.com/p_4.jpg", "https://example.com/p_5.jpg"),

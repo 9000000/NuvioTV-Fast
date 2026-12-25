@@ -86,8 +86,7 @@ private data class ClassicVisibilityWindow(
     val firstVisible: Int,
     val lastVisible: Int,
     val rowsOffset: Int,
-    val rowCount: Int,
-    val isHoldScrolling: Boolean
+    val rowCount: Int
 )
 
 private data class ClassicVerticalPrefetchSnapshot(
@@ -830,26 +829,22 @@ fun ClassicHomeContent(
         }
     }
 
-    // Lazy catalog loading when rows approach viewport (paused during vertical key hold).
+    // Lazy catalog loading when rows approach viewport.
     LaunchedEffect(verticalScrollState, loadingProfile) {
         snapshotFlow {
             ClassicVisibilityWindow(
                 firstVisible = verticalScrollState.firstVisibleRowIndex,
                 lastVisible = verticalScrollState.lastVisibleRowIndex,
                 rowsOffset = latestRowsOffset.value,
-                rowCount = latestVisibleHomeRows.value.size,
-                isHoldScrolling = verticalScrollState.isHoldScrolling
+                rowCount = latestVisibleHomeRows.value.size
             )
         }
             .distinctUntilChanged()
-            .filter { !it.isHoldScrolling && it.lastVisible >= 0 }
+            .filter { it.lastVisible >= 0 }
             .collectThrottledLeadingTrailing(
                 leadingIntervalMs = 80L,
                 trailingDelayMs = 100L
-            ) { windowSnapshot ->
-                if (verticalGridRef.get()?.isHoldingVerticalKey == true) return@collectThrottledLeadingTrailing
-                val firstVisible = windowSnapshot.firstVisible
-                val lastVisible = windowSnapshot.lastVisible
+            ) { (firstVisible, lastVisible, _, _) ->
                 val rows = latestVisibleHomeRows.value
                 val rowsOffset = latestRowsOffset.value
                 val window = computeLazyCatalogPrefetchWindow(
@@ -877,46 +872,6 @@ fun ClassicHomeContent(
                     }
                 }
             }
-    }
-
-    // Idle staggered pool pre-warm (max 1 ViewHolder per frame after HomeStartCalm).
-    val isConstrainedDevice = remember { com.nuvio.tv.core.device.DeviceMemoryTier.isConstrained }
-    LaunchedEffect(rowsAdapter, rowPool, imageViewport, globalLandscape, isConstrainedDevice) {
-        HomeStartCalm.awaitEnd { imageViewport.visibleRequests.get() > 0 }
-        delay(250L)
-        val targetRows = 2
-        val targetCards = if (isConstrainedDevice) 6 else 10
-        val cardViewType = if (globalLandscape) {
-            LeanbackPoolManager.VIEW_TYPE_POSTER_LANDSCAPE
-        } else {
-            LeanbackPoolManager.VIEW_TYPE_POSTER
-        }
-        var attempts = 0
-        val maxAttempts = (targetRows + targetCards) * 4
-        while (attempts < maxAttempts) {
-            attempts++
-            withFrameNanos { }
-            val grid = verticalGridRef.get()
-            if (grid == null || !grid.isAttachedToWindow) {
-                delay(120L)
-                continue
-            }
-            if (verticalScrollState.isScrollInProgress ||
-                verticalScrollState.isHoldScrolling ||
-                grid.isHoldingVerticalKey
-            ) {
-                delay(160L)
-                continue
-            }
-            val moreToWarm = rowsAdapter.prewarmNextPoolItem(
-                parent = grid,
-                rowPool = rowPool,
-                targetRows = targetRows,
-                targetCards = targetCards,
-                cardViewType = cardViewType
-            )
-            if (!moreToWarm) break
-        }
     }
 
     // Vertical image prefetch (gated by HomeStartCalm and hold scrolling).
