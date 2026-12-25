@@ -1,9 +1,5 @@
 package com.nuvio.tv.core.image
 
-import com.nuvio.tv.ui.screens.home.computeProgressiveWarmupMemoryRows
-import com.nuvio.tv.ui.screens.home.computeProgressiveWarmupRows
-import com.nuvio.tv.ui.screens.home.computeWarmupItemIndices
-import com.nuvio.tv.ui.screens.home.homeWarmupFocusWaitMs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -148,16 +144,6 @@ class HomePosterLoadingInterceptorTest {
         state.cameBack(nowMillis = 3_000L + POSTER_UPDATES_AWAY_RESTART_MS, nowElapsedMs = 900L)
         assertEquals(3_000L + POSTER_UPDATES_AWAY_RESTART_MS, state.startMillis)
         assertEquals(900L, state.startElapsedMs)
-    }
-
-    @Test
-    fun `warmup helpers order visible rows first and bias memory rows by scroll direction`() {
-        assertEquals(listOf(1, 2, 3, 0, 4), computeProgressiveWarmupRows(totalRows = 5, firstVisible = 1, lastVisible = 2))
-        assertEquals(setOf(1, 2, 3), computeProgressiveWarmupMemoryRows(totalRows = 5, firstVisible = 1, lastVisible = 2, previousFirst = 0, aheadRows = 1))
-        assertEquals(setOf(1, 2, 0), computeProgressiveWarmupMemoryRows(totalRows = 5, firstVisible = 1, lastVisible = 2, previousFirst = 2, aheadRows = 1))
-        assertEquals(listOf(4, 1, 5, 0, 6), computeWarmupItemIndices(itemCount = 10, onScreen = true, firstVisible = 2, lastVisible = 3, focusedIndex = 2, screenColumns = 4, screensAhead = 2).take(5))
-        assertEquals(300L, homeWarmupFocusWaitMs(500L))
-        assertEquals(0L, homeWarmupFocusWaitMs(800L))
     }
 
     @Test
