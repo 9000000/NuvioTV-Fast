@@ -26,6 +26,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -53,7 +55,8 @@ import com.nuvio.tv.ui.screens.account.InputField
 
 @Composable
 fun DebugSettingsContent(
-    viewModel: DebugSettingsViewModel = hiltViewModel()
+    viewModel: DebugSettingsViewModel = hiltViewModel(),
+    initialFocusRequester: FocusRequester? = null
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showErrorDialog by remember { mutableStateOf(false) }
@@ -97,7 +100,12 @@ fun DebugSettingsContent(
                 DebugActionCard(
                     title = stringResource(R.string.debug_playback_error_title),
                     subtitle = stringResource(R.string.debug_playback_error_subtitle),
-                    onClick = { showErrorDialog = true }
+                    onClick = { showErrorDialog = true },
+                    modifier = if (initialFocusRequester != null) {
+                        Modifier.focusRequester(initialFocusRequester)
+                    } else {
+                        Modifier
+                    }
                 )
             }
 
@@ -363,13 +371,14 @@ private fun DebugToggleCard(
 private fun DebugActionCard(
     title: String,
     subtitle: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var isFocused by remember { mutableStateOf(false) }
 
     Card(
         onClick = onClick,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .onFocusChanged { isFocused = it.isFocused },
         colors = CardDefaults.colors(

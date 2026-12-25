@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDownload
@@ -48,6 +49,7 @@ import com.nuvio.tv.data.local.custom.SurroundForkSettings
 import com.nuvio.tv.data.local.custom.TtsSettings
 import com.nuvio.tv.domain.model.AmbientDisplayMode
 import com.nuvio.tv.domain.model.PosterBorderStyle
+import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
 import com.nuvio.tv.ui.screens.settings.DnsSettingsGroup
 import com.nuvio.tv.ui.screens.settings.LiveTvSettingsContent
 import com.nuvio.tv.ui.screens.settings.PlaybackTtsSection
@@ -98,6 +100,7 @@ internal fun ExtensionsSettingsContent(
     var hubReturnSection by remember { mutableStateOf(ExtensionsSection.FastUiTweaks) }
 
     val hubFocusRequester = remember { FocusRequester() }
+    val hubListState = rememberLazyListState()
     val subFocusRequesters = remember {
         ExtensionsSection.entries.associateWith { FocusRequester() }
     }
@@ -120,11 +123,12 @@ internal fun ExtensionsSettingsContent(
         } else {
             subFocusRequesters[selectedSection] ?: hubFocusRequester
         }
-        runCatching { target.requestFocus() }
+        target.requestFocusAfterFrames()
     }
 
     when (selectedSection) {
         ExtensionsSection.Hub -> ExtensionsHubPane(
+            listState = hubListState,
             hubReturnSection = hubReturnSection,
             initialFocusRequester = initialFocusRequester,
             subFocusRequesters = subFocusRequesters,
@@ -160,12 +164,12 @@ internal fun ExtensionsSettingsContent(
 
 @Composable
 private fun ExtensionsHubPane(
+    listState: LazyListState,
     hubReturnSection: ExtensionsSection,
     initialFocusRequester: FocusRequester?,
     subFocusRequesters: Map<ExtensionsSection, FocusRequester>,
     onSelectSection: (ExtensionsSection) -> Unit
 ) {
-    val listState = rememberLazyListState()
     val entryFocusModifier: (ExtensionsSection) -> Modifier = { section ->
         val subReq = if (section == hubReturnSection) subFocusRequesters[section] else null
         val initReq = if (section == ExtensionsSection.FastUiTweaks) initialFocusRequester else null

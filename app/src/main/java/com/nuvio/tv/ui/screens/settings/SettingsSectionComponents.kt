@@ -3,6 +3,7 @@
 package com.nuvio.tv.ui.screens.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,29 +15,36 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Border
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.nuvio.tv.R
+import com.nuvio.tv.domain.model.SettingsUiStyle
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 internal val SettingsRowContentInset = 18.dp
@@ -168,40 +176,65 @@ internal fun SettingsResetButton(
     onFocused: () -> Unit = {}
 ) {
     val flat = isFlatSettingsStyle()
-    val shape = if (flat) settingsRowShape() else RoundedCornerShape(SettingsPillRadius)
-    Button(
-        onClick = onClick,
-        modifier = modifier.onFocusChanged { if (it.isFocused) onFocused() },
-        shape = ButtonDefaults.shape(shape = shape),
-        colors = ButtonDefaults.colors(
-            containerColor = NuvioTheme.colors.Background,
-            focusedContainerColor = if (flat) settingsFocusFillColor() else NuvioTheme.colors.Background
-        ),
-        border = if (flat) {
-            ButtonDefaults.border(border = Border.None, focusedBorder = Border.None)
-        } else {
-            ButtonDefaults.border(
-                focusedBorder = Border(
-                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-                    shape = shape
-                )
+    val isHorizon = NuvioTheme.settingsUiStyle == SettingsUiStyle.HORIZON
+    val normalBg = NuvioTheme.colors.Background
+    val focusedBg = if (flat) settingsFocusFillColor() else NuvioTheme.colors.Background
+    val focusRingBrush = NuvioTheme.focusRing.brush()
+    val focusBorderWidth = NuvioTheme.spacing.xxs
+    val focusState = remember { mutableStateOf(false) }
+
+    Row(
+        modifier = modifier
+            .semantics { role = Role.Button }
+            .onFocusChanged { state ->
+                val nowFocused = state.isFocused
+                if (focusState.value != nowFocused) {
+                    focusState.value = nowFocused
+                    if (nowFocused) onFocused()
+                }
+            }
+            .drawBehind {
+                val focused = focusState.value
+                val radiusPx = when {
+                    !flat -> size.height * 0.5f
+                    isHorizon -> 10.dp.toPx()
+                    else -> 12.dp.toPx()
+                }
+                val bg = if (focused) focusedBg else normalBg
+                if (bg.alpha > 0f) {
+                    drawRoundRect(color = bg, cornerRadius = CornerRadius(radiusPx, radiusPx))
+                }
+                if (!flat && focused) {
+                    val strokePx = focusBorderWidth.toPx()
+                    val half = strokePx * 0.5f
+                    drawRoundRect(
+                        brush = focusRingBrush,
+                        topLeft = Offset(half, half),
+                        size = Size(size.width - strokePx, size.height - strokePx),
+                        cornerRadius = CornerRadius((radiusPx - half).coerceAtLeast(0f)),
+                        style = Stroke(width = strokePx)
+                    )
+                }
+            }
+            .clickable(
+                interactionSource = null,
+                indication = null,
+                onClick = onClick
             )
-        },
-        scale = ButtonDefaults.scale(focusedScale = 1f, pressedScale = 1f)
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = Icons.Default.RestartAlt,
-                contentDescription = null,
-                tint = NuvioTheme.colors.TextSecondary,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelLarge,
-                color = NuvioTheme.colors.TextPrimary
-            )
-        }
+        Icon(
+            imageVector = Icons.Default.RestartAlt,
+            contentDescription = null,
+            tint = NuvioTheme.colors.TextSecondary,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            color = NuvioTheme.colors.TextPrimary
+        )
     }
 }

@@ -5,23 +5,16 @@ package com.nuvio.tv.ui.screens.settings
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.annotation.RawRes
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.focusable
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
-import com.nuvio.tv.ui.screens.settings.nativeengine.FastSettingsNativeChoiceList
-import com.nuvio.tv.ui.screens.settings.nativeengine.FastSettingsOptionItem
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -90,7 +83,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
-import androidx.tv.material3.Card
 import androidx.tv.material3.CardBorder
 import androidx.tv.material3.CardColors
 import androidx.tv.material3.CardDefaults
@@ -383,16 +375,23 @@ internal fun SettingsRailButton(
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val zen = isFlatSettingsStyle()
-    val railShape = if (zen) SettingsZenRowShape else RoundedCornerShape(SettingsPillRadius)
     val appliedModifier = if (focusRequester != null) {
         modifier.focusRequester(focusRequester)
     } else {
         modifier
     }
     val showSelected = isSelected && !suppressSelectedVisual
+    val normalBg = when {
+        zen -> Color.Transparent
+        showSelected -> NuvioTheme.colors.BackgroundCard
+        else -> NuvioTheme.colors.Background
+    }
+    val focusedBg = if (zen) settingsFocusFillColor() else NuvioTheme.colors.BackgroundCard
+    val focusRingBrush = NuvioTheme.focusRing.brush()
+    val focusBorderWidth = NuvioTheme.spacing.xxs
+    val selectedBorderWidth = NuvioTheme.spacing.hairline
 
-    Card(
-        onClick = onClick,
+    Box(
         modifier = appliedModifier
             .padding(top = NuvioTheme.spacing.xxs, bottom = NuvioTheme.spacing.xxs)
             .fillMaxWidth()
@@ -408,103 +407,103 @@ internal fun SettingsRailButton(
                 contentDescription = title
                 role = Role.Tab
                 this.selected = isSelected
-            },
-        colors = CardDefaults.colors(
-            containerColor = when {
-                zen -> Color.Transparent
-                showSelected -> NuvioTheme.colors.BackgroundCard
-                else -> NuvioTheme.colors.Background
-            },
-            focusedContainerColor = if (zen) settingsFocusFillColor() else NuvioTheme.colors.BackgroundCard
-        ),
-        border = if (zen) {
-            CardDefaults.border(border = Border.None, focusedBorder = Border.None)
-        } else {
-            CardDefaults.border(
-                border = if (showSelected) Border(
-                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.hairline),
-                    shape = RoundedCornerShape(SettingsPillRadius)
-                ) else Border.None,
-                focusedBorder = Border(
-                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-                    shape = RoundedCornerShape(SettingsPillRadius)
-                )
-            )
-        },
-        shape = CardDefaults.shape(railShape),
-        scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
+            }
+            .drawBehind {
+                val radiusPx = if (zen) 12.dp.toPx() else size.height * 0.5f
+                val bg = if (isFocused) focusedBg else normalBg
+                if (bg.alpha > 0f) {
+                    drawRoundRect(color = bg, cornerRadius = CornerRadius(radiusPx, radiusPx))
+                }
+                if (!zen) {
+                    val strokeWidthDp = when {
+                        isFocused -> focusBorderWidth
+                        showSelected -> selectedBorderWidth
+                        else -> 0.dp
+                    }
+                    if (strokeWidthDp > 0.dp) {
+                        val strokePx = strokeWidthDp.toPx()
+                        val half = strokePx * 0.5f
+                        drawRoundRect(
+                            brush = focusRingBrush,
+                            topLeft = Offset(half, half),
+                            size = Size(size.width - strokePx, size.height - strokePx),
+                            cornerRadius = CornerRadius((radiusPx - half).coerceAtLeast(0f)),
+                            style = Stroke(width = strokePx)
+                        )
+                    }
+                }
+            }
+            .clickable(
+                interactionSource = null,
+                indication = null,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.CenterStart
     ) {
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = SettingsRailItemHeight),
-            contentAlignment = Alignment.CenterStart
+                .padding(horizontal = if (zen) 14.dp else 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (zen) 14.dp else 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (zen) {
-                        Box(
-                            modifier = Modifier
-                                .width(3.dp)
-                                .height(16.dp)
-                                .clip(RoundedCornerShape(SettingsPillRadius))
-                                .background(
-                                    if (showSelected) NuvioTheme.colors.Secondary else Color.Transparent
-                                )
-                        )
-                        Spacer(modifier = Modifier.width(NuvioTheme.spacing.md))
-                    }
-                    if (rawIconRes != null) {
-                        Image(
-                            painter = rememberRawSvgPainter(rawIconRes),
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            contentScale = ContentScale.Fit,
-                            colorFilter = ColorFilter.tint(
-                                if (isSelected || isFocused) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextSecondary
+                if (zen) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(16.dp)
+                            .clip(RoundedCornerShape(SettingsPillRadius))
+                            .background(
+                                if (showSelected) NuvioTheme.colors.Secondary else Color.Transparent
                             )
-                        )
-                    } else if (icon != null) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = if (isSelected || isFocused) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    if (rawIconRes != null || icon != null) {
-                        Spacer(modifier = Modifier.width(10.dp))
-                    }
-
-                    FocusMarqueeText(
-                        text = title,
-                        focused = isFocused,
-                        modifier = Modifier.clearAndSetSemantics {},
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = if (isSelected || isFocused) FontWeight.SemiBold else FontWeight.Medium
-                        ),
-                        color = if (isSelected || isFocused) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextSecondary,
                     )
+                    Spacer(modifier = Modifier.width(NuvioTheme.spacing.md))
                 }
-
-                if (!zen) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                if (rawIconRes != null) {
+                    Image(
+                        painter = rememberRawSvgPainter(rawIconRes),
                         contentDescription = null,
-                        tint = NuvioTheme.colors.TextTertiary,
+                        modifier = Modifier.size(18.dp),
+                        contentScale = ContentScale.Fit,
+                        colorFilter = ColorFilter.tint(
+                            if (isSelected || isFocused) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextSecondary
+                        )
+                    )
+                } else if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (isSelected || isFocused) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextSecondary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
+
+                if (rawIconRes != null || icon != null) {
+                    Spacer(modifier = Modifier.width(10.dp))
+                }
+
+                FocusMarqueeText(
+                    text = title,
+                    focused = isFocused,
+                    modifier = Modifier.clearAndSetSemantics {},
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = if (isSelected || isFocused) FontWeight.SemiBold else FontWeight.Medium
+                    ),
+                    color = if (isSelected || isFocused) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextSecondary,
+                )
+            }
+
+            if (!zen) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = NuvioTheme.colors.TextTertiary,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
@@ -532,23 +531,37 @@ internal fun SettingsTopBarTab(
         modifier
     }
     val showSelected = isSelected && !suppressSelectedVisual
-    // [CUSTOM-HOOK: M01-FastUI] Instant tab tint avoids focus lag on low-end TVs
+    // [CUSTOM-HOOK: M01-FastUI] Instant tab tint & direct drawBehind pill avoids focus lag on TVs
     val contentColor = when {
         isFocused -> NuvioTheme.colors.OnSecondary
         showSelected -> NuvioTheme.colors.TextPrimary
         else -> NuvioTheme.colors.TextSecondary
     }
+    val normalBg = if (showSelected) {
+        NuvioTheme.colors.Secondary.copy(alpha = 0.18f)
+    } else {
+        Color.Transparent
+    }
+    val focusedBg = if (glideIndicator) {
+        Color.Transparent
+    } else {
+        NuvioTheme.colors.Secondary
+    }
+    val positionModifier = if (onFocusedTabPositioned != null) {
+        Modifier.onGloballyPositioned { coordinates ->
+            tabCoordinates = coordinates
+            if (isFocused) onFocusedTabPositioned(coordinates)
+        }
+    } else {
+        Modifier
+    }
 
-    Card(
-        onClick = onClick,
+    Row(
         modifier = appliedModifier
+            .then(positionModifier)
             .semantics {
                 role = Role.Tab
                 this.selected = isSelected
-            }
-            .onGloballyPositioned { coordinates ->
-                tabCoordinates = coordinates
-                if (isFocused) onFocusedTabPositioned?.invoke(coordinates)
             }
             .onFocusChanged { state ->
                 val nowFocused = state.isFocused
@@ -559,55 +572,49 @@ internal fun SettingsTopBarTab(
                         tabCoordinates?.let { onFocusedTabPositioned?.invoke(it) }
                     }
                 }
-            },
-        colors = CardDefaults.colors(
-            containerColor = if (showSelected) {
-                NuvioTheme.colors.Secondary.copy(alpha = 0.18f)
-            } else {
-                Color.Transparent
-            },
-            focusedContainerColor = if (glideIndicator) {
-                Color.Transparent
-            } else {
-                NuvioTheme.colors.Secondary
             }
-        ),
-        border = CardDefaults.border(border = Border.None, focusedBorder = Border.None),
-        shape = CardDefaults.shape(RoundedCornerShape(SettingsPillRadius)),
-        scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (rawIconRes != null) {
-                Image(
-                    painter = rememberRawSvgPainter(rawIconRes),
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    contentScale = ContentScale.Fit,
-                    colorFilter = ColorFilter.tint(contentColor)
-                )
-                Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
-            } else if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
+            .drawBehind {
+                val bg = if (isFocused) focusedBg else normalBg
+                if (bg.alpha > 0f) {
+                    val radiusPx = size.height * 0.5f
+                    drawRoundRect(color = bg, cornerRadius = CornerRadius(radiusPx, radiusPx))
+                }
             }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = if (showSelected || isFocused) FontWeight.SemiBold else FontWeight.Medium
-                ),
-                color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            .clickable(
+                interactionSource = null,
+                indication = null,
+                onClick = onClick
             )
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (rawIconRes != null) {
+            Image(
+                painter = rememberRawSvgPainter(rawIconRes),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                contentScale = ContentScale.Fit,
+                colorFilter = ColorFilter.tint(contentColor)
+            )
+            Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
+        } else if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
         }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontWeight = if (showSelected || isFocused) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -762,7 +769,8 @@ internal fun SettingsToggleRow(
     val isHorizon = NuvioTheme.settingsUiStyle == SettingsUiStyle.HORIZON
     val normalBg = if (flat) Color.Transparent else NuvioTheme.colors.Background
     val focusedBg = if (flat) settingsFocusFillColor() else NuvioTheme.colors.Background
-    val focusRingColor = NuvioTheme.focusRing.solidColor.copy(alpha = contentAlpha)
+    val focusRingBrush = NuvioTheme.focusRing.brush(alpha = contentAlpha)
+    val focusBorderWidth = NuvioTheme.spacing.xxs
     val focusState = remember { mutableStateOf(false) }
 
     Row(
@@ -793,11 +801,11 @@ internal fun SettingsToggleRow(
                 if (bg.alpha > 0f) {
                     drawRoundRect(color = bg, cornerRadius = CornerRadius(radiusPx, radiusPx))
                 }
-                if (!flat && focused && focusRingColor.alpha > 0f) {
-                    val strokePx = 2.dp.toPx()
+                if (!flat && focused) {
+                    val strokePx = focusBorderWidth.toPx()
                     val half = strokePx * 0.5f
                     drawRoundRect(
-                        color = focusRingColor,
+                        brush = focusRingBrush,
                         topLeft = Offset(half, half),
                         size = Size(size.width - strokePx, size.height - strokePx),
                         cornerRadius = CornerRadius((radiusPx - half).coerceAtLeast(0f)),
@@ -877,7 +885,8 @@ internal fun SettingsActionRow(
     val isHorizon = NuvioTheme.settingsUiStyle == SettingsUiStyle.HORIZON
     val normalBg = if (flat) Color.Transparent else NuvioTheme.colors.Background
     val focusedBg = if (flat) settingsFocusFillColor() else NuvioTheme.colors.Background
-    val focusRingColor = NuvioTheme.focusRing.solidColor.copy(alpha = contentAlpha)
+    val focusRingBrush = NuvioTheme.focusRing.brush(alpha = contentAlpha)
+    val focusBorderWidth = NuvioTheme.spacing.xxs
     val focusState = remember { mutableStateOf(false) }
 
     Row(
@@ -908,11 +917,11 @@ internal fun SettingsActionRow(
                 if (bg.alpha > 0f) {
                     drawRoundRect(color = bg, cornerRadius = CornerRadius(radiusPx, radiusPx))
                 }
-                if (!flat && focused && focusRingColor.alpha > 0f) {
-                    val strokePx = 2.dp.toPx()
+                if (!flat && focused) {
+                    val strokePx = focusBorderWidth.toPx()
                     val half = strokePx * 0.5f
                     drawRoundRect(
-                        color = focusRingColor,
+                        brush = focusRingBrush,
                         topLeft = Offset(half, half),
                         size = Size(size.width - strokePx, size.height - strokePx),
                         cornerRadius = CornerRadius((radiusPx - half).coerceAtLeast(0f)),
@@ -940,7 +949,11 @@ internal fun SettingsActionRow(
             )
             Spacer(modifier = Modifier.width(NuvioTheme.spacing.lg))
         } else if (leadingIcon != null) {
-            SettingsRowLeadingIcon(icon = leadingIcon, enabled = enabled, focused = false)
+            SettingsRowLeadingIcon(
+                icon = leadingIcon,
+                enabled = enabled,
+                focused = focusState.value
+            )
             Spacer(modifier = Modifier.width(NuvioTheme.spacing.lg))
         }
         Column(modifier = Modifier.weight(1f)) {
@@ -1000,6 +1013,133 @@ internal fun SettingsActionRow(
 }
 
 @Composable
+private fun SettingsDialogOptionRow(
+    title: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    description: String? = null,
+    trailing: String? = null,
+    titleFontFamily: FontFamily? = null,
+    warning: String? = null,
+    multiSelect: Boolean = false
+) {
+    val flat = isFlatSettingsStyle()
+    val normalBg = when {
+        flat && isSelected -> NuvioTheme.colors.Secondary.copy(alpha = 0.16f)
+        flat -> Color.Transparent
+        isSelected -> NuvioTheme.colors.BackgroundCard
+        else -> NuvioTheme.colors.Background
+    }
+    val focusedBg = if (flat) settingsFocusFillColor() else NuvioTheme.colors.FocusBackground
+    val focusRingBrush = NuvioTheme.focusRing.brush()
+    val focusBorderWidth = NuvioTheme.spacing.xxs
+    val focusState = remember { mutableStateOf(false) }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics {
+                if (multiSelect) {
+                    role = Role.Checkbox
+                    toggleableState = if (isSelected) ToggleableState.On else ToggleableState.Off
+                } else {
+                    role = Role.RadioButton
+                    selected = isSelected
+                }
+            }
+            .onFocusChanged { state ->
+                val nowFocused = state.isFocused
+                if (focusState.value != nowFocused) {
+                    focusState.value = nowFocused
+                }
+            }
+            .drawBehind {
+                val focused = focusState.value
+                val radiusPx = 12.dp.toPx()
+                val bg = if (focused) focusedBg else normalBg
+                if (bg.alpha > 0f) {
+                    drawRoundRect(color = bg, cornerRadius = CornerRadius(radiusPx, radiusPx))
+                }
+                if (!flat && focused) {
+                    val strokePx = focusBorderWidth.toPx()
+                    val half = strokePx * 0.5f
+                    drawRoundRect(
+                        brush = focusRingBrush,
+                        topLeft = Offset(half, half),
+                        size = Size(size.width - strokePx, size.height - strokePx),
+                        cornerRadius = CornerRadius((radiusPx - half).coerceAtLeast(0f)),
+                        style = Stroke(width = strokePx)
+                    )
+                }
+            }
+            .clickable(
+                interactionSource = null,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontFamily = titleFontFamily ?: MaterialTheme.typography.bodyLarge.fontFamily,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    textDirection = title.contentTextDirection()
+                ),
+                color = NuvioTheme.colors.TextPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!description.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NuvioTheme.colors.TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (!warning.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = warning,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NuvioTheme.colors.Warning,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (!trailing.isNullOrBlank()) {
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = trailing,
+                style = MaterialTheme.typography.labelMedium,
+                color = NuvioTheme.colors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        if (isSelected) {
+            Spacer(modifier = Modifier.width(10.dp))
+            Icon(
+                imageVector = Icons.Default.Check,
+                contentDescription = null,
+                tint = NuvioTheme.colors.Secondary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
 internal fun <T> SettingsSingleChoiceDialog(
     title: String,
     options: List<SettingsPickerOption<T>>,
@@ -1012,16 +1152,15 @@ internal fun <T> SettingsSingleChoiceDialog(
 ) {
     val focusedIndex = options.indexOfFirst { it.value == selectedValue }
         .let { if (it >= 0) it else 0 }
-    val nativeOptions = remember(options, selectedValue) {
-        options.mapIndexed { idx, opt ->
-            FastSettingsOptionItem(
-                id = "$idx-${opt.value}",
-                title = opt.title,
-                description = opt.description,
-                trailing = opt.trailing,
-                warning = opt.warning,
-                isSelected = opt.value == selectedValue
-            )
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = (focusedIndex - 1).coerceAtLeast(0)
+    )
+    val focusRequesters = remember(options.size) { List(options.size) { FocusRequester() } }
+
+    LaunchedEffect(options.size, focusedIndex) {
+        if (options.isNotEmpty()) {
+            val target = focusedIndex.coerceIn(0, options.lastIndex)
+            focusRequesters[target].requestFocusAfterFrames()
         }
     }
 
@@ -1032,14 +1171,35 @@ internal fun <T> SettingsSingleChoiceDialog(
         width = width,
         suppressFirstKeyUp = false
     ) {
-        FastSettingsNativeChoiceList(
-            options = nativeOptions,
-            initialSelectedIndex = focusedIndex,
-            maxHeight = maxHeight,
-            onOptionClick = { idx ->
-                options.getOrNull(idx)?.let { onOptionSelected(it.value) }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = maxHeight)
+        ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(vertical = NuvioTheme.spacing.xs),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                itemsIndexed(
+                    items = options,
+                    key = { index, option -> "$index-${option.value}" }
+                ) { index, option ->
+                    SettingsDialogOptionRow(
+                        title = option.title,
+                        description = option.description,
+                        trailing = option.trailing,
+                        titleFontFamily = option.titleFontFamily,
+                        warning = option.warning,
+                        isSelected = option.value == selectedValue,
+                        onClick = { onOptionSelected(option.value) },
+                        modifier = Modifier.focusRequester(focusRequesters[index])
+                    )
+                }
             }
-        )
+            SettingsVerticalScrollIndicators(state = listState)
+        }
     }
 }
 
@@ -1059,17 +1219,15 @@ internal fun <T> SettingsMultiChoiceDialog(
     val selected = remember(selectedValues) { mutableStateListOf<T>().also { it.addAll(selectedValues) } }
     val firstSelectedIndex = options.indexOfFirst { option -> selectedValues.contains(option.value) }
         .let { if (it >= 0) it else 0 }
-    val selectedSnapshot = selected.toList()
-    val nativeOptions = remember(options, selectedSnapshot) {
-        options.mapIndexed { idx, opt ->
-            FastSettingsOptionItem(
-                id = "$idx-${opt.value}",
-                title = opt.title,
-                description = opt.description,
-                trailing = opt.trailing,
-                warning = opt.warning,
-                isSelected = selectedSnapshot.contains(opt.value)
-            )
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = (firstSelectedIndex - 1).coerceAtLeast(0)
+    )
+    val focusRequesters = remember(options.size) { List(options.size) { FocusRequester() } }
+
+    LaunchedEffect(options.size) {
+        if (options.isNotEmpty()) {
+            val target = firstSelectedIndex.coerceIn(0, options.lastIndex)
+            focusRequesters[target].requestFocusAfterFrames()
         }
     }
 
@@ -1086,20 +1244,43 @@ internal fun <T> SettingsMultiChoiceDialog(
                 .heightIn(max = maxHeight),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            FastSettingsNativeChoiceList(
-                options = nativeOptions,
-                initialSelectedIndex = firstSelectedIndex,
-                maxHeight = (maxHeight - 64.dp).coerceAtLeast(160.dp),
-                onOptionClick = { idx ->
-                    val option = options.getOrNull(idx) ?: return@FastSettingsNativeChoiceList
-                    if (selected.contains(option.value)) {
-                        selected.remove(option.value)
-                    } else if (maxSelections == null || selected.size < maxSelections) {
-                        selected.add(option.value)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+            ) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(vertical = NuvioTheme.spacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    itemsIndexed(
+                        items = options,
+                        key = { index, option -> "$index-${option.value}" }
+                    ) { index, option ->
+                        val isOptionSelected = option.value in selected
+                        SettingsDialogOptionRow(
+                            title = option.title,
+                            description = option.description,
+                            trailing = option.trailing,
+                            titleFontFamily = option.titleFontFamily,
+                            warning = option.warning,
+                            isSelected = isOptionSelected,
+                            multiSelect = true,
+                            onClick = {
+                                if (isOptionSelected) {
+                                    selected.remove(option.value)
+                                } else if (maxSelections == null || selected.size < maxSelections) {
+                                    selected.add(option.value)
+                                }
+                            },
+                            modifier = Modifier.focusRequester(focusRequesters[index])
+                        )
                     }
-                },
-                modifier = Modifier.weight(1f, fill = false)
-            )
+                }
+                SettingsVerticalScrollIndicators(state = listState)
+            }
             SettingsDialogActionRow {
                 SettingsDialogActionButton(
                     text = stringResource(R.string.action_clear),
@@ -1167,62 +1348,70 @@ internal fun SettingsChoiceChip(
 ) {
     var isFocused by remember { mutableStateOf(false) }
     val zen = isFlatSettingsStyle()
+    val normalBg = when {
+        zen && selected -> NuvioTheme.colors.Secondary.copy(alpha = 0.18f)
+        zen -> Color.Transparent
+        selected -> NuvioTheme.colors.FocusRing.copy(alpha = 0.2f)
+        else -> NuvioTheme.colors.Background
+    }
+    val focusedBg = when {
+        zen -> settingsFocusFillColor()
+        selected -> NuvioTheme.colors.FocusRing.copy(alpha = 0.2f)
+        else -> NuvioTheme.colors.Background
+    }
+    val zenSelectedBorderColor = NuvioTheme.colors.Secondary.copy(alpha = 0.6f)
+    val focusRingBrush = NuvioTheme.focusRing.brush()
+    val borderWidth = NuvioTheme.spacing.hairline
 
-    Card(
-        onClick = onClick,
-        modifier = modifier.onFocusChanged { state ->
-            val nowFocused = state.isFocused
-            if (isFocused != nowFocused) {
-                isFocused = nowFocused
-                if (nowFocused) onFocused()
+    Box(
+        modifier = modifier
+            .onFocusChanged { state ->
+                val nowFocused = state.isFocused
+                if (isFocused != nowFocused) {
+                    isFocused = nowFocused
+                    if (nowFocused) onFocused()
+                }
             }
-        }.semantics {
-            if (multiSelect) {
-                role = Role.Checkbox
-                toggleableState = if (selected) ToggleableState.On else ToggleableState.Off
-            } else {
-                role = Role.RadioButton
-                this.selected = selected
+            .semantics {
+                if (multiSelect) {
+                    role = Role.Checkbox
+                    toggleableState = if (selected) ToggleableState.On else ToggleableState.Off
+                } else {
+                    role = Role.RadioButton
+                    this.selected = selected
+                }
             }
-        },
-        colors = CardDefaults.colors(
-            containerColor = when {
-                zen && selected -> NuvioTheme.colors.Secondary.copy(alpha = 0.18f)
-                zen -> Color.Transparent
-                selected -> NuvioTheme.colors.FocusRing.copy(alpha = 0.2f)
-                else -> NuvioTheme.colors.Background
-            },
-            focusedContainerColor = when {
-                zen -> settingsFocusFillColor()
-                selected -> NuvioTheme.colors.FocusRing.copy(alpha = 0.2f)
-                else -> NuvioTheme.colors.Background
+            .drawBehind {
+                val radiusPx = size.height * 0.5f
+                val bg = if (isFocused) focusedBg else normalBg
+                if (bg.alpha > 0f) {
+                    drawRoundRect(color = bg, cornerRadius = CornerRadius(radiusPx, radiusPx))
+                }
+                val strokePx = borderWidth.toPx()
+                val half = strokePx * 0.5f
+                if (zen && selected) {
+                    drawRoundRect(
+                        color = zenSelectedBorderColor,
+                        topLeft = Offset(half, half),
+                        size = Size(size.width - strokePx, size.height - strokePx),
+                        cornerRadius = CornerRadius((radiusPx - half).coerceAtLeast(0f)),
+                        style = Stroke(width = strokePx)
+                    )
+                } else if (!zen && (isFocused || selected)) {
+                    drawRoundRect(
+                        brush = focusRingBrush,
+                        topLeft = Offset(half, half),
+                        size = Size(size.width - strokePx, size.height - strokePx),
+                        cornerRadius = CornerRadius((radiusPx - half).coerceAtLeast(0f)),
+                        style = Stroke(width = strokePx)
+                    )
+                }
             }
-        ),
-        border = if (zen) {
-            CardDefaults.border(
-                border = if (selected) Border(
-                    border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.Secondary.copy(alpha = 0.6f)),
-                    shape = RoundedCornerShape(SettingsPillRadius)
-                ) else Border.None,
-                focusedBorder = if (selected) Border(
-                    border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.Secondary.copy(alpha = 0.6f)),
-                    shape = RoundedCornerShape(SettingsPillRadius)
-                ) else Border.None
+            .clickable(
+                interactionSource = null,
+                indication = null,
+                onClick = onClick
             )
-        } else {
-            CardDefaults.border(
-                border = if (selected) Border(
-                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.hairline),
-                    shape = RoundedCornerShape(SettingsPillRadius)
-                ) else Border.None,
-                focusedBorder = Border(
-                    border = NuvioTheme.focusRing.border(NuvioTheme.spacing.hairline),
-                    shape = RoundedCornerShape(SettingsPillRadius)
-                )
-            )
-        },
-        shape = CardDefaults.shape(RoundedCornerShape(SettingsPillRadius)),
-        scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
     ) {
         Text(
             text = label,

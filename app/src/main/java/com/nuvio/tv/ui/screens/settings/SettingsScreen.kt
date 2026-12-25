@@ -9,15 +9,6 @@ import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.RawRes
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,9 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -67,18 +56,13 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -86,11 +70,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -104,7 +84,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.map
-import kotlin.math.roundToInt
 
 private enum class IntegrationSettingsSection {
     Hub,
@@ -128,7 +107,8 @@ internal data class SettingsSectionSpec(
     val destination: SettingsSectionDestination
 )
 
-private const val SETTINGS_DETAIL_FOCUS_DELAY_MS = 120L
+// [CUSTOM-HOOK: M20-FastSettings] Instant frame-accurate focus handoff (0ms artificial delay)
+private const val SETTINGS_DETAIL_FOCUS_DELAY_MS = 0L
 // The rail gets the same treatment as the options pane: bring the item into view, then keep
 // asking for a short while as it settles.
 private const val SETTINGS_RAIL_FOCUS_RETRY_WINDOW_MS = 200L
@@ -140,16 +120,10 @@ private const val SETTINGS_RAIL_FOCUS_RETRY_WINDOW_MS = 200L
  */
 private const val NO_RAIL_FALLBACK = -1L
 private const val SETTINGS_TAB_FOCUS_SELECT_DELAY_MS = 140L
-private const val SETTINGS_DETAIL_ANIM_IN_DURATION_MS = 200
-private const val SETTINGS_DETAIL_ANIM_OUT_DURATION_MS = 180
 
-// The focus window has two parts: SETTINGS_DETAIL_FOCUS_DELAY_MS before the first request, then
-// this long retrying once per frame, so a category has both added together before focus falls
-// back to a directional move. This part is taken from the enter animation so the two cannot
-// drift apart, and is timed rather than counted in frames since a frame count assumes a
-// refresh rate. The worst case wait before the fallback is SETTINGS_DETAIL_FOCUS_DELAY_MS plus
-// this window, not this window alone.
-private const val SETTINGS_DETAIL_FOCUS_RETRY_WINDOW_MS = SETTINGS_DETAIL_ANIM_IN_DURATION_MS
+// Retry window per frame while waiting for the newly switched category's LazyColumn to attach its
+// initial focus requester before falling back to a directional move.
+private const val SETTINGS_DETAIL_FOCUS_RETRY_WINDOW_MS = 200L
 
 private sealed interface ExperienceModeLoadState {
     data object Loading : ExperienceModeLoadState
@@ -191,23 +165,6 @@ fun SettingsScreen(
     experienceModeViewModel: ExperienceModeSettingsViewModel = hiltViewModel(),
     partyViewModel: PartyViewModel = hiltViewModel()
 ) {
-    // [CUSTOM-HOOK: M20-NativeSettingsEngine] Delegate to 60fps Native Leanback Settings Engine
-    com.nuvio.tv.ui.screens.settings.nativeengine.FastSettingsScreen(
-        showBuiltInHeader = showBuiltInHeader,
-        onNavigateToAddons = onNavigateToAddons,
-        onNavigateToPlugins = onNavigateToPlugins,
-        onNavigateToCatalogOrder = onNavigateToCatalogOrder,
-        onNavigateToCollections = onNavigateToCollections,
-        onNavigateToAuthQrSignIn = onNavigateToAuthQrSignIn,
-        onNavigateToManageProfiles = onNavigateToManageProfiles,
-        onNavigateToSupportersContributors = onNavigateToSupportersContributors,
-        onNavigateToLicensesAttributions = onNavigateToLicensesAttributions,
-        onNavigateToWatchParty = onNavigateToWatchParty,
-        profileViewModel = profileViewModel,
-        experienceModeViewModel = experienceModeViewModel,
-        partyViewModel = partyViewModel
-    )
-    return
     val isPrimaryProfileActive by profileViewModel.isPrimaryProfileActive.collectAsStateWithLifecycle()
     val isAddonManagementReadOnly by profileViewModel.isAddonManagementReadOnly.collectAsStateWithLifecycle()
     val isWatchPartyAvailable by partyViewModel.party.available.collectAsStateWithLifecycle()
@@ -265,7 +222,8 @@ fun SettingsScreen(
             SettingsCategory.PLAYBACK to FocusRequester(),
             SettingsCategory.ADVANCED to FocusRequester(),
             SettingsCategory.ABOUT to FocusRequester(),
-            SettingsCategory.ACCOUNT to FocusRequester()
+            SettingsCategory.ACCOUNT to FocusRequester(),
+            SettingsCategory.DEBUG to FocusRequester()
         )
     }
     val railContainerFocusRequester = remember { FocusRequester() }
@@ -390,6 +348,7 @@ fun SettingsScreen(
         // leaving settings. The result of the request is deliberately not read: either way this
         // press was the step back, and with the flag already cleared the next one carries on out.
         detailHasFocus = false
+        allowDetailAutofocus = false
         focusRailCategory(railFocusCategory)
     }
 
@@ -417,7 +376,9 @@ fun SettingsScreen(
 
     LaunchedEffect(pendingContentFocusRequestId) {
         val category = pendingContentFocusCategory ?: return@LaunchedEffect
-        delay(SETTINGS_DETAIL_FOCUS_DELAY_MS)
+        if (SETTINGS_DETAIL_FOCUS_DELAY_MS > 0L) {
+            delay(SETTINGS_DETAIL_FOCUS_DELAY_MS)
+        }
         // Asked once per frame until the pane takes focus or the window closes, rather than
         // betting on one fixed delay. The pane is not always laid out when the delay expires,
         // and the fallback below moves by direction, which lands wherever is nearest the rail
@@ -508,43 +469,11 @@ fun SettingsScreen(
             }
 
             if (isHorizonStyle) {
-                var topBarCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
-                var focusedTabBounds by remember { mutableStateOf<Rect?>(null) }
-                val density = LocalDensity.current
-
                 Column(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onGloballyPositioned { topBarCoordinates = it }
-                    ) {
-                        focusedTabBounds?.let { bounds ->
-                            val glideSpec = tween<Float>(durationMillis = 250, easing = FastOutSlowInEasing)
-                            val pillLeft by animateFloatAsState(bounds.left, glideSpec, label = "pillLeft")
-                            val pillTop by animateFloatAsState(bounds.top, glideSpec, label = "pillTop")
-                            val pillWidth by animateFloatAsState(bounds.width, glideSpec, label = "pillWidth")
-                            val pillHeight by animateFloatAsState(bounds.height, glideSpec, label = "pillHeight")
-                            val pillAlpha by animateFloatAsState(
-                                targetValue = if (railHadFocus) 1f else 0f,
-                                animationSpec = tween(durationMillis = 200),
-                                label = "pillAlpha"
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(AbsoluteAlignment.TopLeft)
-                                    .absoluteOffset { IntOffset(pillLeft.roundToInt(), pillTop.roundToInt()) }
-                                    .size(
-                                        width = with(density) { pillWidth.toDp() },
-                                        height = with(density) { pillHeight.toDp() }
-                                    )
-                                    .graphicsLayer { alpha = pillAlpha }
-                                    .clip(RoundedCornerShape(SettingsPillRadius))
-                                    .background(NuvioTheme.colors.Secondary)
-                            )
-                        }
+                    Box(modifier = Modifier.fillMaxWidth()) {
                         LazyRow(
                             state = railListState,
                             modifier = Modifier
@@ -583,10 +512,18 @@ fun SettingsScreen(
                                         railRestoringCategory = null
                                     }
                                     if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
-                                        focusedTabCategory?.let(selectFocusedTab)
-                                        allowDetailAutofocus = true
+                                        val targetCategory = focusedTabCategory ?: selectedCategory
+                                        val pendingSection = visibleSections.firstOrNull { it.category == targetCategory }
+                                        if (pendingSection != null && pendingSection.destination == SettingsSectionDestination.Inline) {
+                                            onSectionClick(pendingSection)
+                                            true
+                                        } else {
+                                            allowDetailAutofocus = true
+                                            false
+                                        }
+                                    } else {
+                                        false
                                     }
-                                    false
                                 },
                             horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm, Alignment.CenterHorizontally),
                             contentPadding = PaddingValues(horizontal = NuvioTheme.spacing.md, vertical = NuvioTheme.spacing.xs)
@@ -622,11 +559,6 @@ fun SettingsScreen(
                                                 focusedTabCategory = section.category
                                             }
                                         },
-                                        onFocusedTabPositioned = { tabCoordinates ->
-                                            topBarCoordinates?.let { container ->
-                                                focusedTabBounds = container.localBoundingBoxOf(tabCoordinates, clipBounds = false)
-                                            }
-                                        },
                                         suppressSelectedVisual = railHadFocus
                                             && focusedTabCategory != null
                                             && focusedTabCategory != section.category
@@ -648,32 +580,15 @@ fun SettingsScreen(
                                 }
                             }
                     ) {
-                        AnimatedContent(
-                            targetState = selectedCategory,
+                        Box(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .fillMaxHeight()
                                 .widthIn(max = 880.dp)
-                                .fillMaxWidth(),
-                            transitionSpec = {
-                                val order = visibleSections.map { it.category }
-                                val forward = order.indexOf(targetState) >= order.indexOf(initialState)
-                                val toStart = forward != isRtl
-                                (slideInHorizontally(
-                                    animationSpec = tween(SETTINGS_DETAIL_ANIM_IN_DURATION_MS, easing = FastOutSlowInEasing)
-                                ) { fullWidth -> if (toStart) fullWidth / 4 else -fullWidth / 4 } +
-                                    fadeIn(tween(SETTINGS_DETAIL_ANIM_IN_DURATION_MS)))
-                                    .togetherWith(
-                                        slideOutHorizontally(
-                                            animationSpec = tween(SETTINGS_DETAIL_ANIM_OUT_DURATION_MS, easing = FastOutSlowInEasing)
-                                        ) { fullWidth -> if (toStart) -fullWidth / 4 else fullWidth / 4 } +
-                                            fadeOut(tween(SETTINGS_DETAIL_ANIM_OUT_DURATION_MS))
-                                    )
-                            },
-                            label = "settingsDetailTransition"
-                        ) { animatedCategory ->
+                                .fillMaxWidth()
+                        ) {
                             SettingsDetailPane(
-                                selectedCategory = animatedCategory,
+                                selectedCategory = selectedCategory,
                                 isEssentialMode = isEssentialMode,
                                 isAddonManagementReadOnly = isAddonManagementReadOnly,
                                 allowDetailAutofocus = allowDetailAutofocus,
@@ -1043,7 +958,13 @@ private fun SettingsDetailPane(
                 null
             }
         )
-        SettingsCategory.DEBUG -> DebugSettingsContent()
+        SettingsCategory.DEBUG -> DebugSettingsContent(
+            initialFocusRequester = if (allowDetailAutofocus) {
+                contentFocusRequesters[SettingsCategory.DEBUG]
+            } else {
+                null
+            }
+        )
     }
 }
 
