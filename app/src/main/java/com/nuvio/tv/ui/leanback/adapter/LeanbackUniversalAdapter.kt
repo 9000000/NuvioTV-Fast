@@ -8,6 +8,9 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import coil3.SingletonImageLoader
 import com.nuvio.tv.core.image.HomeImageLoadingProfile
+import com.nuvio.tv.core.image.HomePosterPriority
+import com.nuvio.tv.core.image.HomePosterViewport
+import com.nuvio.tv.core.image.HomeStartCalm
 import com.nuvio.tv.domain.model.isPlaceholder
 import com.nuvio.tv.ui.leanback.container.InteropHorizontalGridView
 import com.nuvio.tv.ui.leanback.core.HorizontalPrefetchProfileCache
@@ -59,6 +62,17 @@ class LeanbackUniversalAdapter(
     var trailerMuted: Boolean = true
     var expandedTrailerHost: LeanbackExpandedTrailerHost? = null
     var onExpandedTrailerEnded: () -> Unit = {}
+    var imageViewport: HomePosterViewport? = null
+    var rowIndex: Int = 0
+
+    internal fun visiblePosterPriority(): HomePosterPriority? =
+        imageViewport?.let { HomePosterPriority(viewport = it, row = rowIndex, prefetch = false) }
+
+    internal fun backgroundPosterPriority(): HomePosterPriority? =
+        imageViewport?.let { HomePosterPriority(viewport = it, row = rowIndex, prefetch = true) }
+
+    internal fun isHomeStartCalmActive(): Boolean =
+        imageViewport != null && HomeStartCalm.active(visibleLoading = (imageViewport?.visibleRequests?.get() ?: 0) > 0)
 
     var expandedItemKey: String? = null
         private set
@@ -511,12 +525,14 @@ class LeanbackUniversalAdapter(
             }
         }
 
-        if (newItems.size > 1 && hasRealItems(newItems) && rv.isAttachedToWindow &&
+        if (!isHomeStartCalmActive() &&
+            newItems.size > 1 && hasRealItems(newItems) && rv.isAttachedToWindow &&
             (rv.hasFocus() || LeanbackArtworkLoader.isRowNearViewport(rv))
         ) {
             val (firstVisible, lastVisible) = LeanbackArtworkLoader.resolveVisibleBounds(rv)
             if (lastVisible < 0 || firstVisible > 0 || newItems.size > lastVisible + 1) {
                 rv.post {
+                    if (isHomeStartCalmActive()) return@post
                     if (attachedRecyclerView === rv && rv.isAttachedToWindow && hasRealItems(items)) {
                         prefetchFromVisibleRange(rv.context)
                     }
@@ -665,6 +681,7 @@ class LeanbackUniversalAdapter(
     private fun scheduleInitialEdgePrefetch(rv: RecyclerView, list: List<LeanbackCardItem>) {
         if (list.size <= 1 || !hasRealItems(list)) return
         rv.post {
+            if (isHomeStartCalmActive()) return@post
             if (attachedRecyclerView === rv &&
                 rv.isAttachedToWindow &&
                 hasRealItems(items) &&
@@ -691,7 +708,9 @@ class LeanbackUniversalAdapter(
                     fallbackUrl = item.fallbackImageUrl,
                     widthPx = wPx,
                     heightPx = hPx,
-                    prefetchedKeysTracker = prefetchedKeys
+                    isCollectionCover = item.isCollectionCover,
+                    prefetchedKeysTracker = prefetchedKeys,
+                    priority = backgroundPosterPriority()
                 )
             }
             is LeanbackCardItem.Episode -> {
@@ -702,7 +721,8 @@ class LeanbackUniversalAdapter(
                     widthPx = wPx,
                     heightPx = hPx,
                     blurred = item.blurThumbnail,
-                    prefetchedKeysTracker = prefetchedKeys
+                    prefetchedKeysTracker = prefetchedKeys,
+                    priority = backgroundPosterPriority()
                 )
             }
             is LeanbackCardItem.Avatar -> {
@@ -713,7 +733,8 @@ class LeanbackUniversalAdapter(
                     imageUrl = item.imageUrl,
                     widthPx = diameter,
                     heightPx = diameter,
-                    prefetchedKeysTracker = prefetchedKeys
+                    prefetchedKeysTracker = prefetchedKeys,
+                    priority = backgroundPosterPriority()
                 )
             }
         }

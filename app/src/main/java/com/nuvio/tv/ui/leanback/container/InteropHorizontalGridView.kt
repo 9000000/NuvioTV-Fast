@@ -37,6 +37,8 @@ class InteropHorizontalGridView @JvmOverloads constructor(
     var onNavigateBack: (() -> Boolean)? = null
     var onNavigateLeftOnFirstItem: (() -> Boolean)? = null
     var onNavigateRightOnLastItem: (() -> Boolean)? = null
+    var onVerticalHoldScroll: ((Int) -> Boolean)? = null
+    var onVerticalHoldRelease: (() -> Unit)? = null
     var onBackdropInteraction: (() -> Unit)? = null
     var animationsEnabled: Boolean = true
 
@@ -778,8 +780,16 @@ class InteropHorizontalGridView @JvmOverloads constructor(
                     if (wasHolding) {
                         adapterRef?.flushPendingFocusedItem()
                     }
-                    if (event.repeatCount > 0 && now - lastVerticalKeyTime < 115L) {
-                        return true
+                    if (event.repeatCount > 0) {
+                        if (onVerticalHoldScroll?.invoke(1) == true) {
+                            isNavigatingOutOfRow = true
+                            return true
+                        }
+                        if (now - lastVerticalKeyTime < 115L) {
+                            return true
+                        }
+                    } else {
+                        onVerticalHoldRelease?.invoke()
                     }
                     lastVerticalKeyTime = now
                     if (onNavigateDown?.invoke() == true) {
@@ -799,8 +809,16 @@ class InteropHorizontalGridView @JvmOverloads constructor(
                     if (wasHolding) {
                         adapterRef?.flushPendingFocusedItem()
                     }
-                    if (event.repeatCount > 0 && now - lastVerticalKeyTime < 115L) {
-                        return true
+                    if (event.repeatCount > 0) {
+                        if (onVerticalHoldScroll?.invoke(-1) == true) {
+                            isNavigatingOutOfRow = true
+                            return true
+                        }
+                        if (now - lastVerticalKeyTime < 115L) {
+                            return true
+                        }
+                    } else {
+                        onVerticalHoldRelease?.invoke()
                     }
                     lastVerticalKeyTime = now
                     if (onNavigateUp?.invoke() == true) {

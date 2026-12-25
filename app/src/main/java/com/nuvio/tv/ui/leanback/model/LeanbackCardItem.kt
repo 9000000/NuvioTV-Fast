@@ -31,7 +31,8 @@ sealed interface LeanbackCardItem {
         val logoUrl: String? = null,
         val expandedMetaTokens: List<String> = emptyList(),
         val ageRating: String? = null,
-        val description: String? = null
+        val description: String? = null,
+        val isCollectionCover: Boolean = false
     ) : LeanbackCardItem
 
     /**

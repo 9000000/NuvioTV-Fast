@@ -909,6 +909,8 @@ class LeanbackPosterViewHolder(
                     fallbackUrl = fallbackUrl,
                     widthPx = wPx,
                     heightPx = hPx,
+                    isCollectionCover = posterItem?.isCollectionCover == true,
+                    priority = adapter.visiblePosterPriority(),
                     isStillBound = { currentItem?.key == boundKey },
                     onCacheHit = { result ->
                         cardContainer.background = null

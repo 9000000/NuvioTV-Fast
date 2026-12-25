@@ -71,6 +71,72 @@ class ModernHomeVerticalStepHandoffPolicyTest {
         assertFalse(state.restoreFocusToActiveRow())
     }
 
+    @Test
+    fun `computeClassicImmersiveBackdropAlpha fades linearly over fadeDistance and clamps to 0 when past row 0`() {
+        assertEquals(1f, computeClassicImmersiveBackdropAlpha(0, 0, 180f), 0.001f)
+        assertEquals(0.5f, computeClassicImmersiveBackdropAlpha(0, 90, 180f), 0.001f)
+        assertEquals(0f, computeClassicImmersiveBackdropAlpha(0, 200, 180f), 0.001f)
+        assertEquals(0f, computeClassicImmersiveBackdropAlpha(1, 0, 180f), 0.001f)
+    }
+
+    @Test
+    fun `findNextClassicRowIndex skips empty native rows cleanly`() {
+        val rows = listOf(
+            ClassicHomeListRow.HeroRow(items = emptyList()),
+            ClassicHomeListRow.NativeCardsRow(
+                rowKey = "r1",
+                kind = ClassicRowKind.CATALOG,
+                homeRowIndex = 0,
+                title = "Row 1",
+                items = listOf(
+                    com.nuvio.tv.ui.leanback.model.LeanbackCardItem.Poster(
+                        key = "p1",
+                        title = "Movie 1",
+                        imageUrl = "https://example.test/1.jpg"
+                    )
+                ),
+                cardWidthPx = 180,
+                cardHeightPx = 270,
+                cornerRadiusPx = 12f,
+                showLabels = true
+            ),
+            ClassicHomeListRow.NativeCardsRow(
+                rowKey = "r2_empty",
+                kind = ClassicRowKind.CATALOG,
+                homeRowIndex = 1,
+                title = "Empty",
+                items = emptyList(),
+                cardWidthPx = 180,
+                cardHeightPx = 270,
+                cornerRadiusPx = 12f,
+                showLabels = true
+            ),
+            ClassicHomeListRow.NativeCardsRow(
+                rowKey = "r3",
+                kind = ClassicRowKind.COLLECTION,
+                homeRowIndex = 2,
+                title = "Collection",
+                items = listOf(
+                    com.nuvio.tv.ui.leanback.model.LeanbackCardItem.Poster(
+                        key = "c1",
+                        title = "Folder 1",
+                        imageUrl = null,
+                        isCollectionCover = true
+                    )
+                ),
+                cardWidthPx = 180,
+                cardHeightPx = 270,
+                cornerRadiusPx = 12f,
+                showLabels = true
+            )
+        )
+
+        assertEquals(3, findNextClassicRowIndex(rows, currentIndex = 1, direction = 1))
+        assertEquals(1, findNextClassicRowIndex(rows, currentIndex = 3, direction = -1))
+        assertEquals(-1, findNextClassicRowIndex(rows, currentIndex = 1, direction = -1))
+        assertEquals(-1, findNextClassicRowIndex(rows, currentIndex = 3, direction = 1))
+    }
+
     private fun nonEmptyRow(key: String): HeroCarouselRow =
         HeroCarouselRow(
             key = key,

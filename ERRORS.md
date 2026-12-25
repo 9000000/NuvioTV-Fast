@@ -92,3 +92,21 @@
 - **Status**: Fixed
 
 ---
+
+## [2026-12-25 15:32] - Unresolved reference `CollectionFolder.posterShape` (actual property is `tileShape`)
+
+- **Type**: Syntax
+- **Severity**: Low
+- **File**: `app/src/main/java/com/nuvio/tv/ui/screens/home/ClassicHomeContent.kt:546`, `app/src/main/java/com/nuvio/tv/ui/screens/home/ClassicHomeRowModels.kt:234`
+- **Agent**: Antigravity
+- **Root Cause**: Assumed `CollectionFolder` used `posterShape` like `MetaPreview` / `ModernPayload.CollectionFolder`, whereas `CollectionFolder` in `Collection.kt:127` defines `tileShape: PosterShape`.
+- **Error Message**:
+  ```
+  e: ClassicHomeContent.kt:546:80 Unresolved reference 'posterShape'.
+  e: ClassicHomeRowModels.kt:234:34 Unresolved reference 'posterShape'.
+  ```
+- **Fix Applied**: Changed both sites to `tileShape`.
+- **Prevention**: Always inspect domain model definitions (`Collection.kt`) before accessing properties across different model classes.
+- **Status**: Fixed
+
+---
