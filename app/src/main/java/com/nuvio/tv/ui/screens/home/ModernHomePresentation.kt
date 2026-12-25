@@ -1,7 +1,6 @@
 package com.nuvio.tv.ui.screens.home
 
 import android.content.Context
-import androidx.compose.runtime.Immutable
 import com.nuvio.tv.LocaleCache
 import com.nuvio.tv.R
 import com.nuvio.tv.core.util.withAppLocale
@@ -13,7 +12,6 @@ import com.nuvio.tv.domain.model.stableItemKey
 import com.nuvio.tv.ui.util.StableList
 import com.nuvio.tv.ui.util.asStable
 
-@Immutable
 internal data class ModernHomePresentationInput(
     val homeRows: List<HomeRow>,
     val catalogRows: List<CatalogRow>,

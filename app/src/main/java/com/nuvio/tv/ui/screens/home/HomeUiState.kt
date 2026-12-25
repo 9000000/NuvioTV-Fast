@@ -1,6 +1,5 @@
 package com.nuvio.tv.ui.screens.home
 
-import androidx.compose.runtime.Immutable
 import com.nuvio.tv.core.tracking.TrackingMembershipRemovalConfirmation
 import com.nuvio.tv.data.local.StartupAuthNotice
 import com.nuvio.tv.domain.model.CatalogRow
@@ -16,7 +15,6 @@ import com.nuvio.tv.domain.model.LibrarySourceMode
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.WatchProgress
 
-@Immutable
 data class HomeUiState(
     val catalogRows: List<CatalogRow> = emptyList(),
     val continueWatchingItems: List<ContinueWatchingItem> = emptyList(),
@@ -85,10 +83,8 @@ data class HomeUiState(
     val mdbListRatingOrder: List<String> = com.nuvio.tv.domain.model.MDBListSettings.DEFAULT_RATING_ORDER
 )
 
-@Immutable
 sealed class ContinueWatchingItem {
     abstract val shufflePlayback: Boolean
-    @Immutable
     data class InProgress(
         val progress: WatchProgress,
         val episodeDescription: String? = null,
@@ -103,8 +99,6 @@ sealed class ContinueWatchingItem {
         val customLandscapePoster: String? = null,
         val mdbListRatings: com.nuvio.tv.domain.model.MDBListRatings? = null
     ) : ContinueWatchingItem()
-
-    @Immutable
     data class NextUp(
         val info: NextUpInfo,
         override val shufflePlayback: Boolean = false,
@@ -157,7 +151,6 @@ fun ContinueWatchingClickAction.opensDetails(item: ContinueWatchingItem): Boolea
     ContinueWatchingClickAction.DETAILS_FOR_UPCOMING -> item is ContinueWatchingItem.NextUp && !item.info.hasAired
 }
 
-@Immutable
 data class NextUpInfo(
     val contentId: String,
     val contentType: String,
@@ -189,12 +182,8 @@ data class NextUpInfo(
     val mdbListRatings: com.nuvio.tv.domain.model.MDBListRatings? = null
 )
 
-@Immutable
 sealed class HomeRow {
-    @Immutable
     data class Catalog(val row: CatalogRow) : HomeRow()
-
-    @Immutable
     data class CollectionRow(val collection: Collection) : HomeRow()
 
     /**
@@ -202,7 +191,6 @@ sealed class HomeRow {
      * Rendered as a shimmer/skeleton row until the user scrolls near it
      * and the actual catalog data is loaded on demand.
      */
-    @Immutable
     data class PlaceholderCatalog(
         val catalogKey: String,
         val stableCatalogKey: String,
@@ -216,11 +204,8 @@ sealed class HomeRow {
     ) : HomeRow()
 }
 
-@Immutable
 sealed class GridItem {
-    @Immutable
     data class Hero(val items: List<MetaPreview>) : GridItem()
-    @Immutable
     data class SectionDivider(
         val catalogName: String,
         val catalogId: String,
@@ -228,7 +213,6 @@ sealed class GridItem {
         val addonId: String,
         val type: String
     ) : GridItem()
-    @Immutable
     data class Content(
         val item: MetaPreview,
         val addonBaseUrl: String,
@@ -237,19 +221,16 @@ sealed class GridItem {
         /** Row this card belongs to, so the grid can report which row holds focus. */
         val addonId: String = ""
     ) : GridItem()
-    @Immutable
     data class SeeAll(
         val catalogId: String,
         val addonId: String,
         val addonBaseUrl: String,
         val type: String
     ) : GridItem()
-    @Immutable
     data class CollectionHeader(
         val collectionId: String,
         val title: String
     ) : GridItem()
-    @Immutable
     data class CollectionFolder(
         val collectionId: String,
         val collectionTitle: String,

@@ -1,11 +1,5 @@
 package com.nuvio.tv.ui.screens.home
 
-import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.Stable
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import coil3.memory.MemoryCache
 import com.nuvio.tv.core.image.CustomPosterFallbackInterceptor
 import com.nuvio.tv.domain.model.CatalogRow
@@ -33,68 +27,9 @@ internal const val MODERN_HERO_MEDIA_WIDTH_FRACTION = 0.72f
 internal const val MODERN_TRAILER_OVERSCAN_ZOOM = 1.35f
 internal const val MODERN_HERO_FOCUS_DEBOUNCE_MS = 450L
 internal const val MODERN_HERO_FOCUS_SETTLE_DELAY_MS = 550L
-internal val MODERN_ROW_HEADER_FOCUS_INSET = 40.dp
-internal val MODERN_ROW_TITLE_BOTTOM_SPACING = 4.dp
-internal val MODERN_ROW_CARD_VERTICAL_PADDING = 6.dp
-internal val MODERN_SINGLE_ROW_BOTTOM_INSET = 10.dp
-private const val MODERN_ROWS_VIEWPORT_MAX_FRACTION = 0.6f
-
-/**
- * Computes the height of the Modern Home rows viewport.
- * When [singleRowEnabled] is true, lowers the viewport to the bottom of the screen sized to fit
- * one row using [catalogCardHeight] (expanding only when a visible Continue Watching row uses
- * taller cards so it is never clipped), plus a safe bottom inset for the focus ring glow.
- */
-internal fun modernRowsViewportHeight(
-    screenHeight: Dp,
-    defaultFraction: Float,
-    singleRowEnabled: Boolean,
-    rowTitleHeight: Dp,
-    catalogCardHeight: Dp,
-    continueWatchingCardHeight: Dp = 0.dp,
-    hasContinueWatchingRow: Boolean = false,
-    labelHeight: Dp = 0.dp
-): Dp {
-    val defaultHeight = screenHeight * defaultFraction
-    if (!singleRowEnabled) return defaultHeight
-    val effectiveCardHeight = if (hasContinueWatchingRow) {
-        maxOf(catalogCardHeight, continueWatchingCardHeight)
-    } else {
-        catalogCardHeight
-    }
-    val singleRowHeight = rowTitleHeight +
-        MODERN_ROW_TITLE_BOTTOM_SPACING +
-        effectiveCardHeight +
-        labelHeight +
-        (MODERN_ROW_CARD_VERTICAL_PADDING * 2) +
-        MODERN_SINGLE_ROW_BOTTOM_INSET
-    return singleRowHeight.coerceAtMost(screenHeight)
-}
-
-/**
- * Keeps hero title and description anchored at the upper-left default position even when single-row
- * mode lowers the poster strip to the bottom of the screen.
- */
-internal fun modernHeroMetadataBottomPadding(
-    screenHeight: Dp,
-    defaultFraction: Float,
-    rowsViewportHeight: Dp,
-    spacingAboveRows: Dp
-): Dp {
-    val defaultRowsViewportHeight = screenHeight * defaultFraction
-    return maxOf(rowsViewportHeight, defaultRowsViewportHeight) + spacingAboveRows
-}
 internal const val MODERN_CONTINUE_WATCHING_ROW_KEY = "continue_watching"
 internal const val MODERN_UPCOMING_ROW_KEY = "upcoming_section"
-internal val MODERN_LANDSCAPE_LOGO_GRADIENT = Brush.verticalGradient(
-    colorStops = arrayOf(
-        0.0f to Color.Transparent,
-        0.58f to Color.Transparent,
-        1.0f to Color.Black.copy(alpha = 0.75f)
-    )
-)
 
-@Immutable
 data class HeroPreview(
     val title: String,
     val logo: String?,
@@ -123,7 +58,6 @@ data class HeroPreview(
     val frozenLogoUrl: String? = null
 )
 
-@Immutable
 sealed class ModernPayload {
     data class ContinueWatching(
         val item: ContinueWatchingItem,
@@ -155,13 +89,11 @@ sealed class ModernPayload {
     ) : ModernPayload()
 }
 
-@Immutable
 internal data class FocusedCatalogSelection(
     val focusKey: String,
     val payload: ModernPayload
 )
 
-@Immutable
 data class ModernCarouselItem(
     val key: String,
     val title: String,
@@ -172,7 +104,6 @@ data class ModernCarouselItem(
     val metaPreview: MetaPreview? = null
 )
 
-@Immutable
 data class HeroCarouselRow(
     val key: String,
     val title: String,
@@ -186,7 +117,6 @@ data class HeroCarouselRow(
     val isLoading: Boolean = false
 )
 
-@Immutable
 data class CarouselRowLookups(
     val rowIndexByKey: StableMap<String, Int>,
     val rowByKey: StableMap<String, HeroCarouselRow>,
@@ -199,7 +129,6 @@ data class CarouselRowLookups(
     val activeCatalogItemIds: StableSet<String>
 )
 
-@Immutable
 data class ModernHomePresentationState(
     val rows: StableList<HeroCarouselRow> = StableList(),
     val lookups: CarouselRowLookups = CarouselRowLookups(
@@ -215,7 +144,6 @@ data class ModernHomePresentationState(
     )
 )
 
-@Immutable
 internal data class ModernHeroSceneState(
     val heroBackdrop: String?,
     val preview: HeroPreview?,
@@ -303,7 +231,6 @@ internal data class ModernCollectionRowBuildCacheEntry(
     val source: Collection,
     val mappedRow: HeroCarouselRow
 )
-@Stable
 class ModernCarouselRowBuildCache {
     var continueWatchingItems: List<ContinueWatchingItem> = emptyList()
     var continueWatchingTitle: String = ""
@@ -333,51 +260,10 @@ internal data class CachedCarouselItem(
     val carouselItem: ModernCarouselItem
 )
 
-@Immutable
 internal data class ModernCatalogCardMetrics(
-    val width: androidx.compose.ui.unit.Dp,
-    val height: androidx.compose.ui.unit.Dp
+    val widthDp: Float,
+    val heightDp: Float
 )
-
-internal fun ModernCarouselItem.catalogCardMetrics(
-    useLandscapePosters: Boolean,
-    portraitCardWidth: androidx.compose.ui.unit.Dp,
-    portraitCardHeight: androidx.compose.ui.unit.Dp,
-    landscapeCardWidth: androidx.compose.ui.unit.Dp,
-    landscapeCardHeight: androidx.compose.ui.unit.Dp
-): ModernCatalogCardMetrics {
-    // Collection folders define their own tile shape — never override with
-    // the global landscape-posters toggle.
-    if (useLandscapePosters && payload !is ModernPayload.CollectionFolder) {
-        return ModernCatalogCardMetrics(
-            width = landscapeCardWidth,
-            height = landscapeCardHeight
-        )
-    }
-
-    val posterShape = when (payload) {
-        is ModernPayload.Catalog -> metaPreview?.posterShape ?: PosterShape.POSTER
-        is ModernPayload.CollectionFolder -> payload.posterShape
-        is ModernPayload.ContinueWatching -> PosterShape.POSTER
-    }
-
-    return when (posterShape) {
-        PosterShape.LANDSCAPE -> ModernCatalogCardMetrics(
-            width = landscapeCardWidth,
-            height = landscapeCardHeight
-        )
-
-        PosterShape.SQUARE -> ModernCatalogCardMetrics(
-            width = portraitCardHeight,
-            height = portraitCardHeight
-        )
-
-        PosterShape.POSTER -> ModernCatalogCardMetrics(
-            width = portraitCardWidth,
-            height = portraitCardHeight
-        )
-    }
-}
 
 internal fun HeroCarouselRow.isContinueWatchingLikeRow(): Boolean =
     key == MODERN_CONTINUE_WATCHING_ROW_KEY || key == MODERN_UPCOMING_ROW_KEY
@@ -402,63 +288,6 @@ internal fun HeroCarouselRow.effectivePosterShape(useLandscapePosters: Boolean):
 
 internal fun HeroCarouselRow.isLandscapeRow(useLandscapePosters: Boolean): Boolean =
     !isContinueWatchingLikeRow() && effectivePosterShape(useLandscapePosters) == PosterShape.LANDSCAPE
-
-internal fun HeroCarouselRow.effectiveCatalogCardMetrics(
-    useLandscapePosters: Boolean,
-    portraitCardWidth: androidx.compose.ui.unit.Dp,
-    portraitCardHeight: androidx.compose.ui.unit.Dp,
-    landscapeCardWidth: androidx.compose.ui.unit.Dp,
-    landscapeCardHeight: androidx.compose.ui.unit.Dp,
-    continueWatchingCardWidth: androidx.compose.ui.unit.Dp,
-    continueWatchingCardHeight: androidx.compose.ui.unit.Dp
-): ModernCatalogCardMetrics {
-    if (isContinueWatchingLikeRow()) {
-        return ModernCatalogCardMetrics(
-            width = continueWatchingCardWidth,
-            height = continueWatchingCardHeight
-        )
-    }
-    val rep = representativeCardItem()
-    if (rep != null) {
-        return rep.catalogCardMetrics(
-            useLandscapePosters = useLandscapePosters,
-            portraitCardWidth = portraitCardWidth,
-            portraitCardHeight = portraitCardHeight,
-            landscapeCardWidth = landscapeCardWidth,
-            landscapeCardHeight = landscapeCardHeight
-        )
-    }
-    return if (useLandscapePosters) {
-        ModernCatalogCardMetrics(width = landscapeCardWidth, height = landscapeCardHeight)
-    } else {
-        ModernCatalogCardMetrics(width = portraitCardWidth, height = portraitCardHeight)
-    }
-}
-
-internal fun ModernCarouselItem.catalogCardRequestMetrics(
-    useLandscapePosters: Boolean,
-    portraitCardWidth: androidx.compose.ui.unit.Dp,
-    portraitCardHeight: androidx.compose.ui.unit.Dp,
-    landscapeCardWidth: androidx.compose.ui.unit.Dp,
-    landscapeCardHeight: androidx.compose.ui.unit.Dp,
-    expandEnabled: Boolean = false
-): ModernCatalogCardMetrics {
-    val base = catalogCardMetrics(
-        useLandscapePosters = useLandscapePosters,
-        portraitCardWidth = portraitCardWidth,
-        portraitCardHeight = portraitCardHeight,
-        landscapeCardWidth = landscapeCardWidth,
-        landscapeCardHeight = landscapeCardHeight
-    )
-    if (!expandEnabled) return base
-
-    val expandedWidth = if (useLandscapePosters && payload !is ModernPayload.CollectionFolder) {
-        base.width
-    } else {
-        base.height * (16f / 9f)
-    }
-    return base.copy(width = maxOf(base.width, expandedWidth))
-}
 
 internal fun ModernCarouselItem.cardImageFallbackUrl(landscapeCustomPoster: Boolean): String? =
     if (landscapeCustomPoster) {

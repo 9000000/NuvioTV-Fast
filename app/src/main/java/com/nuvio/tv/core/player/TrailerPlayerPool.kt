@@ -4,8 +4,8 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.text.Layout
+import android.graphics.RectF
 import android.util.Log
-import androidx.compose.ui.geometry.Rect
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.text.Cue
@@ -82,7 +82,7 @@ class TrailerPlayerPool @Inject constructor(
     private var owner: Any? = null
     private var loadedVideoUrl: String? = null
     private var ownerLetterboxZoom: Float? = null
-    private var ownerBounds: Rect? = null
+    private var ownerBounds: RectF? = null
     private var pendingHandoff: TrailerHandoff? = null
     private var handoffTimeoutJob: Job? = null
     private var idleReleaseJob: Job? = null
@@ -267,7 +267,7 @@ class TrailerPlayerPool @Inject constructor(
         ownerLetterboxZoom = null
     }
 
-    fun onOwnerBounds(token: Any, bounds: Rect) {
+    fun onOwnerBounds(token: Any, bounds: RectF) {
         if (owner === token) ownerBounds = bounds
     }
 
@@ -549,5 +549,5 @@ data class TrailerHandoff(
     val youtubeKey: String?,
     val playInBackground: Boolean,
     val letterboxZoom: Float?,
-    val sourceBounds: Rect?
+    val sourceBounds: RectF?
 )

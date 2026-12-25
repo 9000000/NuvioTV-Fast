@@ -3,14 +3,11 @@ package com.nuvio.tv.core.runtime
 import android.app.Application
 import android.content.ComponentCallbacks2
 import coil3.SingletonImageLoader
-import com.nuvio.tv.FastShellHooks
 import com.nuvio.tv.core.network.ArcDns
 import com.nuvio.tv.core.network.DnsFallbackHook
 import com.nuvio.tv.core.network.DynamicHostFallback
 import com.nuvio.tv.core.tmdb.TmdbMetadataService
-import com.nuvio.tv.features.livetv.LiveTvRepository
 import com.nuvio.tv.features.livetv.LiveTvStorage
-import com.nuvio.tv.ui.navigation.CustomNavGraph
 import dagger.Lazy
 
 /**
@@ -35,11 +32,6 @@ object FastAppRuntimeHooks {
 
     fun onAfterSuperCreate(app: Application) {
         LiveTvStorage.init(app)
-        FastShellHooks.isLiveTvNavEnabledFlow = { LiveTvRepository.isNavigationEnabled }
-        FastShellHooks.onLiveTvDrawerClick = { LiveTvRepository.requestResetToNavigationDefault() }
-        FastShellHooks.registerCustomNavRoutes = { navController ->
-            CustomNavGraph.registerRoutes(this, navController)
-        }
         onFeatureAppCreate?.invoke(app)
     }
 

@@ -3,14 +3,12 @@ package com.nuvio.tv.ui.leanback.adapter
 import android.content.Context
 import android.os.SystemClock
 import android.view.ViewGroup
-import androidx.leanback.widget.BaseGridView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import com.rubensousa.dpadrecyclerview.DpadRecyclerView
 import coil3.SingletonImageLoader
 import com.nuvio.tv.core.image.HomeImageLoadingProfile
 import com.nuvio.tv.domain.model.isPlaceholder
-import com.nuvio.tv.ui.leanback.container.InteropHorizontalGridView
 import com.nuvio.tv.ui.leanback.core.HorizontalPrefetchProfileCache
 import com.nuvio.tv.ui.leanback.core.LeanbackArtworkLoader
 import com.nuvio.tv.ui.leanback.core.LeanbackExpandedTrailerHost
@@ -108,10 +106,7 @@ class LeanbackUniversalAdapter(
 
         val rv = attachedRecyclerView ?: return
         val targetKey = expandedItemKey
-        val grid = rv as? InteropHorizontalGridView
-        val allowAnimatedCollapse = animationsEnabled() &&
-            grid?.isHoldingHorizontalKey != true &&
-            (grid == null || grid.scrollState == RecyclerView.SCROLL_STATE_IDLE)
+        val allowAnimatedCollapse = animationsEnabled() && rv.scrollState == RecyclerView.SCROLL_STATE_IDLE
         for (i in 0 until rv.childCount) {
             val child = rv.getChildAt(i) ?: continue
             val vh = rv.getChildViewHolder(child) as? LeanbackPosterViewHolder ?: continue
@@ -167,12 +162,6 @@ class LeanbackUniversalAdapter(
 
     fun dispatchItemFocused(position: Int, item: LeanbackCardItem) {
         if (position !in items.indices) return
-        val gridView = attachedRecyclerView as? InteropHorizontalGridView
-        if (gridView?.isHoldingHorizontalKey == true) {
-            pendingFocusedPosition = position
-            pendingFocusedItem = item
-            return
-        }
         pendingFocusedPosition = RecyclerView.NO_POSITION
         pendingFocusedItem = null
         lastDispatchedFocusedPosition = position
@@ -206,9 +195,9 @@ class LeanbackUniversalAdapter(
                 return
             }
         }
-        val gridView = attachedRecyclerView as? InteropHorizontalGridView
-        val selectedPos = gridView?.selectedPosition ?: RecyclerView.NO_POSITION
-        if (selectedPos in items.indices && gridView?.hasFocus() == true && gridView.mayTakeFocus()) {
+        val dpadView = attachedRecyclerView as? DpadRecyclerView
+        val selectedPos = dpadView?.getSelectedPosition() ?: RecyclerView.NO_POSITION
+        if (selectedPos in items.indices && dpadView?.hasFocus() == true) {
             val selectedItem = items[selectedPos]
             if (selectedPos != lastDispatchedFocusedPosition || selectedItem.key != lastDispatchedFocusedKey) {
                 lastDispatchedFocusedPosition = selectedPos
@@ -421,7 +410,6 @@ class LeanbackUniversalAdapter(
         val hadFocus = rv.hasFocus()
         val prevSelectedPos = when (rv) {
             is DpadRecyclerView -> rv.getSelectedPosition().coerceAtLeast(0)
-            is BaseGridView -> rv.selectedPosition.coerceAtLeast(0)
             else -> 0
         }
 
@@ -482,15 +470,9 @@ class LeanbackUniversalAdapter(
             rv.post {
                 val focusedChild = rv.findFocus()
                 val cardStillHasFocus = focusedChild != null && focusedChild !== rv
-                val mayTake = when (rv) {
-                    is InteropHorizontalGridView -> rv.canReclaimFocus()
-                    else -> rv.hasFocus()
-                }
+                val mayTake = rv.hasFocus()
                 if (rv.isAttachedToWindow && !cardStillHasFocus && mayTake) {
-                    when (rv) {
-                        is DpadRecyclerView -> rv.setSelectedPosition(safePos)
-                        is BaseGridView -> rv.setSelectedPosition(safePos)
-                    }
+                    if (rv is DpadRecyclerView) rv.setSelectedPosition(safePos)
                     val vh = rv.findViewHolderForAdapterPosition(safePos)
                     if (vh != null) {
                         vh.itemView.requestFocus()
@@ -499,10 +481,7 @@ class LeanbackUniversalAdapter(
                         rv.post {
                             val deferredFocusedChild = rv.findFocus()
                             val deferredCardHasFocus = deferredFocusedChild != null && deferredFocusedChild !== rv
-                            val deferredMayTake = when (rv) {
-                                is InteropHorizontalGridView -> rv.canReclaimFocus()
-                                else -> rv.hasFocus()
-                            }
+                            val deferredMayTake = rv.hasFocus()
                             if (rv.isAttachedToWindow && !deferredCardHasFocus && deferredMayTake) {
                                 val deferredVh = rv.findViewHolderForAdapterPosition(safePos)
                                 deferredVh?.itemView?.requestFocus()
@@ -761,7 +740,6 @@ class LeanbackUniversalAdapter(
         val (firstVisible, lastVisible) = LeanbackArtworkLoader.resolveVisibleBounds(rv)
         val focusedPosition = when (rv) {
             is DpadRecyclerView -> rv.getSelectedPosition().takeIf { it in 0 until count }
-            is BaseGridView -> rv.selectedPosition.takeIf { it in 0 until count }
             else -> null
         } ?: if (firstVisible >= 0) firstVisible else 0
         prefetchRowIndices(
@@ -783,7 +761,7 @@ class LeanbackUniversalAdapter(
     ) {
         val count = items.size
         if (count <= 1) return
-        val isHoldingHorizontal = (attachedRecyclerView as? InteropHorizontalGridView)?.isHoldingHorizontalKey == true
+        val isHoldingHorizontal = false
         if (isHoldingHorizontal &&
             lastHorizontalPrefetchPosition != RecyclerView.NO_POSITION &&
             kotlin.math.abs(position - lastHorizontalPrefetchPosition) < HORIZONTAL_HOLD_PREFETCH_STRIDE

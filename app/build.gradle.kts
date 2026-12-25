@@ -1,7 +1,6 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.androidx.baselineprofile)
     alias(libs.plugins.hilt)
     alias(libs.plugins.ksp)
@@ -331,7 +330,6 @@ android {
         }
     }
     buildFeatures {
-        compose = true
         buildConfig = true
     }
 
@@ -395,13 +393,6 @@ afterEvaluate {
             keepRulesConfigurations.add("-keep class j\$.** { *; }")
         }
     }
-}
-
-composeCompiler {
-    // Enable Compose compiler metrics for performance analysis
-    metricsDestination = layout.buildDirectory.dir("compose_metrics")
-    reportsDestination = layout.buildDirectory.dir("compose_reports")
-    stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("compose_stability_config.conf"))
 }
 
 // Globally exclude stock media3 modules — replaced by local :nuvio-exoplayer-engine module
@@ -478,7 +469,6 @@ val downloadAudioSyncRuntime by tasks.registering {
 dependencies {
     implementation(files(sherpaOnnxAar).builtBy(downloadAudioSyncRuntime))
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
-    val composeBom = platform("androidx.compose:compose-bom:2026.05.01")
 
     // Source-retention nullness annotations (MonotonicNonNull / RequiresNonNull /
     // EnsuresNonNull) used by the vendored Matroska extractor in
@@ -497,22 +487,13 @@ dependencies {
     implementation(libs.androidx.fragment.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.androidx.constraintlayout)
-    implementation(composeBom)
-    implementation(libs.androidx.compose.ui)
-    implementation(libs.androidx.compose.ui.graphics)
-    implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.foundation:foundation")
-    implementation("androidx.compose.material:material-icons-extended")
-    implementation(libs.androidx.tv.material)
     implementation(libs.androidx.tvprovider)
     implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation("androidx.activity:activity-compose:1.11.0")
+    implementation(libs.androidx.activity.ktx)
 
     // Hilt
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
-    implementation(libs.hilt.navigation.compose)
 
     // Networking
     implementation(libs.retrofit)
@@ -529,20 +510,14 @@ dependencies {
     implementation(libs.coroutines.android)
 
     // Image Loading
-    implementation(libs.coil.compose)
+    implementation(libs.coil.core)
     implementation(libs.coil.gif)
     implementation(libs.coil.svg)
     implementation(libs.coil.network.okhttp)
     implementation(libs.coil.network.cache.control)
 
-    // Navigation
-    implementation(libs.navigation.compose)
-
     // DataStore
     implementation(libs.datastore.preferences)
-
-    // ViewModel
-    implementation(libs.lifecycle.viewmodel.compose)
 
     // Media3 — remaining stock modules from Maven (not forked)
     implementation(libs.media3.exoplayer.hls)
@@ -591,10 +566,6 @@ dependencies {
     // Local nextlib-mediainfo fork (static FFmpeg; no libav*.so in final AAR)
     implementation(files("libs/nextlib-mediainfo-local.aar"))
     implementation("io.github.abdallahmehiz:mpv-android-lib:0.2.2")
-    implementation("dev.chrisbanes.haze:haze-android:1.7.2") {
-        exclude(group = "org.jetbrains.compose.ui")
-        exclude(group = "org.jetbrains.compose.foundation")
-    }
 
     implementation(libs.gson)
 
@@ -611,9 +582,6 @@ dependencies {
         exclude(group = "com.github.AmaryllisVFX.newpipeextractor")
         exclude(group = "info.debatty", module = "java-string-similarity")
     }
-
-    // Markdown rendering
-    implementation(libs.markdown.renderer.m3)
 
     add("fullImplementation", libs.crypto.js)
     // QR code + local server for addon management
@@ -635,12 +603,9 @@ dependencies {
 
     // Performance profiling
     implementation("androidx.metrics:metrics-performance:1.0.0-rc01")  // JankStats
-    debugImplementation("androidx.compose.runtime:runtime-tracing")
 
     add("fullImplementation", "org.webjars.npm:crypto-js:4.2.0")
 
-    androidTestImplementation(platform(libs.androidx.compose.bom))
-    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.espresso.core)
@@ -651,8 +616,6 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
     testImplementation("io.mockk:mockk:1.13.12")
     testImplementation("com.squareup.okhttp3:mockwebserver:5.3.2")
-    debugImplementation("androidx.compose.ui:ui-tooling")
-    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
 
 extra["usenetSdkDirectory"] = android.sdkDirectory.absolutePath

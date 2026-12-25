@@ -1,13 +1,6 @@
 package com.nuvio.tv.core.player
 
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.geometry.Rect
+import android.graphics.RectF
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
@@ -20,7 +13,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-@Stable
 class BackgroundTrailerRequest(
     val videoUrl: String,
     val audioUrl: String?,
@@ -31,7 +23,7 @@ class BackgroundTrailerRequest(
     val autoCropLetterbox: Boolean = true,
     val seekRequestToken: Int = 0,
     val seekDeltaMs: Long = 0L,
-    val bounds: Rect? = null,
+    val bounds: RectF? = null,
     val overscanZoom: Float = 1f,
     val alpha: () -> Float = { 1f },
     val onEnded: () -> Unit = {},
@@ -81,9 +73,9 @@ data class BackgroundTrailerTransfer(
 
 @Singleton
 class BackgroundTrailerController @Inject constructor() {
-    private val requests = mutableStateMapOf<String, BackgroundTrailerRequest>()
-    private val owners = mutableStateListOf<String>()
-    private var renderedUrl by mutableStateOf<String?>(null)
+    private val requests = LinkedHashMap<String, BackgroundTrailerRequest>()
+    private val owners = ArrayList<String>()
+    @Volatile private var renderedUrl: String? = null
     private val _activeRequestFlow = MutableStateFlow<BackgroundTrailerRequest?>(null)
     val activeRequestFlow: StateFlow<BackgroundTrailerRequest?> = _activeRequestFlow.asStateFlow()
     private val _renderedUrlFlow = MutableStateFlow<String?>(null)
@@ -207,5 +199,3 @@ class BackgroundTrailerController @Inject constructor() {
         const val TRANSFER_TIMEOUT_MS = 5_000L
     }
 }
-
-val LocalBackgroundTrailerController = staticCompositionLocalOf<BackgroundTrailerController?> { null }

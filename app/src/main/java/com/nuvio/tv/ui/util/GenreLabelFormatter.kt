@@ -1,15 +1,7 @@
 package com.nuvio.tv.ui.util
 
 import android.content.Context
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
 import com.nuvio.tv.R
-
-@Composable
-fun localizedGenreLabel(genre: String): String {
-    val context = LocalContext.current
-    return localizedGenreLabel(context, genre)
-}
 
 fun localizedGenreLabel(context: Context, genre: String): String {
     // Normalize Trakt-style slugs (science-fiction → science fiction) without inventing

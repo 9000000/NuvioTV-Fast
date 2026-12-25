@@ -1,12 +1,10 @@
 package com.nuvio.tv.ui.screens.player
 
-import androidx.compose.runtime.Immutable
 import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.MDBListRatings
 import com.nuvio.tv.domain.model.MetaPreview
 import kotlin.math.ceil
 
-@Immutable
 data class PostPlayRecommendation(
     val id: String,
     val contentType: String,
@@ -36,7 +34,6 @@ data class PostPlayRecommendation(
         get() = !trailerVideoUrl.isNullOrBlank()
 }
 
-@Immutable
 data class PostPlayRecommendationUiState(
     val recommendation: PostPlayRecommendation? = null,
     val recommendationIndex: Int = 0,

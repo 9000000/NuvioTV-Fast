@@ -1,6 +1,5 @@
 package com.nuvio.tv.ui.screens.calendar
 
-import androidx.compose.runtime.Immutable
 import com.nuvio.tv.core.util.parseEpisodeReleaseInstant
 import com.nuvio.tv.core.util.parseEpisodeReleaseLocalDate
 import com.nuvio.tv.domain.model.CalendarEpisode
@@ -21,13 +20,11 @@ internal const val CALENDAR_GRID_CELLS = 42
 internal const val CALENDAR_CELL_ARTWORK = 3
 private const val ISO_DATE_LENGTH = 10
 
-@Immutable
 data class CalendarDay(
     val date: LocalDate,
     val items: List<ContinueWatchingItem.NextUp>
 )
 
-@Immutable
 data class CalendarMonthCell(
     val date: LocalDate,
     val inMonth: Boolean,

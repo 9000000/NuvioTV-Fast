@@ -1,18 +1,10 @@
 package com.nuvio.tv.ui.screens.player.autosync
 
 import android.content.Context
-import androidx.compose.runtime.State
-import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/**
- * AutoSync-owned preferences.
- *
- * Kept outside PlayerSettingsDataStore on purpose: upstream NuvioTV settings architecture does not
- * need new fields, migrations, or constructor wiring just for this fork feature.
- */
 internal object AutoSyncPreferences {
     private const val PREFS_NAME = "nuvio_tv_autosync"
     private const val KEY_ENABLED = "automatic_subtitle_sync_enabled"
@@ -26,11 +18,6 @@ internal object AutoSyncPreferences {
     private val _enabled = MutableStateFlow(true)
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
 
-    /** [enabled] as Compose state, so the settings list can show the dependent rows only when on. */
-    private val _enabledState = mutableStateOf(true)
-    val enabledState: State<Boolean> get() = _enabledState
-
-    /** Keep the original timing when the needed correction is at most this; 0 disables it. */
     val syncToleranceOptionsMs = listOf(0, 100, 200, 300, 400, 500)
     private const val DEFAULT_SYNC_TOLERANCE_MS = 300
     private val _syncToleranceMs = MutableStateFlow(DEFAULT_SYNC_TOLERANCE_MS)
@@ -42,7 +29,6 @@ internal object AutoSyncPreferences {
             if (initialized) return
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             _enabled.value = prefs.getBoolean(KEY_ENABLED, true)
-            _enabledState.value = _enabled.value
             _syncToleranceMs.value = prefs.getInt(KEY_SYNC_TOLERANCE_MS, DEFAULT_SYNC_TOLERANCE_MS)
                 .takeIf { it in syncToleranceOptionsMs } ?: DEFAULT_SYNC_TOLERANCE_MS
             initialized = true
@@ -58,7 +44,6 @@ internal object AutoSyncPreferences {
         ensureLoaded(context)
         if (_enabled.value == enabled) return
         _enabled.value = enabled
-        _enabledState.value = enabled
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
@@ -80,10 +65,7 @@ internal object AutoSyncPreferences {
     fun claimStartupRun(sessionKey: Int, playbackKey: String): Boolean {
         synchronized(lock) {
             if (!_enabled.value) return false
-            if (
-                lastStartupSessionKey == sessionKey &&
-                lastStartupPlaybackKey == playbackKey
-            ) {
+            if (lastStartupSessionKey == sessionKey && lastStartupPlaybackKey == playbackKey) {
                 return false
             }
             lastStartupSessionKey = sessionKey

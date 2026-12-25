@@ -196,12 +196,7 @@ androidComponents {
     }
 }
 
-composeCompiler {
-    stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("compose_stability_config_custom.conf"))
-}
-
 dependencies {
-    implementation(libs.androidx.leanback)
     implementation(libs.okhttp.dnsoverhttps)
     implementation(libs.coil.core)
 }

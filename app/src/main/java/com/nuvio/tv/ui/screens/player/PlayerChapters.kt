@@ -1,9 +1,7 @@
 package com.nuvio.tv.ui.screens.player
 
-import androidx.compose.runtime.Immutable
 
 /** A chapter of the playing file, as its container lists it. */
-@Immutable
 data class PlayerChapter(
     val startMs: Long,
     val title: String?

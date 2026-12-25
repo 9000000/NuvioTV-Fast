@@ -1,20 +1,16 @@
 package com.nuvio.tv.ui.leanback.core
 
 import android.content.Context
+import android.graphics.RectF
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.remember
-import androidx.compose.ui.geometry.Rect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -26,7 +22,6 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.nuvio.tv.R
-import com.nuvio.tv.core.player.LocalTrailerPlayerPool
 import com.nuvio.tv.core.player.TrailerPlayerPool
 import com.nuvio.tv.data.trailer.YoutubeChunkedDataSourceFactory
 
@@ -290,7 +285,7 @@ class LeanbackExpandedTrailerHost(
         val top = locationBuffer[1].toFloat()
         trailerPlayerPool.onOwnerBounds(
             ownerToken,
-            Rect(left, top, left + view.width, top + view.height)
+            RectF(left, top, left + view.width, top + view.height)
         )
     }
 
@@ -313,19 +308,4 @@ class LeanbackExpandedTrailerHost(
     companion object {
         private const val TAG = "LeanbackExpandedTrailer"
     }
-}
-
-@Composable
-fun rememberLeanbackExpandedTrailerHost(): LeanbackExpandedTrailerHost? {
-    val pool = LocalTrailerPlayerPool.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val host = remember(pool, lifecycleOwner) {
-        pool?.let { LeanbackExpandedTrailerHost(it, lifecycleOwner) }
-    }
-    DisposableEffect(host) {
-        onDispose {
-            host?.detach()
-        }
-    }
-    return host
 }

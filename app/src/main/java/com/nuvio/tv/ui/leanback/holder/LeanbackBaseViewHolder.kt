@@ -14,8 +14,6 @@ import androidx.recyclerview.widget.RecyclerView
 import coil3.BitmapImage
 import coil3.Image
 import com.nuvio.tv.ui.leanback.adapter.LeanbackUniversalAdapter
-import com.nuvio.tv.ui.leanback.container.InteropHorizontalGridView
-import com.nuvio.tv.ui.leanback.container.InteropVerticalGridView
 import com.nuvio.tv.ui.leanback.core.LeanbackColorEngine
 import com.nuvio.tv.ui.leanback.core.LeanbackFocusBorderDrawable
 import com.nuvio.tv.ui.leanback.core.PlayStoreGlowView
@@ -129,10 +127,6 @@ abstract class LeanbackBaseViewHolder(
             }
             return
         }
-        val isHoldingHorizontal = (adapter.attachedRecyclerView as? InteropHorizontalGridView)?.isHoldingHorizontalKey == true
-        if (isHoldingHorizontal) {
-            return
-        }
         val bmp = (result as? BitmapImage)?.bitmap
         if (bmp != null && !bmp.isRecycled) {
             LeanbackColorEngine.extractDominantColorAsync(colorCacheKey, bmp) { extracted ->
@@ -150,9 +144,6 @@ abstract class LeanbackBaseViewHolder(
 
     // Defer software layer glow during rapid navigation
     val deferredGlowRunnable = Runnable {
-        val isFastScrollingHorizontal = (adapter.attachedRecyclerView as? InteropHorizontalGridView)?.isHoldingHorizontalKey == true
-        val isFastScrollingVertical = (adapter.attachedRecyclerView as? InteropVerticalGridView)?.isHoldingVerticalKey == true
-        if (isFastScrollingHorizontal || isFastScrollingVertical) return@Runnable
         val style = adapter.themeStyle
         if (root.hasFocus() && adapter.animationsEnabled() && !style.hideFocusBorder && !style.isPrismBorder) {
             glowView.glowColor = style.resolveGlowColor(currentDominantColor)
@@ -269,15 +260,8 @@ abstract class LeanbackBaseViewHolder(
                 } else {
                     wasFocusedForPrism = false
                     if (anim) {
-                        val isFastScrollingHorizontal = (adapter.attachedRecyclerView as? InteropHorizontalGridView)?.isHoldingHorizontalKey == true
-                        val isFastScrollingVertical = (adapter.attachedRecyclerView as? InteropVerticalGridView)?.isHoldingVerticalKey == true
-                        if (isFastScrollingHorizontal || isFastScrollingVertical) {
-                            glowView.visibility = View.GONE
-                            root.postDelayed(deferredGlowRunnable, 120L)
-                        } else {
-                            glowView.glowColor = style.resolveGlowColor(currentDominantColor)
-                            glowView.visibility = View.VISIBLE
-                        }
+                        glowView.glowColor = style.resolveGlowColor(currentDominantColor)
+                        glowView.visibility = View.VISIBLE
                     } else {
                         glowView.visibility = View.GONE
                     }

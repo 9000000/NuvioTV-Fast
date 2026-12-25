@@ -4,7 +4,7 @@ import androidx.annotation.DrawableRes
 import com.nuvio.tv.R
 
 /**
- * Curated native vector drawable registry replacing `androidx.compose.material:material-icons-extended`.
+ * Curated native vector drawable registry replacing legacy Material icon packs.
  */
 object TvIcons {
     @DrawableRes val Home: Int = R.drawable.ic_nav_home

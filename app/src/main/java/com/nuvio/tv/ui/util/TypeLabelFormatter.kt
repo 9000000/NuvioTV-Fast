@@ -1,8 +1,6 @@
 package com.nuvio.tv.ui.util
 
 import android.content.Context
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
 import com.nuvio.tv.R
 
 fun formatAddonTypeLabel(value: String): String {
@@ -18,10 +16,4 @@ fun localizedContentType(context: Context, contentType: String?): String = when 
     "series" -> context.getString(R.string.type_series)
     "tv" -> "TV"
     else -> contentType?.let { formatAddonTypeLabel(it) } ?: ""
-}
-
-@Composable
-fun localizedContentType(contentType: String?): String {
-    val context = LocalContext.current
-    return localizedContentType(context, contentType)
 }

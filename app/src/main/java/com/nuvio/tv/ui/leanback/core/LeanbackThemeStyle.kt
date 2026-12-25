@@ -17,21 +17,11 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.view.animation.LinearInterpolator
 import kotlin.random.Random
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.remember
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.ColorUtils
 import com.nuvio.tv.R
 import com.nuvio.tv.domain.model.AppFont
 import com.nuvio.tv.domain.model.PosterBorderStyle
-import com.nuvio.tv.ui.theme.LocalAppFont
-import com.nuvio.tv.ui.theme.LocalPosterBorderStyle
-import com.nuvio.tv.ui.theme.LocalPosterFocusRingStyle
-import com.nuvio.tv.ui.theme.NuvioTheme
 import java.util.concurrent.ConcurrentHashMap
 
 private val leanbackTypefaceCache = ConcurrentHashMap<AppFont, Typeface>()
@@ -49,11 +39,8 @@ internal fun resolveLeanbackTypeface(context: Context, appFont: AppFont): Typefa
 }
 
 /**
- * Theme bridge passed from Jetpack Compose [NuvioTheme] into native Android Leanback
- * ViewHolders and floating focus rings so colors, focus borders, rainbow gradients,
- * and typography stay aligned with the active theme and user preferences.
+ * Native theme token struct passed into Android ViewHolders and floating focus rings.
  */
-@Immutable
 data class LeanbackThemeStyle(
     val placeholderColor: Int = AndroidColor.parseColor("#1A1A1A"),
     val avatarPlaceholderColor: Int = AndroidColor.parseColor("#222226"),
@@ -506,63 +493,4 @@ class LeanbackFocusBorderDrawable(
 
     @Deprecated("Deprecated in Java")
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
-}
-
-@Composable
-fun rememberLeanbackThemeStyle(borderWidthDp: Float = 2.5f): LeanbackThemeStyle {
-    val context = LocalContext.current
-    val colors = NuvioTheme.colors
-    val appFont = LocalAppFont.current
-    val posterBorderStyle = LocalPosterBorderStyle.current
-    val posterFocusRingStyle = LocalPosterFocusRingStyle.current
-    val solidFocusColor = posterFocusRingStyle.solidColor
-    val hideFocusBorder = posterBorderStyle == PosterBorderStyle.NONE ||
-        solidFocusColor == Color.Transparent ||
-        solidFocusColor.alpha == 0f
-    val focusRingArgb = if (hideFocusBorder) AndroidColor.TRANSPARENT else solidFocusColor.toArgb()
-    val gradientArgbList = remember(posterFocusRingStyle, hideFocusBorder) {
-        if (hideFocusBorder) {
-            emptyList()
-        } else {
-            posterFocusRingStyle.gradientColors.map { it.toArgb() }
-        }
-    }
-    val typeface = remember(context, appFont) {
-        resolveLeanbackTypeface(context, appFont)
-    }
-    val placeholderArgb = colors.BackgroundCard.toArgb()
-    val avatarPlaceholderArgb = colors.BackgroundElevated.toArgb()
-    val titleArgb = colors.TextPrimary.toArgb()
-    val subtitleArgb = colors.TextSecondary.toArgb()
-    val accentArgb = colors.Secondary.toArgb()
-
-    return remember(
-        placeholderArgb,
-        avatarPlaceholderArgb,
-        titleArgb,
-        subtitleArgb,
-        accentArgb,
-        focusRingArgb,
-        gradientArgbList,
-        posterBorderStyle,
-        hideFocusBorder,
-        borderWidthDp,
-        appFont,
-        typeface
-    ) {
-        LeanbackThemeStyle(
-            placeholderColor = placeholderArgb,
-            avatarPlaceholderColor = avatarPlaceholderArgb,
-            titleColor = titleArgb,
-            subtitleColor = subtitleArgb,
-            accentColor = accentArgb,
-            focusRingColor = focusRingArgb,
-            focusGradientColors = gradientArgbList,
-            posterBorderStyle = posterBorderStyle,
-            hideFocusBorder = hideFocusBorder,
-            borderWidthDp = borderWidthDp,
-            appFont = appFont,
-            typeface = typeface
-        )
-    }
 }

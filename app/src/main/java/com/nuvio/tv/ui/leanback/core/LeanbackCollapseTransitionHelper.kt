@@ -11,7 +11,7 @@ import kotlin.math.roundToInt
 
 /**
  * Coordinates a zero-jank FLIP transition when navigating away from an expanded 16:9 poster
- * inside a Leanback [RecyclerView] / [androidx.leanback.widget.HorizontalGridView].
+ * inside a native [RecyclerView] / [com.rubensousa.dpadrecyclerview.DpadRecyclerView].
  *
  * Running a per-frame `requestLayout()` width tween concurrently with Leanback's
  * `setSelectedPositionSmooth()` causes `GridLayoutManager.onLayoutChildren()` to fight or cancel

@@ -1,6 +1,5 @@
 package com.nuvio.tv.ui.screens.search
 
-import androidx.compose.runtime.Immutable
 import com.nuvio.tv.domain.model.Addon
 import com.nuvio.tv.domain.model.CatalogRow
 import com.nuvio.tv.domain.model.DiscoverLocation
@@ -20,7 +19,6 @@ internal fun shouldShowDiscoverInSearch(
         query.trim().length < MIN_SEARCH_QUERY_LENGTH &&
         submittedQuery.isBlank()
 
-@Immutable
 data class SearchUiState(
     val query: String = "",
     val submittedQuery: String = "",
@@ -50,7 +48,6 @@ data class SearchUiState(
     val suggestions: List<String> = emptyList()
 )
 
-@Immutable
 data class DiscoverCatalog(
     val key: String,
     val addonId: String,

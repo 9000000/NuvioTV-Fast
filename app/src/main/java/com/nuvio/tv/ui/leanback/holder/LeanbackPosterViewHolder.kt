@@ -22,7 +22,6 @@ import android.widget.TextView
 import coil3.request.Disposable
 import com.nuvio.tv.domain.model.isPlaceholder
 import com.nuvio.tv.ui.leanback.adapter.LeanbackUniversalAdapter
-import com.nuvio.tv.ui.leanback.container.InteropHorizontalGridView
 import com.nuvio.tv.ui.leanback.core.LeanbackArtworkLoader
 import com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec
 import com.nuvio.tv.ui.leanback.core.LeanbackColorEngine
@@ -127,14 +126,12 @@ class LeanbackPosterViewHolder(
     }
 
     override fun updateFocusVisual(hasFocus: Boolean) {
-        val gridView = adapter.attachedRecyclerView as? InteropHorizontalGridView
-        val isHoldingHorizontal = gridView?.isHoldingHorizontalKey == true
+        val rv = adapter.attachedRecyclerView
+        val isHoldingHorizontal = false
         if (!hasFocus && isBackdropExpanded) {
             val shouldAnimateCollapse = adapter.animationsEnabled() &&
-                gridView?.isAttachedToWindow == true &&
-                gridView.mayTakeFocus() &&
-                !isHoldingHorizontal &&
-                gridView.scrollState == androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE
+                rv?.isAttachedToWindow == true &&
+                rv.scrollState == androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE
             if (shouldAnimateCollapse) {
                 collapseToBaseWidth(animated = true)
             } else {
@@ -674,7 +671,6 @@ class LeanbackPosterViewHolder(
         widthAnimator = null
         animatingTargetWidthPx = -1
         val startW = currentEffectiveCardWidthPx().takeIf { it > 0 } ?: targetWidthPx
-        val gridView = adapter.attachedRecyclerView as? InteropHorizontalGridView
 
         if (!animated || !adapter.animationsEnabled() || startW == targetWidthPx || !root.isAttachedToWindow) {
             applyWidthPx(targetWidthPx, heightPx)
@@ -683,11 +679,6 @@ class LeanbackPosterViewHolder(
                 if (expanded) {
                     if (targetWidthPx > startW) {
                         triggerPrismExpandSpin()
-                    }
-                    cardContainer.post {
-                        if (root.hasFocus() && isBackdropExpanded) {
-                            gridView?.ensureExpandedCardVisible(cardContainer)
-                        }
                     }
                 }
             }
@@ -729,7 +720,6 @@ class LeanbackPosterViewHolder(
                         super@LeanbackPosterViewHolder.updateFocusVisual(true)
                         if (isBackdropExpanded) {
                             triggerPrismExpandSpin()
-                            gridView?.ensureExpandedCardVisible(cardContainer)
                         }
                     }
                 }

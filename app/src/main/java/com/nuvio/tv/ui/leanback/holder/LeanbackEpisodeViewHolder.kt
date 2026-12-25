@@ -313,7 +313,7 @@ class LeanbackEpisodeViewHolder(
     }
 
     override fun updateFocusVisual(hasFocus: Boolean) {
-        val isHoldingHorizontal = (adapter.attachedRecyclerView as? com.nuvio.tv.ui.leanback.container.InteropHorizontalGridView)?.isHoldingHorizontalKey == true
+        val isHoldingHorizontal = false
         val item = currentItem
         if (hasFocus && !isHoldingHorizontal && item != null) {
             val loadableUrl = item.imageUrl?.takeIf { it.isNotBlank() && !it.trim().isPlaceholder() }
