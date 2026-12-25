@@ -7,6 +7,8 @@ import android.util.AttributeSet
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.Interpolator
 import android.view.animation.LinearInterpolator
 import androidx.leanback.widget.BaseGridView
 import androidx.leanback.widget.OnChildViewHolderSelectedListener
@@ -15,9 +17,9 @@ import androidx.recyclerview.widget.RecyclerView
 import com.nuvio.tv.core.image.HomePosterScroll
 import com.nuvio.tv.ui.leanback.core.LeanbackArtworkLoader
 
-private const val CLASSIC_VERTICAL_REPEAT_INTERVAL_MS = 115L
-private const val CLASSIC_VERTICAL_HOLD_SCROLL_DURATION_MS = 140
+private const val CLASSIC_VERTICAL_EXTRA_LAYOUT_SPACE_DP = 360f
 private const val CLASSIC_VERTICAL_HOLD_IDLE_TIMEOUT_MS = 380L
+private val CLASSIC_VERTICAL_STEP_INTERPOLATOR = DecelerateInterpolator(1.35f)
 private val CLASSIC_VERTICAL_HOLD_INTERPOLATOR = LinearInterpolator()
 
 /**
@@ -52,8 +54,12 @@ class ClassicHomeVerticalGridView @JvmOverloads constructor(
         private set
 
     private var lastVerticalRepeatAtMs: Long = 0L
+    private var holdCurrentRowIndex: Int = RecyclerView.NO_POSITION
     private var pendingFocusRowIndex: Int = RecyclerView.NO_POSITION
     private var pendingFocusCardIndex: Int = -1
+    private var lastPublishedFirstIdx: Int = Int.MIN_VALUE
+    private var lastPublishedLastIdx: Int = Int.MIN_VALUE
+    private var lastPublishedFirstOffsetPx: Int = Int.MIN_VALUE
     private var clearFocusDepth: Int = 0
 
     private val holdIdleTimeoutRunnable = Runnable {
@@ -77,7 +83,30 @@ class ClassicHomeVerticalGridView @JvmOverloads constructor(
         descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         itemAnimator = null
         layoutManager?.isItemPrefetchEnabled = true
-        setItemViewCacheSize(3)
+        setItemViewCacheSize(4)
+        setExtraLayoutSpace(
+            (CLASSIC_VERTICAL_EXTRA_LAYOUT_SPACE_DP * resources.displayMetrics.density)
+                .toInt()
+                .coerceAtLeast(1)
+        )
+        setSmoothScrollSpeedFactor(VERTICAL_SMOOTH_SCROLL_SPEED_FACTOR)
+        setSmoothScrollByBehavior(object : SmoothScrollByBehavior {
+            override fun configSmoothScrollByDuration(dx: Int, dy: Int): Int {
+                return if (dy != 0 && dx == 0) {
+                    resolveVerticalSmoothScrollDurationMs(isHolding = isHoldingVerticalKey, dy = dy)
+                } else {
+                    RecyclerView.UNDEFINED_DURATION
+                }
+            }
+
+            override fun configSmoothScrollByInterpolator(dx: Int, dy: Int): Interpolator? {
+                return if (dy != 0 && dx == 0) {
+                    if (isHoldingVerticalKey) CLASSIC_VERTICAL_HOLD_INTERPOLATOR else CLASSIC_VERTICAL_STEP_INTERPOLATOR
+                } else {
+                    null
+                }
+            }
+        })
 
         addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
@@ -126,36 +155,58 @@ class ClassicHomeVerticalGridView @JvmOverloads constructor(
         })
     }
 
-    internal fun publishVisibleRange() {
+    internal fun publishVisibleRange(force: Boolean = false) {
         val count = childCount
         if (count == 0) return
+        val viewHeight = height
+        val topBound = paddingTop
         var firstIdx = Int.MAX_VALUE
         var lastIdx = Int.MIN_VALUE
         var firstOffsetPx = 0
         val visible = ArrayList<Int>(count)
         for (i in 0 until count) {
             val child = getChildAt(i) ?: continue
+            // Exclude rows kept attached solely inside extraLayoutSpace above/below the viewport
+            // so Classic Hero backdrop fade and visible range remain exact.
+            if (viewHeight > 0 && (child.bottom <= topBound || child.top >= viewHeight)) {
+                continue
+            }
             val pos = getChildAdapterPosition(child)
             if (pos != RecyclerView.NO_POSITION) {
                 visible.add(pos)
                 if (pos < firstIdx) {
                     firstIdx = pos
-                    firstOffsetPx = (paddingTop - child.top).coerceAtLeast(0)
+                    firstOffsetPx = (topBound - child.top).coerceAtLeast(0)
                 }
                 if (pos > lastIdx) {
                     lastIdx = pos
                 }
             }
         }
-        if (firstIdx != Int.MAX_VALUE && lastIdx != Int.MIN_VALUE) {
-            visible.sort()
-            onVisibleRangeChanged?.invoke(firstIdx, lastIdx, firstOffsetPx, visible)
+        if (firstIdx == Int.MAX_VALUE || lastIdx == Int.MIN_VALUE) return
+        if (!force &&
+            firstIdx == lastPublishedFirstIdx &&
+            lastIdx == lastPublishedLastIdx &&
+            firstOffsetPx == lastPublishedFirstOffsetPx
+        ) {
+            return
         }
+        lastPublishedFirstIdx = firstIdx
+        lastPublishedLastIdx = lastIdx
+        lastPublishedFirstOffsetPx = firstOffsetPx
+        visible.sort()
+        onVisibleRangeChanged?.invoke(firstIdx, lastIdx, firstOffsetPx, visible)
     }
 
     override fun smoothScrollBy(dx: Int, dy: Int) {
-        if (isHoldingVerticalKey && dy != 0 && dx == 0) {
-            super.smoothScrollBy(dx, dy, CLASSIC_VERTICAL_HOLD_INTERPOLATOR, CLASSIC_VERTICAL_HOLD_SCROLL_DURATION_MS)
+        if (dy != 0 && dx == 0) {
+            val duration = resolveVerticalSmoothScrollDurationMs(isHolding = isHoldingVerticalKey, dy = dy)
+            val interpolator = if (isHoldingVerticalKey) {
+                CLASSIC_VERTICAL_HOLD_INTERPOLATOR
+            } else {
+                CLASSIC_VERTICAL_STEP_INTERPOLATOR
+            }
+            super.smoothScrollBy(dx, dy, interpolator, duration)
         } else {
             super.smoothScrollBy(dx, dy)
         }
@@ -286,6 +337,7 @@ class ClassicHomeVerticalGridView @JvmOverloads constructor(
         if (isHoldingVerticalKey) {
             endVerticalHoldScroll()
         }
+        holdCurrentRowIndex = RecyclerView.NO_POSITION
         val adapterRef = rowsAdapter ?: return false
         val rows = adapterRef.currentRows()
         if (rows.isEmpty()) return false
@@ -341,15 +393,19 @@ class ClassicHomeVerticalGridView @JvmOverloads constructor(
         if (rows.isEmpty()) return false
 
         val now = SystemClock.uptimeMillis()
-        if (isHoldingVerticalKey && now - lastVerticalRepeatAtMs < CLASSIC_VERTICAL_REPEAT_INTERVAL_MS) {
+        if (isHoldingVerticalKey && now - lastVerticalRepeatAtMs < VERTICAL_REPEAT_INTERVAL_MS) {
             armHoldIdleTimeout()
             return true
         }
         lastVerticalRepeatAtMs = now
 
-        val currentIdx = activeRowKeyProvider()?.let { adapterRef.indexOfRowKey(it) }
-            ?.takeIf { it in rows.indices }
-            ?: selectedPosition.coerceIn(0, rows.lastIndex)
+        val currentIdx = if (isHoldingVerticalKey && holdCurrentRowIndex in rows.indices) {
+            holdCurrentRowIndex
+        } else {
+            activeRowKeyProvider()?.let { adapterRef.indexOfRowKey(it) }
+                ?.takeIf { it in rows.indices }
+                ?: selectedPosition.coerceIn(0, rows.lastIndex)
+        }
         val targetIdx = findNextClassicRowIndex(rows, currentIdx, direction)
         if (targetIdx !in rows.indices) {
             if (isHoldingVerticalKey) endVerticalHoldScroll()
@@ -375,7 +431,8 @@ class ClassicHomeVerticalGridView @JvmOverloads constructor(
             is ClassicHomeListRow.HeroRow -> -1
             is ClassicHomeListRow.NativeCardsRow -> adapterRef.savedCardIndexFor(targetRow.key, targetRow.items.size)
         }
-        onActiveRowSelected?.invoke(targetRow.key, targetIdx)
+        // Defer Compose activeRow updates until hold release to keep 60fps during rapid vertical hold.
+        holdCurrentRowIndex = targetIdx
         pendingFocusRowIndex = targetIdx
         pendingFocusCardIndex = cardIdx
 
@@ -391,6 +448,8 @@ class ClassicHomeVerticalGridView @JvmOverloads constructor(
     fun endVerticalHoldScroll() {
         removeCallbacks(holdIdleTimeoutRunnable)
         val wasHolding = isHoldingVerticalKey
+        val holdLandedIdx = holdCurrentRowIndex
+        holdCurrentRowIndex = RecyclerView.NO_POSITION
         isHoldingVerticalKey = false
         LeanbackArtworkLoader.isHoldScrolling = false
         if (wasHolding) {
@@ -405,6 +464,7 @@ class ClassicHomeVerticalGridView @JvmOverloads constructor(
         if (rows.isEmpty()) return
 
         val landedIdx = when {
+            holdLandedIdx in rows.indices -> holdLandedIdx
             pendingFocusRowIndex in rows.indices -> pendingFocusRowIndex
             selectedPosition in rows.indices -> selectedPosition
             else -> 0
@@ -417,6 +477,7 @@ class ClassicHomeVerticalGridView @JvmOverloads constructor(
         pendingFocusRowIndex = landedIdx
         pendingFocusCardIndex = cardIdx
         onActiveRowSelected?.invoke(landedRow.key, landedIdx)
+        publishVisibleRange(force = true)
         adapterRef.refreshAllVisibleRowImages()
         focusRowHolder(landedIdx, cardIdx)
     }

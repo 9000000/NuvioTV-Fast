@@ -7,6 +7,8 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.Interpolator
 import android.view.animation.LinearInterpolator
 import androidx.leanback.widget.HorizontalGridView
 import androidx.leanback.widget.OnChildViewHolderSelectedListener
@@ -16,10 +18,21 @@ import com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec
 import com.nuvio.tv.ui.leanback.core.LeanbackCollapseTransitionHelper
 
 internal const val MAX_HORIZONTAL_LOOKAHEAD = 2
-private const val HORIZONTAL_REPEAT_INTERVAL_MS = 115L
-private const val HORIZONTAL_HOLD_SCROLL_DURATION_MS = 140
+internal const val HORIZONTAL_REPEAT_INTERVAL_MS = 115L
+internal const val HORIZONTAL_STEP_SCROLL_DURATION_MS = 155
+internal const val HORIZONTAL_HOLD_SCROLL_DURATION_MS = 140
+private const val HORIZONTAL_SMOOTH_SCROLL_SPEED_FACTOR = 1.5f
 private const val ACTIVE_HORIZONTAL_MOVE_WINDOW_MS = 260L
+private val HORIZONTAL_STEP_INTERPOLATOR = DecelerateInterpolator(1.35f)
 private val HORIZONTAL_HOLD_LINEAR_INTERPOLATOR = LinearInterpolator()
+
+internal fun resolveHorizontalSmoothScrollDurationMs(
+    isHolding: Boolean,
+    dx: Int
+): Int {
+    if (dx == 0) return 0
+    return if (isHolding) HORIZONTAL_HOLD_SCROLL_DURATION_MS else HORIZONTAL_STEP_SCROLL_DURATION_MS
+}
 
 internal fun computeNextHorizontalTargetPosition(
     anchorPos: Int,
@@ -72,6 +85,7 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
     internal var configuredSpacingPx: Int = Int.MIN_VALUE
     internal var configuredStartPaddingPx: Int = Int.MIN_VALUE
     internal var configuredVerticalPaddingPx: Int = Int.MIN_VALUE
+    internal var configuredExtraLayoutSpacePx: Int = Int.MIN_VALUE
     internal var configuredAnimationsEnabled: Boolean? = null
     internal var configuredBackdropExpandEnabled: Boolean? = null
 
@@ -592,6 +606,24 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
         itemAnimator = null
         layoutManager?.isItemPrefetchEnabled = true
         setHasFixedSize(true)
+        setSmoothScrollSpeedFactor(HORIZONTAL_SMOOTH_SCROLL_SPEED_FACTOR)
+        setSmoothScrollByBehavior(object : SmoothScrollByBehavior {
+            override fun configSmoothScrollByDuration(dx: Int, dy: Int): Int {
+                return if (dx != 0 && dy == 0) {
+                    resolveHorizontalSmoothScrollDurationMs(isHolding = isHoldingHorizontalKey, dx = dx)
+                } else {
+                    RecyclerView.UNDEFINED_DURATION
+                }
+            }
+
+            override fun configSmoothScrollByInterpolator(dx: Int, dy: Int): Interpolator? {
+                return if (dx != 0 && dy == 0) {
+                    if (isHoldingHorizontalKey) HORIZONTAL_HOLD_LINEAR_INTERPOLATOR else HORIZONTAL_STEP_INTERPOLATOR
+                } else {
+                    null
+                }
+            }
+        })
 
         addOnChildAttachStateChangeListener(object : OnChildAttachStateChangeListener {
             override fun onChildViewAttachedToWindow(view: View) {}
@@ -937,8 +969,14 @@ class ModernInteropHorizontalGridView(context: Context) : HorizontalGridView(con
     }
 
     override fun smoothScrollBy(dx: Int, dy: Int) {
-        if (isHoldingHorizontalKey && dx != 0 && dy == 0) {
-            super.smoothScrollBy(dx, dy, HORIZONTAL_HOLD_LINEAR_INTERPOLATOR, HORIZONTAL_HOLD_SCROLL_DURATION_MS)
+        if (dx != 0 && dy == 0) {
+            val duration = resolveHorizontalSmoothScrollDurationMs(isHolding = isHoldingHorizontalKey, dx = dx)
+            val interpolator = if (isHoldingHorizontalKey) {
+                HORIZONTAL_HOLD_LINEAR_INTERPOLATOR
+            } else {
+                HORIZONTAL_STEP_INTERPOLATOR
+            }
+            super.smoothScrollBy(dx, dy, interpolator, duration)
         } else {
             super.smoothScrollBy(dx, dy)
         }

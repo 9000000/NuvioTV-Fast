@@ -190,6 +190,35 @@ internal class ClassicHomeRowsAdapter(
         }
     }
 
+    /**
+     * Pre-warms at most ONE ViewHolder per call into [sharedCardPool] / [rowPool] during idle
+     * post-startup frames so holding D-pad in any direction immediately reuses warm holders.
+     */
+    fun prewarmNextPoolItem(
+        parent: RecyclerView,
+        rowPool: RecyclerView.RecycledViewPool,
+        targetRows: Int,
+        targetCards: Int,
+        cardViewType: Int
+    ): Boolean {
+        if (!parent.isAttachedToWindow) return false
+        val currentCards = sharedCardPool.getRecycledViewCount(cardViewType)
+        if (currentCards < targetCards) {
+            val seedHolder = attachedRowHolders.firstOrNull() ?: return false
+            val cardHolder = seedHolder.rowAdapter.createViewHolder(seedHolder.gridView, cardViewType)
+            sharedCardPool.putRecycledView(cardHolder)
+            return currentCards + 1 < targetCards ||
+                rowPool.getRecycledViewCount(LeanbackPoolManager.VIEW_TYPE_CLASSIC_ROW) < targetRows
+        }
+        val currentRows = rowPool.getRecycledViewCount(LeanbackPoolManager.VIEW_TYPE_CLASSIC_ROW)
+        if (currentRows < targetRows) {
+            val rowHolder = createViewHolder(parent, LeanbackPoolManager.VIEW_TYPE_CLASSIC_ROW)
+            rowPool.putRecycledView(rowHolder)
+            return currentRows + 1 < targetRows
+        }
+        return false
+    }
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val context = parent.context
         if (viewType == LeanbackPoolManager.VIEW_TYPE_CLASSIC_HERO) {
@@ -420,6 +449,11 @@ internal class ClassicHomeRowsAdapter(
         if (grid.configuredSpacingPx != cfg.spacingPx) {
             grid.setItemSpacing(cfg.spacingPx)
             grid.configuredSpacingPx = cfg.spacingPx
+        }
+        val desiredExtraSpace = (row.cardWidthPx * 1.5f).toInt().coerceAtLeast(1)
+        if (grid.configuredExtraLayoutSpacePx != desiredExtraSpace) {
+            grid.setExtraLayoutSpace(desiredExtraSpace)
+            grid.configuredExtraLayoutSpacePx = desiredExtraSpace
         }
         if (grid.configuredAnimationsEnabled != cfg.animationsEnabled ||
             grid.configuredBackdropExpandEnabled != row.expandEnabled

@@ -800,10 +800,10 @@ class LeanbackUniversalAdapter(
         val count = items.size
         if (count <= 1) return
         val isHoldingHorizontal = (attachedRecyclerView as? InteropHorizontalGridView)?.isHoldingHorizontalKey == true
-        if (isHoldingHorizontal &&
-            lastHorizontalPrefetchPosition != RecyclerView.NO_POSITION &&
-            kotlin.math.abs(position - lastHorizontalPrefetchPosition) < HORIZONTAL_HOLD_PREFETCH_STRIDE
-        ) {
+        // Skip background horizontal prefetch completely during active key hold to avoid
+        // Large Object Space (LOS) bitmap spikes and NativeAlloc GC pauses; onScrollSettled()
+        // resumes prefetching immediately once the user releases the D-pad.
+        if (isHoldingHorizontal) {
             return
         }
         lastHorizontalPrefetchPosition = position

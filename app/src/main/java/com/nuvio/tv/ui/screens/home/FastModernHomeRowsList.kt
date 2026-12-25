@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
@@ -54,9 +55,17 @@ import com.nuvio.tv.ui.util.StableList
 import com.nuvio.tv.ui.util.StableMap
 import com.nuvio.tv.ui.util.StableRef
 import com.nuvio.tv.ui.util.recompositionHighlighter
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import java.util.concurrent.atomic.AtomicReference
+
+private data class ModernLazyWindowSnapshot(
+    val firstVisible: Int,
+    val lastVisible: Int,
+    val rowCount: Int,
+    val isHoldScrolling: Boolean
+)
 
 private data class VerticalPrefetchSnapshot(
     val lastVisibleRowIndex: Int,
@@ -571,26 +580,63 @@ internal fun FastModernHomeRowsList(
         }
     }
 
-    // Lazy catalog prefetch for upcoming placeholder rows.
+    // Lazy catalog prefetch for upcoming placeholder rows (paused during vertical key hold
+    // to prevent concurrent catalog JSON decodes + 12 MB GC storms mid-glide).
     LaunchedEffect(verticalScrollState, loadingProfile) {
         snapshotFlow {
-            Triple(
-                verticalScrollState.firstVisibleRowIndex,
-                verticalScrollState.lastVisibleRowIndex,
-                latestCarouselRows.value.list.size
+            ModernLazyWindowSnapshot(
+                firstVisible = verticalScrollState.firstVisibleRowIndex,
+                lastVisible = verticalScrollState.lastVisibleRowIndex,
+                rowCount = latestCarouselRows.value.list.size,
+                isHoldScrolling = verticalScrollState.isHoldScrolling
             )
         }
             .distinctUntilChanged()
-            .filter { it.second >= 0 && it.third > 0 }
+            .filter { !it.isHoldScrolling && it.lastVisible >= 0 && it.rowCount > 0 }
             .collectThrottledLeadingTrailing(
                 leadingIntervalMs = 80L,
                 trailingDelayMs = 100L
-            ) { (firstVisible, lastVisible, _) ->
-                requestLazyInWindow(firstVisible, lastVisible)
+            ) { snapshot ->
+                if (verticalGridRef.get()?.isHoldingVerticalKey == true) return@collectThrottledLeadingTrailing
+                requestLazyInWindow(snapshot.firstVisible, snapshot.lastVisible)
             }
     }
 
     val isConstrainedDevice = remember { com.nuvio.tv.core.device.DeviceMemoryTier.isConstrained }
+
+    // Idle staggered pool pre-warm (max 1 ViewHolder per frame after HomeStartCalm) so the
+    // first ~1s of holding any D-pad direction hits warm rowPool & sharedCardPool entries.
+    LaunchedEffect(rowsAdapter, rowPool, resolvedViewport, isConstrainedDevice) {
+        HomeStartCalm.awaitEnd { resolvedViewport.visibleRequests.get() > 0 }
+        delay(250L)
+        val targetRows = 2
+        val targetCards = if (isConstrainedDevice) 6 else 10
+        var attempts = 0
+        val maxAttempts = (targetRows + targetCards) * 4
+        while (attempts < maxAttempts) {
+            attempts++
+            withFrameNanos { }
+            val grid = verticalGridRef.get()
+            if (grid == null || !grid.isAttachedToWindow) {
+                delay(120L)
+                continue
+            }
+            if (verticalScrollState.isScrollInProgress ||
+                verticalScrollState.isHoldScrolling ||
+                grid.isHoldingVerticalKey
+            ) {
+                delay(160L)
+                continue
+            }
+            val moreToWarm = rowsAdapter.prewarmNextPoolItem(
+                parent = grid,
+                rowPool = rowPool,
+                targetRows = targetRows,
+                targetCards = targetCards
+            )
+            if (!moreToWarm) break
+        }
+    }
     val effectiveVerticalPrefetchRows = if (isConstrainedDevice) {
         minOf(loadingProfile.verticalPrefetchRows, 2)
     } else {

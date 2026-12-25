@@ -234,6 +234,40 @@ internal class ModernHomeRowsAdapter(
         }
     }
 
+    /**
+     * Pre-warms at most ONE ViewHolder per call (card or row) into [sharedCardPool] / [rowPool]
+     * during post-startup idle frames so the first ~1s of holding any D-pad direction hits warm
+     * pools instead of bursting `onCreateViewHolder` on the main thread.
+     *
+     * @return `true` if additional ViewHolders remain to be warmed on subsequent idle frames.
+     */
+    fun prewarmNextPoolItem(
+        parent: RecyclerView,
+        rowPool: RecyclerView.RecycledViewPool,
+        targetRows: Int,
+        targetCards: Int
+    ): Boolean {
+        if (!parent.isAttachedToWindow) return false
+        val currentCards = sharedCardPool.getRecycledViewCount(LeanbackPoolManager.VIEW_TYPE_MODERN_CARD)
+        if (currentCards < targetCards) {
+            val seedHolder = attachedHolders.firstOrNull() ?: return false
+            val cardHolder = seedHolder.rowAdapter.createViewHolder(
+                seedHolder.gridView,
+                LeanbackPoolManager.VIEW_TYPE_MODERN_CARD
+            )
+            sharedCardPool.putRecycledView(cardHolder)
+            return currentCards + 1 < targetCards ||
+                rowPool.getRecycledViewCount(LeanbackPoolManager.VIEW_TYPE_MODERN_ROW) < targetRows
+        }
+        val currentRows = rowPool.getRecycledViewCount(LeanbackPoolManager.VIEW_TYPE_MODERN_ROW)
+        if (currentRows < targetRows) {
+            val rowHolder = createViewHolder(parent, LeanbackPoolManager.VIEW_TYPE_MODERN_ROW)
+            rowPool.putRecycledView(rowHolder)
+            return currentRows + 1 < targetRows
+        }
+        return false
+    }
+
     fun refreshAllVisibleRowImages() {
         for (holder in attachedHolders) {
             val grid = holder.gridView
@@ -522,6 +556,11 @@ internal class ModernHomeRowsAdapter(
         if (grid.configuredSpacingPx != cfg.spacingPx) {
             grid.setItemSpacing(cfg.spacingPx)
             grid.configuredSpacingPx = cfg.spacingPx
+        }
+        val desiredExtraSpace = (cardW * 1.5f).toInt().coerceAtLeast(1)
+        if (grid.configuredExtraLayoutSpacePx != desiredExtraSpace) {
+            grid.setExtraLayoutSpace(desiredExtraSpace)
+            grid.configuredExtraLayoutSpacePx = desiredExtraSpace
         }
         if (grid.configuredAnimationsEnabled != cfg.animationsEnabled ||
             grid.configuredBackdropExpandEnabled != effectiveExpand
