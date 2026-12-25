@@ -136,12 +136,26 @@ class InteropHorizontalGridView @JvmOverloads constructor(
         setSelectedPositionSmooth(liveTarget)
     }
 
+    private fun ensureAncestorLayoutPropagation() {
+        var p = parent
+        while (p != null) {
+            if (!p.isLayoutRequested) {
+                p.requestLayout()
+                return
+            }
+            p = p.parent
+        }
+    }
+
     private fun scheduleDeferredSmoothFlush(token: Int, attempt: Int = 0) {
         postOnAnimation {
             if (token != deferredSmoothToken || deferredSmoothTarget == RecyclerView.NO_POSITION || !isAttachedToWindow) {
                 return@postOnAnimation
             }
             if (!isLayoutRequested || attempt >= 2) {
+                if (isLayoutRequested) {
+                    ensureAncestorLayoutPropagation()
+                }
                 flushDeferredSmoothSelection(token, deferredSmoothTarget)
             } else {
                 scheduleDeferredSmoothFlush(token, attempt + 1)

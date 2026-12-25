@@ -139,6 +139,13 @@ internal class ModernHomeRowsAdapter(
 
     fun savedCardIndexFor(rowKey: String, itemCount: Int): Int {
         if (itemCount <= 0) return 0
+        val liveGrid = activeGridFor(rowKey)
+        if (liveGrid != null &&
+            liveGrid.isAttachedToWindow &&
+            (liveGrid.hasFocus() || liveGrid.hasPendingHorizontalNavigation)
+        ) {
+            return liveGrid.resolveCurrentFocusedPosition().coerceIn(0, itemCount - 1)
+        }
         return (focusedItemByRow[rowKey] ?: 0).coerceIn(0, itemCount - 1)
     }
 
@@ -168,7 +175,7 @@ internal class ModernHomeRowsAdapter(
                 val o = oldRows[oldItemPosition]
                 val n = newRows[newItemPosition]
                 return o.title == n.title &&
-                    o.isLoading == n.isLoading &&
+                    isPlaceholderRow(o) == isPlaceholderRow(n) &&
                     o.items.list === n.items.list
             }
 
@@ -650,6 +657,9 @@ internal class ModernHomeRowsAdapter(
 
     private fun isContinueWatchingKey(key: String?): Boolean =
         key == MODERN_CONTINUE_WATCHING_ROW_KEY || key == MODERN_UPCOMING_ROW_KEY
+
+    private fun isPlaceholderRow(row: HeroCarouselRow): Boolean =
+        row.isLoading && row.items.list.firstOrNull()?.imageUrl.isPlaceholder()
 
     private fun resolveTextDirection(text: String): Int {
         for (ch in text) {

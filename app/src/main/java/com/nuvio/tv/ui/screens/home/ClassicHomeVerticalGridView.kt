@@ -121,7 +121,15 @@ class ClassicHomeVerticalGridView @JvmOverloads constructor(
                     val cardIdx = pendingFocusCardIndex
                     pendingFocusRowIndex = RecyclerView.NO_POSITION
                     pendingFocusCardIndex = -1
-                    focusRowHolder(position, cardIdx)
+                    if (isInLayout || isComputingLayout) {
+                        post {
+                            if (isAttachedToWindow && !isHoldingVerticalKey && !isSidebarExpandedProvider()) {
+                                focusRowHolder(position, cardIdx)
+                            }
+                        }
+                    } else {
+                        focusRowHolder(position, cardIdx)
+                    }
                 }
             }
         })

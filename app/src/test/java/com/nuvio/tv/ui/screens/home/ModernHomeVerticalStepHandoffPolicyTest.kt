@@ -170,6 +170,77 @@ class ModernHomeVerticalStepHandoffPolicyTest {
         assertTrue(classicV.contains("setSmoothScrollSpeedFactor(VERTICAL_STEP_SMOOTH_SCROLL_SPEED_FACTOR)"))
         assertTrue(modernV.contains("setSmoothScrollSpeedFactor(VERTICAL_HOLD_SMOOTH_SCROLL_SPEED_FACTOR)"))
         assertTrue(classicV.contains("setSmoothScrollSpeedFactor(VERTICAL_HOLD_SMOOTH_SCROLL_SPEED_FACTOR)"))
+
+        // Dataset re-layout on active row must never synchronously reset horizontal grid or orphan layout
+        assertTrue(modernV.contains("shouldClaimRowFocusOnVerticalSelect("))
+        assertTrue(modernV.contains("if (isInLayout || isComputingLayout)"))
+        assertTrue(classicV.contains("if (isInLayout || isComputingLayout)"))
+        assertTrue(modernH.contains("ensureAncestorLayoutPropagation()"))
+        assertTrue(classicH.contains("ensureAncestorLayoutPropagation()"))
+        assertFalse(modernH.contains("RightHoldDiag"))
+        assertFalse(modernV.contains("RightHoldDiag"))
+    }
+
+    @Test
+    fun `shouldClaimRowFocusOnVerticalSelect never interrupts already focused or scrolling horizontal row`() {
+        // Active row already owns focus while loadMore / submitRows re-layouts the vertical grid -> DO NOT reset!
+        assertFalse(
+            shouldClaimRowFocusOnVerticalSelect(
+                isPendingFocusRow = false,
+                isExpectedActiveRow = true,
+                verticalGridHasFocus = true,
+                rowGridAlreadyHasFocus = true,
+                rowGridHasPendingHorizontalNav = false
+            )
+        )
+        assertFalse(
+            shouldClaimRowFocusOnVerticalSelect(
+                isPendingFocusRow = false,
+                isExpectedActiveRow = true,
+                verticalGridHasFocus = true,
+                rowGridAlreadyHasFocus = false,
+                rowGridHasPendingHorizontalNav = true
+            )
+        )
+        // Genuine recovery when vertical grid holds focus on itself and row is idle/unfocused -> claim focus
+        assertTrue(
+            shouldClaimRowFocusOnVerticalSelect(
+                isPendingFocusRow = false,
+                isExpectedActiveRow = true,
+                verticalGridHasFocus = true,
+                rowGridAlreadyHasFocus = false,
+                rowGridHasPendingHorizontalNav = false
+            )
+        )
+        // Explicit pending vertical navigation target -> always claim focus
+        assertTrue(
+            shouldClaimRowFocusOnVerticalSelect(
+                isPendingFocusRow = true,
+                isExpectedActiveRow = false,
+                verticalGridHasFocus = false,
+                rowGridAlreadyHasFocus = true,
+                rowGridHasPendingHorizontalNav = true
+            )
+        )
+        // Unrelated row or vertical grid unfocused -> never claim
+        assertFalse(
+            shouldClaimRowFocusOnVerticalSelect(
+                isPendingFocusRow = false,
+                isExpectedActiveRow = false,
+                verticalGridHasFocus = true,
+                rowGridAlreadyHasFocus = false,
+                rowGridHasPendingHorizontalNav = false
+            )
+        )
+        assertFalse(
+            shouldClaimRowFocusOnVerticalSelect(
+                isPendingFocusRow = false,
+                isExpectedActiveRow = true,
+                verticalGridHasFocus = false,
+                rowGridAlreadyHasFocus = false,
+                rowGridHasPendingHorizontalNav = false
+            )
+        )
     }
 
     private fun nonEmptyRow(key: String): HeroCarouselRow =

@@ -129,3 +129,23 @@
 - **Status**: Fixed
 
 ---
+
+---
+
+## [2026-12-25 19:41] - Modern Home horizontal RIGHT-hold freeze at poster #7+ caused by `ModernHomeVerticalGridView.onChildViewHolderSelected` resetting `selectedPosition` & orphaning `PFLAG_FORCE_LAYOUT` during `onLoadMore`
+
+- **Type**: Logic
+- **Severity**: High
+- **File**: `app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeVerticalGridView.kt:158`, `app/src/main/java/com/nuvio/tv/ui/screens/home/ModernHomeRowsAdapter.kt:173`
+- **Agent**: Antigravity
+- **Root Cause**: When holding D-pad RIGHT past poster #8 (`target >= total - 12`), `onLoadMore` toggled `row.isLoading` and updated `carouselRows`, causing `ModernHomeRowsAdapter.submitRows` to dispatch `notifyItemChanged(activeRow, PAYLOAD_ITEMS)` on `ModernHomeVerticalGridView`. During `ModernHomeVerticalGridView.onLayoutChildren()`, Leanback fired `onChildViewHolderSelected(activeRow)` *after* `fastRelayout()` had already laid out the row child; `ModernHomeVerticalGridView`'s listener unconditionally saw `expectedKey == row.key && hasFocus()`, grabbed stale `savedCardIndexFor(row.key)` (`1`, because horizontal hold defers `dispatchItemFocused`), and synchronously called `grid.setSelectedPosition(1)` inside the parent vertical grid's `onLayout()`. That simultaneously reset `selectedPosition` from `10 -> 1` and called `grid.requestLayout()` mid-parent-layout, orphaning `PFLAG_FORCE_LAYOUT` (`isLayoutRequested == true` permanently stuck across 40+ frames so every subsequent `setSelectedPositionSmooth` aborted scroll).
+- **Error Message**:
+  ```
+  RightHoldDiag trace on MuMuPlayer (127.0.0.1:16416):
+  19:38:38.832 scrollState=2 sel=10 pend=-1 hold=true layReq=false
+  19:38:38.976 scrollState=0 sel=1 pend=-1 hold=true layReq=true
+  19:38:38.983..39.625 KEY_RIGHT tgt=11..15 ss=0 layReq=true (frozen 670ms until ACTION_UP)
+  ```
+- **Fix Applied**: (1) Guarded `ModernHomeVerticalGridView`'s `onChildViewHolderSelected` via `shouldClaimRowFocusOnVerticalSelect(...)` so dataset re-layouts never interrupt or reset an already-focused or horizontally-navigating row; (2) Deferred `focusRowViewHolderDirect` / `focusRowHolder` via `post { ... }` whenever `isInLayout || isComputingLayout` in both `ModernHomeVerticalGridView` and `ClassicHomeVerticalGridView` so child `setSelectedPosition` / `requestLayout()` can never execute synchronously inside the parent vertical grid's layout pass; (3) Changed `ModernHomeRowsAdapter.submitRows` `areContentsTheSame` from raw `o.isLoading == n.isLoading` to `isPlaceholderRow(o) == isPlaceholderRow(n)` and resolved live focused position in `savedCardIndexFor`; (4) Added `ensureAncestorLayoutPropagation()` defense-in-depth inside `scheduleDeferredSmoothFlush` on both `ModernInteropHorizontalGridView` and `InteropHorizontalGridView`.
+- **Prevention**: Added `shouldClaimRowFocusOnVerticalSelect` unit tests and source-contract assertions in `ModernHomeVerticalStepHandoffPolicyTest.kt`.
+- **Status**: Fixed

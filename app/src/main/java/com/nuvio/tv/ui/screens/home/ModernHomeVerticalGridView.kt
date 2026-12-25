@@ -55,6 +55,18 @@ internal fun shouldExitVerticalGridUpToBanner(
     targetIndex: Int
 ): Boolean = direction < 0 && targetIndex < 0
 
+internal fun shouldClaimRowFocusOnVerticalSelect(
+    isPendingFocusRow: Boolean,
+    isExpectedActiveRow: Boolean,
+    verticalGridHasFocus: Boolean,
+    rowGridAlreadyHasFocus: Boolean,
+    rowGridHasPendingHorizontalNav: Boolean
+): Boolean {
+    if (isPendingFocusRow) return true
+    if (!isExpectedActiveRow || !verticalGridHasFocus) return false
+    return !rowGridAlreadyHasFocus && !rowGridHasPendingHorizontalNav
+}
+
 /**
  * Single native [VerticalGridView] hosting all Modern Home rows inside one `AndroidView`.
  *
@@ -156,18 +168,42 @@ class ModernHomeVerticalGridView @JvmOverloads constructor(
                 val holder = child as? ModernHomeRowViewHolder ?: return
                 val row = rowsAdapter?.getRow(position) ?: return
                 val expectedKey = activeRowKeyProvider()
-                val shouldClaimFocus = pendingFocusRowIndex == position ||
-                    (expectedKey != null && expectedKey == row.key && hasFocus())
+                val isPendingRow = pendingFocusRowIndex == position
+                val shouldClaimFocus = shouldClaimRowFocusOnVerticalSelect(
+                    isPendingFocusRow = isPendingRow,
+                    isExpectedActiveRow = expectedKey != null && expectedKey == row.key,
+                    verticalGridHasFocus = hasFocus(),
+                    rowGridAlreadyHasFocus = holder.gridView.hasFocus(),
+                    rowGridHasPendingHorizontalNav = holder.gridView.hasPendingHorizontalNavigation
+                )
                 if (shouldClaimFocus) {
-                    val cardIdx = if (pendingFocusRowIndex == position) {
+                    val cardIdx = if (isPendingRow) {
                         pendingFocusCardIndex
                     } else {
                         rowsAdapter?.savedCardIndexFor(row.key, row.items.list.size) ?: 0
                     }
-                    if (pendingFocusRowIndex == position) {
+                    if (isPendingRow) {
                         pendingFocusRowIndex = RecyclerView.NO_POSITION
                     }
-                    focusRowViewHolderDirect(holder, cardIdx)
+                    if (isInLayout || isComputingLayout) {
+                        val rowKey = row.key
+                        post {
+                            if (!isAttachedToWindow || isHoldingVerticalKey || isSidebarExpandedProvider()) {
+                                return@post
+                            }
+                            if (holder.boundRowKey != rowKey || holder.bindingAdapterPosition != position) {
+                                return@post
+                            }
+                            if (!isPendingRow &&
+                                (holder.gridView.hasFocus() || holder.gridView.hasPendingHorizontalNavigation)
+                            ) {
+                                return@post
+                            }
+                            focusRowViewHolderDirect(holder, cardIdx)
+                        }
+                    } else {
+                        focusRowViewHolderDirect(holder, cardIdx)
+                    }
                 }
             }
         })
