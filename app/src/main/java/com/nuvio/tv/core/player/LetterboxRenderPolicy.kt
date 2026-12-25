@@ -1,21 +1,32 @@
 package com.nuvio.tv.core.player
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 object PlayerWindowBackdrop {
 
-    private var transparentRequests by mutableIntStateOf(0)
+    private val _transparentRequests = MutableStateFlow(0)
+    private val _isTransparentRequested = MutableStateFlow(false)
+    val isTransparentRequestedFlow: StateFlow<Boolean> = _isTransparentRequested.asStateFlow()
 
     val isTransparentRequested: Boolean
-        get() = transparentRequests > 0
+        get() = _transparentRequests.value > 0
 
     fun acquireTransparent() {
-        transparentRequests++
+        _transparentRequests.update { count ->
+            val next = count + 1
+            _isTransparentRequested.value = next > 0
+            next
+        }
     }
 
     fun releaseTransparent() {
-        transparentRequests = (transparentRequests - 1).coerceAtLeast(0)
+        _transparentRequests.update { count ->
+            val next = (count - 1).coerceAtLeast(0)
+            _isTransparentRequested.value = next > 0
+            next
+        }
     }
 }

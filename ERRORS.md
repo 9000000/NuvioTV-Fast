@@ -74,3 +74,20 @@
 - **Status**: Fixed
 
 ---
+
+## [2026-12-25 09:38] - PowerShell 5.1 `Get-Content -Raw` corrupted UTF-8 chars in `NextEpisodeSourceMatcher.kt`
+
+- **Type**: Process
+- **Severity**: Medium
+- **File**: `app/src/main/java/com/nuvio/tv/core/player/NextEpisodeSourceMatcher.kt:565`
+- **Agent**: Antigravity
+- **Root Cause**: Used Windows PowerShell 5.1 `Get-Content -Raw` without explicit UTF-8 encoding when batch-stripping `@Immutable`, which decoded UTF-8 characters as Windows-1252 and corrupted Unicode character literals.
+- **Error Message**:
+  ```
+  e: NextEpisodeSourceMatcher.kt:565:38 Too many characters in a character literal.
+  ```
+- **Fix Applied**: Restored all 18 files via `git checkout` and re-applied `@Immutable` removal using `[System.IO.File]::ReadAllText($path, [System.Text.UTF8Encoding]::new($false))` and `WriteAllText`.
+- **Prevention**: On Windows PowerShell 5.1, ALWAYS read and write source files with `[System.IO.File]::ReadAllText/WriteAllText` and explicit `UTF8Encoding($false)`, or use `edit_file`.
+- **Status**: Fixed
+
+---

@@ -1,6 +1,5 @@
 package com.nuvio.tv.ui.screens.settings
 
-import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nuvio.tv.data.local.SearchSettingsDataStore
@@ -19,7 +18,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-@Immutable
 data class SearchAddonCatalogItem(
     val catalogId: String,
     val name: String,
@@ -27,7 +25,6 @@ data class SearchAddonCatalogItem(
     val enabled: Boolean
 )
 
-@Immutable
 data class SearchAddonItem(
     val id: String,
     val name: String,
@@ -45,7 +42,6 @@ data class SearchAddonItem(
         get() = enabled && catalogs.all { it.enabled }
 }
 
-@Immutable
 data class SearchSettingsUiState(
     val addons: List<SearchAddonItem> = emptyList(),
     val isLoading: Boolean = true

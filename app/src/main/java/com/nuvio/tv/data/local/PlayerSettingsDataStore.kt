@@ -1,8 +1,7 @@
 package com.nuvio.tv.data.local
 
 import android.util.Log
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
+import android.graphics.Color
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -161,12 +160,12 @@ data class SubtitleStyleSettings(
     val verticalOffset: Int = 5, // Percentage from bottom (-20 to 50)
     val bold: Boolean = false,
     val textColor: Int = ForkDefaults.SUBTITLE_TEXT_COLOR_ARGB,
-    val backgroundColor: Int = Color.Transparent.toArgb(),
+    val backgroundColor: Int = Color.TRANSPARENT,
     val outlineEnabled: Boolean = true,
-    val outlineColor: Int = Color.Black.toArgb(),
+    val outlineColor: Int = Color.BLACK,
     val outlineWidth: Int = OUTLINE_WIDTH_DEFAULT, // 1-15
     val hdrStyleEnabled: Boolean = false,
-    val hdrTextColor: Int = Color.White.toArgb(),
+    val hdrTextColor: Int = Color.WHITE,
     val hdrBrightness: Int = HDR_BRIGHTNESS_DEFAULT, // 0-100, see hdrBrightnessFactor
     val hdrDimPlayerControls: Boolean = false,
     val fontId: String = SubtitleFonts.DEFAULT,
@@ -1285,13 +1284,13 @@ class PlayerSettingsDataStore @Inject constructor(
                         verticalOffset = prefs[subtitleVerticalOffsetKey] ?: 5,
                         bold = prefs[subtitleBoldKey] ?: false,
                         textColor = prefs[subtitleTextColorKey] ?: ForkDefaults.SUBTITLE_TEXT_COLOR_ARGB,
-                        backgroundColor = prefs[subtitleBackgroundColorKey] ?: Color.Transparent.toArgb(),
+                        backgroundColor = prefs[subtitleBackgroundColorKey] ?: Color.TRANSPARENT,
                         outlineEnabled = prefs[subtitleOutlineEnabledKey] ?: true,
-                        outlineColor = prefs[subtitleOutlineColorKey] ?: Color.Black.toArgb(),
+                        outlineColor = prefs[subtitleOutlineColorKey] ?: Color.BLACK,
                         outlineWidth = (prefs[subtitleOutlineWidthKey] ?: SubtitleStyleSettings.OUTLINE_WIDTH_DEFAULT)
                             .coerceIn(SubtitleStyleSettings.OUTLINE_WIDTH_MIN, SubtitleStyleSettings.OUTLINE_WIDTH_MAX),
                         hdrStyleEnabled = prefs[subtitleHdrStyleEnabledKey] ?: false,
-                        hdrTextColor = prefs[subtitleHdrTextColorKey] ?: Color.White.toArgb(),
+                        hdrTextColor = prefs[subtitleHdrTextColorKey] ?: Color.WHITE,
                         hdrBrightness = prefs[subtitleHdrBrightnessKey] ?: SubtitleStyleSettings.HDR_BRIGHTNESS_DEFAULT,
                         hdrDimPlayerControls = prefs[subtitleHdrDimPlayerControlsKey] ?: false,
                         fontId = SubtitleFontStore.get(context).currentId(prefs[subtitleFontIdKey] ?: SubtitleFonts.DEFAULT),

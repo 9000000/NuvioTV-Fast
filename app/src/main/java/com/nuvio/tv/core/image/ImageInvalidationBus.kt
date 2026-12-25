@@ -1,16 +1,14 @@
 package com.nuvio.tv.core.image
 
-import androidx.compose.runtime.MutableIntState
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.snapshots.Snapshot
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Emits URLs of images that were refreshed by background revalidation.
- * Composables observe this to reload visible posters in-place.
+ * Views and collectors observe [events] or query [versionFor] to reload visible posters in-place.
  */
 object ImageInvalidationBus {
     private const val PRUNE_THRESHOLD = 512
@@ -18,33 +16,21 @@ object ImageInvalidationBus {
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 32)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
-    private val counterLock = Any()
-    private val urlCounters = HashMap<String, WeakReference<MutableIntState>>()
+    private val urlVersions = ConcurrentHashMap<String, AtomicInteger>()
 
-    internal fun counterFor(url: String): MutableIntState {
-        synchronized(counterLock) {
-            urlCounters[url]?.get()?.let { return it }
-            if (urlCounters.size >= PRUNE_THRESHOLD) {
-                val iterator = urlCounters.entries.iterator()
-                while (iterator.hasNext()) {
-                    if (iterator.next().value.get() == null) {
-                        iterator.remove()
-                    }
-                }
-            }
-            return mutableIntStateOf(0).also { state ->
-                urlCounters[url] = WeakReference(state)
-            }
-        }
-    }
+    fun versionFor(url: String): Int = urlVersions[url]?.get() ?: 0
 
     fun notifyInvalidated(url: String) {
-        val counter = synchronized(counterLock) { urlCounters[url]?.get() }
-        if (counter != null) {
-            Snapshot.withMutableSnapshot {
-                counter.intValue += 1
+        if (urlVersions.size >= PRUNE_THRESHOLD && !urlVersions.containsKey(url)) {
+            val iter = urlVersions.keys.iterator()
+            var removed = 0
+            while (iter.hasNext() && removed < 128) {
+                iter.next()
+                iter.remove()
+                removed++
             }
         }
+        urlVersions.computeIfAbsent(url) { AtomicInteger(0) }.incrementAndGet()
         _events.tryEmit(url)
     }
 }

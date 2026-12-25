@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +37,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -50,6 +52,16 @@ import com.nuvio.tv.ui.theme.NuvioTheme
 import java.util.Locale
 import kotlin.math.floor
 import kotlin.math.roundToInt
+
+@Composable
+internal fun rememberRatingState(
+    media: TrackingMediaReference,
+    viewModel: RatingViewModel = hiltViewModel()
+): State<TrackingRatingState> {
+    val flow = remember(media) { viewModel.observe(media) }
+    val initial = remember(media) { viewModel.current(media) }
+    return flow.collectAsStateWithLifecycle(initial)
+}
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable

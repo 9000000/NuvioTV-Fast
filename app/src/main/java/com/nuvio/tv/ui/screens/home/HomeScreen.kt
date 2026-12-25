@@ -542,13 +542,15 @@ private fun ClassicHomeRoute(
 ) {
     val focusState by viewModel.focusState.collectAsStateWithLifecycle()
     val scrollToTopTrigger by viewModel.scrollToTopTrigger.collectAsStateWithLifecycle()
+    val trailerPreviewUrls by viewModel.trailerPreviewUrlsFlow.collectAsStateWithLifecycle()
+    val trailerPreviewAudioUrls by viewModel.trailerPreviewAudioUrlsFlow.collectAsStateWithLifecycle()
     ClassicHomeContent(
         uiState = uiState,
         posterCardStyle = posterCardStyle,
         focusState = focusState,
         scrollToTopTrigger = scrollToTopTrigger,
-        trailerPreviewUrls = viewModel.trailerPreviewUrls,
-        trailerPreviewAudioUrls = viewModel.trailerPreviewAudioUrls,
+        trailerPreviewUrls = trailerPreviewUrls,
+        trailerPreviewAudioUrls = trailerPreviewAudioUrls,
         onNavigateToDetail = onNavigateToDetail,
         onContinueWatchingClick = onContinueWatchingClick,
         onContinueWatchingDetails = onContinueWatchingDetails,
@@ -762,6 +764,8 @@ private fun ModernHomeRoute(
             continueWatchingItems = uiState.continueWatchingItems
         )
     }
+    val trailerPreviewUrls by viewModel.trailerPreviewUrlsFlow.collectAsStateWithLifecycle()
+    val trailerPreviewAudioUrls by viewModel.trailerPreviewAudioUrlsFlow.collectAsStateWithLifecycle()
     ModernHomeContent(
         uiState = projectedModernUiState,
         modernPresentation = modernPresentation,
@@ -770,8 +774,8 @@ private fun ModernHomeRoute(
         enrichingItemId = enrichingItemId,
         enrichedPreviews = enrichedPreviews,
         failedEnrichmentIds = failedEnrichmentIds,
-        trailerPreviewUrls = viewModel.trailerPreviewUrls,
-        trailerPreviewAudioUrls = viewModel.trailerPreviewAudioUrls,
+        trailerPreviewUrls = trailerPreviewUrls,
+        trailerPreviewAudioUrls = trailerPreviewAudioUrls,
         onNavigateToDetail = onNavigateToDetail,
         onContinueWatchingClick = onContinueWatchingClick,
         onContinueWatchingDetails = onContinueWatchingDetails,

@@ -1,15 +1,12 @@
 package com.nuvio.tv.domain.model
 
 import android.content.Context
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.res.stringResource
 import com.nuvio.tv.R
 import com.nuvio.tv.core.tracking.LOCAL_LIBRARY_ALL_KEY
 import com.nuvio.tv.core.tracking.TrackingListStatus
 import com.nuvio.tv.core.tracking.TrackingProviderId
 
-@Composable
-fun trackingSourceTitle(trackingProviderId: String?): String = stringResource(
+fun trackingSourceTitle(context: Context, trackingProviderId: String?): String = context.getString(
     when (TrackingProviderId.fromStorage(trackingProviderId)) {
         TrackingProviderId.TRAKT -> R.string.trakt_name
         TrackingProviderId.SIMKL -> R.string.simkl_name
@@ -18,12 +15,11 @@ fun trackingSourceTitle(trackingProviderId: String?): String = stringResource(
     }
 )
 
-@Composable
-fun LibraryListTab.localizedTitle(): String {
+fun LibraryListTab.localizedTitle(context: Context): String {
     return when {
-        key == LOCAL_LIBRARY_ALL_KEY -> stringResource(R.string.library_type_all)
-        status != null -> status.localizedTitle()
-        type == LibraryListTab.Type.WATCHLIST -> stringResource(R.string.library_watchlist)
+        key == LOCAL_LIBRARY_ALL_KEY -> context.getString(R.string.library_type_all)
+        status != null -> status.localizedTitle(context)
+        type == LibraryListTab.Type.WATCHLIST -> context.getString(R.string.library_watchlist)
         else -> title
     }
 }
@@ -37,8 +33,7 @@ val TrackingListStatus.titleRes: Int
         TrackingListStatus.DROPPED -> R.string.library_status_dropped
     }
 
-@Composable
-fun TrackingListStatus.localizedTitle(): String = stringResource(titleRes)
+fun TrackingListStatus.localizedTitle(context: Context): String = context.getString(titleRes)
 
 fun Context.libraryToggleMessage(wasInLibrary: Boolean, addedStatus: TrackingListStatus?): String =
     when {

@@ -231,8 +231,7 @@ internal suspend fun HomeViewModel.loadAllCatalogsPipeline(
     catalogUpdateDirtyImmediate = false
     trailerPreviewLoadingIds.clear()
     trailerPreviewNegativeCache.clear()
-    trailerPreviewUrlsState.clear()
-    trailerPreviewAudioUrlsState.clear()
+    clearTrailerPreviewMaps()
     trailerPreviewYoutubeKeys.clear()
     activeTrailerPreviewItemId = null
     trailerPreviewRequestVersion = 0L

@@ -1,9 +1,7 @@
 package com.nuvio.tv.domain.model
 
-import androidx.compose.runtime.Immutable
 import com.nuvio.tv.ui.util.languageCodeToName
 
-@Immutable
 data class Subtitle(
     val id: String,
     val url: String,

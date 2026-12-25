@@ -15,6 +15,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 @Stable
@@ -81,6 +84,10 @@ class BackgroundTrailerController @Inject constructor() {
     private val requests = mutableStateMapOf<String, BackgroundTrailerRequest>()
     private val owners = mutableStateListOf<String>()
     private var renderedUrl by mutableStateOf<String?>(null)
+    private val _activeRequestFlow = MutableStateFlow<BackgroundTrailerRequest?>(null)
+    val activeRequestFlow: StateFlow<BackgroundTrailerRequest?> = _activeRequestFlow.asStateFlow()
+    private val _renderedUrlFlow = MutableStateFlow<String?>(null)
+    val renderedUrlFlow: StateFlow<String?> = _renderedUrlFlow.asStateFlow()
     private var transfer: BackgroundTrailerTransfer? = null
     private var pinnedOwner: String? = null
     private var transferTimeoutJob: Job? = null
@@ -88,6 +95,10 @@ class BackgroundTrailerController @Inject constructor() {
 
     val activeRequest: BackgroundTrailerRequest?
         get() = owners.lastOrNull()?.let { requests[it] }
+
+    private fun publishActiveRequest() {
+        _activeRequestFlow.value = activeRequest
+    }
 
     fun update(owner: String, request: BackgroundTrailerRequest?) {
         if (owner == pinnedOwner) return
@@ -107,6 +118,7 @@ class BackgroundTrailerController @Inject constructor() {
                 transferTimeoutJob = null
             }
         }
+        publishActiveRequest()
     }
 
     fun release(owner: String) {
@@ -130,10 +142,12 @@ class BackgroundTrailerController @Inject constructor() {
 
     fun markRendered(videoUrl: String) {
         renderedUrl = videoUrl
+        _renderedUrlFlow.value = videoUrl
     }
 
     fun clearRendered() {
         renderedUrl = null
+        _renderedUrlFlow.value = null
     }
 
     fun beginTransfer(itemId: String, videoUrl: String, audioUrl: String?, youtubeKey: String?): Boolean {
@@ -157,6 +171,7 @@ class BackgroundTrailerController @Inject constructor() {
             onFirstFrameRendered = active.onFirstFrameRendered
         )
         pinnedOwner = owner
+        publishActiveRequest()
         transferTimeoutJob?.cancel()
         transferTimeoutJob = mainScope.launch {
             delay(TRANSFER_TIMEOUT_MS)
@@ -185,6 +200,7 @@ class BackgroundTrailerController @Inject constructor() {
     private fun remove(owner: String) {
         requests.remove(owner)
         owners.remove(owner)
+        publishActiveRequest()
     }
 
     private companion object {

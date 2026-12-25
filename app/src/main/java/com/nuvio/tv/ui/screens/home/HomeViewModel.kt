@@ -3,7 +3,6 @@ package com.nuvio.tv.ui.screens.home
 import android.util.Log
 import android.content.Context
 import android.os.SystemClock
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nuvio.tv.LocaleCache
@@ -291,9 +290,40 @@ class HomeViewModel @Inject constructor(
     internal val truncatedRowCache = mutableMapOf<String, TruncatedRowCacheEntry>()
     internal val trailerPreviewLoadingIds = mutableSetOf<String>()
     internal val trailerPreviewNegativeCache = mutableSetOf<String>()
-    internal val trailerPreviewUrlsState = mutableStateMapOf<String, String>()
-    internal val trailerPreviewAudioUrlsState = mutableStateMapOf<String, String>()
+    private val _trailerPreviewUrls = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val _trailerPreviewAudioUrls = MutableStateFlow<Map<String, String>>(emptyMap())
+    val trailerPreviewUrlsFlow: StateFlow<Map<String, String>> = _trailerPreviewUrls.asStateFlow()
+    val trailerPreviewAudioUrlsFlow: StateFlow<Map<String, String>> = _trailerPreviewAudioUrls.asStateFlow()
     internal val trailerPreviewYoutubeKeys = mutableMapOf<String, String>()
+
+    internal fun putTrailerPreviewUrl(itemId: String, url: String) {
+        if (_trailerPreviewUrls.value[itemId] != url) {
+            _trailerPreviewUrls.value = _trailerPreviewUrls.value + (itemId to url)
+        }
+    }
+
+    internal fun removeTrailerPreviewUrl(itemId: String) {
+        if (_trailerPreviewUrls.value.containsKey(itemId)) {
+            _trailerPreviewUrls.value = _trailerPreviewUrls.value - itemId
+        }
+    }
+
+    internal fun putTrailerPreviewAudioUrl(itemId: String, url: String) {
+        if (_trailerPreviewAudioUrls.value[itemId] != url) {
+            _trailerPreviewAudioUrls.value = _trailerPreviewAudioUrls.value + (itemId to url)
+        }
+    }
+
+    internal fun removeTrailerPreviewAudioUrl(itemId: String) {
+        if (_trailerPreviewAudioUrls.value.containsKey(itemId)) {
+            _trailerPreviewAudioUrls.value = _trailerPreviewAudioUrls.value - itemId
+        }
+    }
+
+    internal fun clearTrailerPreviewMaps() {
+        if (_trailerPreviewUrls.value.isNotEmpty()) _trailerPreviewUrls.value = emptyMap()
+        if (_trailerPreviewAudioUrls.value.isNotEmpty()) _trailerPreviewAudioUrls.value = emptyMap()
+    }
     internal var continueTrailerInDetails = false
     internal var activeTrailerPreviewItemId: String? = null
     internal var trailerPreviewRequestVersion: Long = 0L
@@ -413,9 +443,9 @@ class HomeViewModel @Inject constructor(
     )
     internal val placeholderDescriptors = mutableListOf<PlaceholderDescriptor>()
     val trailerPreviewUrls: Map<String, String>
-        get() = trailerPreviewUrlsState
+        get() = _trailerPreviewUrls.value
     val trailerPreviewAudioUrls: Map<String, String>
-        get() = trailerPreviewAudioUrlsState
+        get() = _trailerPreviewAudioUrls.value
 
     init {
         // Each Home session, including the one a profile switch starts, begins without the
@@ -795,8 +825,8 @@ class HomeViewModel @Inject constructor(
 
     fun beginTrailerHandoff(itemId: String) {
         if (!continueTrailerInDetails) return
-        val videoUrl = trailerPreviewUrlsState[itemId] ?: return
-        val audioUrl = trailerPreviewAudioUrlsState[itemId]
+        val videoUrl = _trailerPreviewUrls.value[itemId] ?: return
+        val audioUrl = _trailerPreviewAudioUrls.value[itemId]
         val youtubeKey = trailerPreviewYoutubeKeys[itemId]
         if (backgroundTrailerController.beginTransfer(itemId, videoUrl, audioUrl, youtubeKey)) return
         trailerPlayerPool.beginHandoff(

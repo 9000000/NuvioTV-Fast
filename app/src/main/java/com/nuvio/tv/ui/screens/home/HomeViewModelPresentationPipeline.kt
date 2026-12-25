@@ -508,7 +508,7 @@ internal fun HomeViewModel.requestTrailerPreviewPipeline(
     val requestVersion = trailerPreviewRequestVersion
 
     if (trailerPreviewNegativeCache.contains(itemId)) return
-    if (trailerPreviewUrlsState.containsKey(itemId)) return
+    if (trailerPreviewUrls.containsKey(itemId)) return
     if (!trailerPreviewLoadingIds.add(itemId)) return
 
     trailerPreviewJob?.cancel()
@@ -547,16 +547,14 @@ internal fun HomeViewModel.requestTrailerPreviewPipeline(
                         )
                     }
                     if (fallbackSource?.videoUrl != null) {
-                        if (trailerPreviewUrlsState[itemId] != fallbackSource.videoUrl) {
-                            trailerPreviewUrlsState[itemId] = fallbackSource.videoUrl
-                        }
+                        putTrailerPreviewUrl(itemId, fallbackSource.videoUrl)
                         fallbackSource.youtubeKey?.let { trailerPreviewYoutubeKeys[itemId] = it }
                             ?: trailerPreviewYoutubeKeys.remove(itemId)
                         val fallbackAudio = fallbackSource.audioUrl
                         if (fallbackAudio.isNullOrBlank()) {
-                            trailerPreviewAudioUrlsState.remove(itemId)
-                        } else if (trailerPreviewAudioUrlsState[itemId] != fallbackAudio) {
-                            trailerPreviewAudioUrlsState[itemId] = fallbackAudio
+                            removeTrailerPreviewAudioUrl(itemId)
+                        } else {
+                            putTrailerPreviewAudioUrl(itemId, fallbackAudio)
                         }
                     } else {
                         // While YouTube is rate limiting, a miss isn't remembered, so the
@@ -564,22 +562,20 @@ internal fun HomeViewModel.requestTrailerPreviewPipeline(
                         if (!trailerService.isRateLimited()) {
                             trailerPreviewNegativeCache.add(itemId)
                         }
-                        trailerPreviewUrlsState.remove(itemId)
-                        trailerPreviewAudioUrlsState.remove(itemId)
+                        removeTrailerPreviewUrl(itemId)
+                        removeTrailerPreviewAudioUrl(itemId)
                         trailerPreviewYoutubeKeys.remove(itemId)
                     }
                 } else {
                     val videoUrl = trailerSource.videoUrl
-                    if (trailerPreviewUrlsState[itemId] != videoUrl) {
-                        trailerPreviewUrlsState[itemId] = videoUrl
-                    }
+                    putTrailerPreviewUrl(itemId, videoUrl)
                     trailerSource.youtubeKey?.let { trailerPreviewYoutubeKeys[itemId] = it }
                         ?: trailerPreviewYoutubeKeys.remove(itemId)
                     val audioUrl = trailerSource.audioUrl
                     if (audioUrl.isNullOrBlank()) {
-                        trailerPreviewAudioUrlsState.remove(itemId)
-                    } else if (trailerPreviewAudioUrlsState[itemId] != audioUrl) {
-                        trailerPreviewAudioUrlsState[itemId] = audioUrl
+                        removeTrailerPreviewAudioUrl(itemId)
+                    } else {
+                        putTrailerPreviewAudioUrl(itemId, audioUrl)
                     }
                 }
             }
@@ -1126,7 +1122,7 @@ private fun HomeViewModel.updateCatalogItemWithMeta(itemId: String, meta: Meta) 
 
     // If external meta brought new trailerYtIds and the item has no trailer resolved yet, retry.
     // Only retry if this item is currently focused — avoid prefetching trailers for adjacent items.
-    if ((incomingTrailerYtIds.isNotEmpty() || incomingTrailerUrls.isNotEmpty()) && !trailerPreviewUrlsState.containsKey(itemId) && activeTrailerPreviewItemId == itemId) {
+    if ((incomingTrailerYtIds.isNotEmpty() || incomingTrailerUrls.isNotEmpty()) && !trailerPreviewUrls.containsKey(itemId) && activeTrailerPreviewItemId == itemId) {
         trailerPreviewNegativeCache.remove(itemId)
         trailerPreviewLoadingIds.remove(itemId)
         // Bump version so any in-flight pipeline for this item treats itself as stale

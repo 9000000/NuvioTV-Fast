@@ -1,6 +1,5 @@
 package com.nuvio.tv.domain.model
 
-import androidx.compose.runtime.Immutable
 import com.nuvio.tv.core.debrid.DebridProviders
 import com.nuvio.tv.data.mediaserver.ServerPlaybackTarget
 import kotlin.io.encoding.Base64
@@ -10,7 +9,6 @@ import kotlinx.serialization.Serializable
 /**
  * Represents a stream source from a Stremio addon
  */
-@Immutable
 data class Stream(
     val name: String?,
     val title: String?,
@@ -188,7 +186,6 @@ data class Stream(
     }
 }
 
-@Immutable
 @Serializable
 data class StreamBadge(
     val name: String,
@@ -204,7 +201,6 @@ data class StreamBadge(
     }
 }
 
-@Immutable
 data class StreamDebridCacheStatus(
     val providerId: String,
     val providerName: String,
@@ -263,7 +259,6 @@ private fun clearKeyHex(value: Any?): String? {
     return bytes?.takeIf { it.size == 16 }?.joinToString("") { "%02x".format(it) }
 }
 
-@Immutable
 data class StreamBehaviorHints(
     val notWebReady: Boolean?,
     val bingeGroup: String?,
@@ -280,7 +275,6 @@ data class StreamBehaviorHints(
     val clearKeys: String? = null
 )
 
-@Immutable
 data class StreamClientResolve(
     val type: String?,
     val infoHash: String?,
@@ -302,12 +296,10 @@ data class StreamClientResolve(
     val stream: StreamClientResolveStream? = null
 )
 
-@Immutable
 data class StreamClientResolveStream(
     val raw: StreamClientResolveRaw?
 )
 
-@Immutable
 data class StreamClientResolveRaw(
     val torrentName: String?,
     val filename: String?,
@@ -319,7 +311,6 @@ data class StreamClientResolveRaw(
     val parsed: StreamClientResolveParsed?
 )
 
-@Immutable
 data class StreamClientResolveParsed(
     val rawTitle: String?,
     val parsedTitle: String?,
@@ -344,7 +335,6 @@ data class StreamClientResolveParsed(
     val unrated: Boolean?
 )
 
-@Immutable
 data class ProxyHeaders(
     val request: Map<String, String>?,
     val response: Map<String, String>?
@@ -353,7 +343,6 @@ data class ProxyHeaders(
 /**
  * Represents streams grouped by addon source
  */
-@Immutable
 data class AddonStreams(
     val addonName: String,
     val addonLogo: String?,

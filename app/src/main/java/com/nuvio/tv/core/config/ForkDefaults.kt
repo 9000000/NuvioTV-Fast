@@ -1,7 +1,6 @@
 package com.nuvio.tv.core.config
 
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
+import android.graphics.Color
 import com.nuvio.tv.domain.model.AmbientDisplayMode
 
 /**
@@ -18,7 +17,7 @@ object ForkDefaults {
     const val HIDE_TORRENT_STATS: Boolean = false
 
     // Subtitle defaults
-    val SUBTITLE_TEXT_COLOR_ARGB: Int = Color.Yellow.toArgb()
+    val SUBTITLE_TEXT_COLOR_ARGB: Int = Color.YELLOW
     const val SUBTITLE_OUTLINE_WIDTH_MAX: Int = 15
 
     // Ambient Mode defaults

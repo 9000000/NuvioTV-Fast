@@ -880,7 +880,7 @@ open class MainActivity : ComponentActivity() {
                     com.nuvio.tv.ui.components.LocalGpuOffscreenCompositing provides mainUiPrefs.gpuOffscreenCompositingEnabled,
                     com.nuvio.tv.ui.leanback.pool.LocalLeanbackRecycledViewPool provides sharedLeanbackPool
                 ) {
-                val transparentPlayerBackdrop = PlayerWindowBackdrop.isTransparentRequested
+                val transparentPlayerBackdrop by PlayerWindowBackdrop.isTransparentRequestedFlow.collectAsState()
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     shape = RectangleShape,

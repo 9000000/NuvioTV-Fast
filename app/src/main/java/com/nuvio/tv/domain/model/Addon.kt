@@ -1,9 +1,7 @@
 package com.nuvio.tv.domain.model
 
-import androidx.compose.runtime.Immutable
 import java.util.Locale
 
-@Immutable
 data class Addon(
     val id: String,
     val name: String,
@@ -32,7 +30,6 @@ data class Addon(
 fun List<Addon>.enabledAddons(): List<Addon> =
     filter { it.enabled }
 
-@Immutable
 data class CatalogDescriptor(
     val type: ContentType,
     val rawType: String = type.toApiString(),
@@ -72,7 +69,6 @@ data class CatalogDescriptor(
     }
 }
 
-@Immutable
 data class CatalogExtra(
     val name: String,
     val isRequired: Boolean = false,
@@ -81,21 +77,18 @@ data class CatalogExtra(
     val optionsLimit: Int? = null
 )
 
-@Immutable
 data class AddonResource(
     val name: String,
     val types: List<String>,
     val idPrefixes: List<String>?
 )
 
-@Immutable
 data class AddonBehaviorHints(
     val configurable: Boolean? = null,
     val configurationRequired: Boolean? = null,
     val newEpisodeNotifications: Boolean? = null
 )
 
-@Immutable
 data class StremioAddonsConfig(
     val issuer: String? = null,
     val signature: String? = null

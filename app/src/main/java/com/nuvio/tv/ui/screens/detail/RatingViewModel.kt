@@ -1,11 +1,6 @@
 package com.nuvio.tv.ui.screens.detail
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
-import androidx.compose.runtime.remember
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.nuvio.tv.core.tracking.TrackingExternalIds
 import com.nuvio.tv.core.tracking.TrackingMediaReference
@@ -55,16 +50,6 @@ class RatingViewModel @Inject constructor(
             _results.emit(RatingResult(saved = saved, removed = rating == null, provider = provider))
         }
     }
-}
-
-@Composable
-internal fun rememberRatingState(
-    media: TrackingMediaReference,
-    viewModel: RatingViewModel = hiltViewModel()
-): State<TrackingRatingState> {
-    val flow = remember(media) { viewModel.observe(media) }
-    val initial = remember(media) { viewModel.current(media) }
-    return flow.collectAsStateWithLifecycle(initial)
 }
 
 internal fun Meta.ratingReference(episode: Video? = null): TrackingMediaReference {

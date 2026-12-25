@@ -1,8 +1,6 @@
 package com.nuvio.tv.core.torrent
 
-import androidx.compose.runtime.Immutable
 
-@Immutable
 sealed class TorrentState {
     data object Idle : TorrentState()
 

@@ -1,10 +1,8 @@
 package com.nuvio.tv.domain.model
 
-import androidx.compose.runtime.Immutable
 
 private const val DUPLICATE_PAGE_ADVANCE_LIMIT = 3
 
-@Immutable
 data class CatalogRow(
     val addonId: String,
     val addonName: String,

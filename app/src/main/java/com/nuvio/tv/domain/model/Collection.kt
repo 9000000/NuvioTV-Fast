@@ -1,8 +1,6 @@
 package com.nuvio.tv.domain.model
 
-import androidx.compose.runtime.Immutable
 
-@Immutable
 data class CollectionCatalogSource(
     val addonId: String,
     val type: String,
@@ -10,10 +8,8 @@ data class CollectionCatalogSource(
     val genre: String? = null
 )
 
-@Immutable
 sealed interface CollectionSource
 
-@Immutable
 data class AddonCatalogCollectionSource(
     val addonId: String,
     val type: String,
@@ -21,7 +17,6 @@ data class AddonCatalogCollectionSource(
     val genre: String? = null
 ) : CollectionSource
 
-@Immutable
 data class TmdbCollectionSource(
     val sourceType: TmdbCollectionSourceType,
     val title: String,
@@ -31,7 +26,6 @@ data class TmdbCollectionSource(
     val filters: TmdbCollectionFilters = TmdbCollectionFilters()
 ) : CollectionSource
 
-@Immutable
 data class TraktCollectionSource(
     val title: String,
     val traktListId: Long,
@@ -94,7 +88,6 @@ enum class TraktSortHow(val value: String) {
     }
 }
 
-@Immutable
 data class TmdbCollectionFilters(
     val withGenres: String? = null,
     val withoutGenres: String? = null,
@@ -116,7 +109,6 @@ data class TmdbCollectionFilters(
     val withoutWatchProviders: String? = null
 )
 
-@Immutable
 data class CollectionFolder(
     val id: String,
     val title: String,
@@ -144,7 +136,6 @@ data class CollectionFolder(
         }
 }
 
-@Immutable
 data class Collection(
     val id: String,
     val title: String,

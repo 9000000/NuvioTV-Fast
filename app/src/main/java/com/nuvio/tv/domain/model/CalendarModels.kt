@@ -1,10 +1,8 @@
 package com.nuvio.tv.domain.model
 
-import androidx.compose.runtime.Immutable
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-@Immutable
 @Serializable
 data class CalendarEpisode(
     @SerialName("video_id") val videoId: String,
@@ -15,7 +13,6 @@ data class CalendarEpisode(
     val thumbnail: String? = null
 )
 
-@Immutable
 @Serializable
 data class CalendarSeries(
     @SerialName("content_id") val contentId: String,

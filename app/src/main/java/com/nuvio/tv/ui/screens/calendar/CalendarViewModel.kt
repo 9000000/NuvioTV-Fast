@@ -1,6 +1,5 @@
 package com.nuvio.tv.ui.screens.calendar
 
-import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nuvio.tv.core.calendar.CalendarRepository
@@ -31,7 +30,6 @@ import javax.inject.Inject
 private const val REFRESH_DEBOUNCE_MS = 400L
 private const val STATE_SHARE_TIMEOUT_MS = 5_000L
 
-@Immutable
 data class CalendarUiState(
     val days: List<CalendarDay> = emptyList(),
     val daysByDate: Map<LocalDate, CalendarDay> = emptyMap(),

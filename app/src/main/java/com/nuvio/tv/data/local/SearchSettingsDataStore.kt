@@ -1,6 +1,5 @@
 package com.nuvio.tv.data.local
 
-import androidx.compose.runtime.Immutable
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.nuvio.tv.core.profile.ProfileManager
@@ -13,7 +12,6 @@ import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
-@Immutable
 data class SearchFilterSettings(
     val disabledAddonUrls: Set<String> = emptySet(),
     val disabledCatalogKeys: Set<String> = emptySet()

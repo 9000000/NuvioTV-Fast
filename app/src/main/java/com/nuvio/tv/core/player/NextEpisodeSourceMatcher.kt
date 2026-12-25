@@ -1,6 +1,5 @@
 package com.nuvio.tv.core.player
 
-import androidx.compose.runtime.Immutable
 import com.nuvio.tv.core.debrid.DirectDebridStreamFilter
 import com.nuvio.tv.data.local.StreamAutoPlayMode
 import com.nuvio.tv.data.local.StreamAutoPlaySource
@@ -32,7 +31,6 @@ enum class StreamVariantTag {
     RAW
 }
 
-@Immutable
 data class NextEpisodeSourceReference(
     val addonName: String,
     val stream: Stream? = null,
@@ -52,7 +50,6 @@ data class NextEpisodeSourceReference(
     val playbackTechnicalHints: String? = null
 )
 
-@Immutable
 data class StreamSpecFingerprint(
     val bingeGroup: String?,
     val filename: String?,

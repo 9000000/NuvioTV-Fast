@@ -1,8 +1,6 @@
 package com.nuvio.tv.domain.model
 
-import androidx.compose.runtime.Immutable
 
-@Immutable
 data class TraktCommentReview(
     val id: Long,
     val authorDisplayName: String,

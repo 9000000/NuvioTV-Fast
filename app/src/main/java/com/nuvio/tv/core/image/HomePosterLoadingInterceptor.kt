@@ -1,10 +1,6 @@
 package com.nuvio.tv.core.image
 
 import android.os.SystemClock
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import coil3.Extras
 import coil3.decode.DataSource
 import coil3.imageLoader
@@ -85,9 +81,9 @@ internal class PosterRequestLocks {
 
 /** Shared live viewport state so queued Home artwork requests always follow the scrolling user. */
 class HomePosterViewport {
-    var firstRow by mutableIntStateOf(0)
-    var lastRow by mutableIntStateOf(1)
-    var scrolling by mutableStateOf(false)
+    @Volatile var firstRow: Int = 0
+    @Volatile var lastRow: Int = 1
+    @Volatile var scrolling: Boolean = false
     internal val visibleRequests = AtomicInteger()
 
     @Volatile

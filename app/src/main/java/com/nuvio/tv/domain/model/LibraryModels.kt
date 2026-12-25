@@ -1,9 +1,7 @@
 package com.nuvio.tv.domain.model
 
-import androidx.compose.runtime.Immutable
 import com.nuvio.tv.core.tracking.TrackingListStatus
 
-@Immutable
 data class LibraryEntry(
     val id: String,
     val type: String,
@@ -77,7 +75,6 @@ enum class LibraryListPrivacy(val apiValue: String) {
     }
 }
 
-@Immutable
 data class LibraryListTab(
     val key: String,
     val title: String,
@@ -102,17 +99,14 @@ data class LibraryListTab(
     }
 }
 
-@Immutable
 data class ListMembershipSnapshot(
     val listMembership: Map<String, Boolean> = emptyMap()
 )
 
-@Immutable
 data class ListMembershipChanges(
     val desiredMembership: Map<String, Boolean>
 )
 
-@Immutable
 data class LibraryEntryInput(
     val itemId: String,
     val itemType: String,
