@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/dpad_root_container"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:clipChildren="false"
+    android:clipToPadding="false">
+
+    <!-- Layer 1: Shared Background Trailer Host -->
+    <FrameLayout
+        android:id="@+id/dpad_background_trailer_layer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- Layer 2: Active Session / Fragment Host -->
+    <androidx.fragment.app.FragmentContainerView
+        android:id="@+id/dpad_session_container"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- Layer 3: Native Sidebar Overlay Host (API 31+ RenderEffect / API 24-30 PixelCopy) -->
+    <FrameLayout
+        android:id="@+id/dpad_sidebar_layer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipChildren="false"
+        android:clipToPadding="false" />
+
+    <!-- Layer 4: Top Update Banner Overlay (does not shrink content height) -->
+    <FrameLayout
+        android:id="@+id/dpad_update_banner_layer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top" />
+
+    <!-- Layer 5: Global Modal Dialogs, Startup Splash & Ambient Mode -->
+    <FrameLayout
+        android:id="@+id/dpad_modal_overlay_layer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+</FrameLayout>
