@@ -1,72 +1,80 @@
 package com.nuvio.tv
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import android.graphics.Rect
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorProducer
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Card
-import androidx.tv.material3.CardDefaults
+import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Icon
-import androidx.tv.material3.Text
-import com.nuvio.tv.ui.components.AutoResizeText
+import androidx.tv.material3.LocalTextStyle
+import androidx.tv.material3.MaterialTheme
 import com.nuvio.tv.ui.components.BrandWordmark
 import com.nuvio.tv.ui.components.ProfileAvatarCircle
 import com.nuvio.tv.ui.theme.NuvioComponents
-import com.nuvio.tv.ui.theme.NuvioMotion
-import com.nuvio.tv.ui.theme.NuvioRadii
 import com.nuvio.tv.ui.theme.NuvioStrokes
 import com.nuvio.tv.ui.theme.NuvioTheme
-import com.nuvio.tv.ui.theme.accentBrush
 import com.nuvio.tv.ui.util.contentTextDirection
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.draw.drawWithCache
 import com.nuvio.tv.ui.util.rememberRawSvgPainter
-import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeInputScale
+import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeEffect
 
 private val SidebarLeadingVisualSize = NuvioComponents.tokens.sidebar.leadingVisual
@@ -91,18 +99,19 @@ internal fun ModernSidebarBlurPanel(
     activeProfileColorHex: String,
     activeProfileAvatarImageUrl: String?,
     showProfileSelector: Boolean,
-    onSwitchProfile: () -> Unit
+    onSwitchProfile: () -> Unit,
+    profileFocusRequester: FocusRequester? = null,
+    useLegacySnapshotBlur: Boolean = false,
+    legacyBlurImageBitmap: ImageBitmap? = null,
+    onPanelBoundsChanged: ((Rect) -> Unit)? = null
 ) {
-    val showPanelBlur by remember(blurEnabled, sidebarExpandProgressState) {
-        derivedStateOf { blurEnabled && sidebarExpandProgressState.value > 0.34f }
-    }
     val blurPanelRadius = NuvioTheme.effects.blurPanel
-    val expandedPanelBlurModifier = if (showPanelBlur) {
+    // Constant blurRadius on a dedicated sibling backdrop avoids mid-animation modifier swaps
+    // and per-frame RenderEffect reallocations while keeping foreground focus draws isolated.
+    val panelBlurModifier = if (blurEnabled) {
         Modifier.hazeEffect(state = sidebarHazeState) {
-            val delayedBlurProgress =
-                ((sidebarExpandProgressState.value - 0.34f) / 0.66f).coerceIn(0f, 1f)
-            blurRadius = blurPanelRadius * delayedBlurProgress
-            noiseFactor = 0.04f * delayedBlurProgress
+            blurRadius = blurPanelRadius
+            noiseFactor = 0.04f
             inputScale = HazeInputScale.Fixed(0.66f)
         }
     } else {
@@ -110,28 +119,52 @@ internal fun ModernSidebarBlurPanel(
     }
     val colors = NuvioTheme.colors
     val bgElevated = colors.BackgroundElevated
-    val bgCard = colors.BackgroundCard
     val borderBase = colors.Border
     val isAmoledBlack = bgElevated == Color.Black
-    val panelBackgroundBrush = remember(blurEnabled, isAmoledBlack, bgElevated, bgCard) {
+    val hasActiveLegacyBlur = useLegacySnapshotBlur && legacyBlurImageBitmap != null
+    val panelTranslucent = blurEnabled || useLegacySnapshotBlur
+    val panelBackgroundBrush = remember(panelTranslucent, isAmoledBlack, useLegacySnapshotBlur, hasActiveLegacyBlur) {
         val baseColor = if (isAmoledBlack) Color.Black else Color(0xFF161618)
         val alpha = when {
             blurEnabled -> 0.65f
+            hasActiveLegacyBlur -> 0.70f
+            useLegacySnapshotBlur -> 0.88f
             isAmoledBlack -> 1f
             else -> 0.97f
         }
-        Brush.verticalGradient(listOf(
-            baseColor.copy(alpha = alpha),
-            baseColor.copy(alpha = alpha)
-        ))
+        Brush.verticalGradient(
+            listOf(
+                baseColor.copy(alpha = alpha),
+                baseColor.copy(alpha = alpha)
+            )
+        )
     }
-    val panelBorderColor = remember(isAmoledBlack, blurEnabled, borderBase) {
-        if (!blurEnabled && isAmoledBlack) borderBase.copy(alpha = 0.9f) else Color.Transparent
+    val panelBorderColor = remember(isAmoledBlack, panelTranslucent, borderBase) {
+        if (!panelTranslucent && isAmoledBlack) borderBase.copy(alpha = 0.9f) else Color.Transparent
+    }
+    val boundsModifier = if (onPanelBoundsChanged != null) {
+        Modifier.onGloballyPositioned { coords ->
+            val size = coords.size
+            if (size.width > 0 && size.height > 0) {
+                val pos = coords.positionInWindow()
+                onPanelBoundsChanged(
+                    Rect(
+                        pos.x.toInt(),
+                        pos.y.toInt(),
+                        (pos.x + size.width).toInt(),
+                        (pos.y + size.height).toInt()
+                    )
+                )
+            }
+        }
+    } else {
+        Modifier
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxHeight()
+            .then(boundsModifier)
             .graphicsLayer {
                 val p = sidebarExpandProgressState.value
                 alpha = p
@@ -141,87 +174,126 @@ internal fun ModernSidebarBlurPanel(
                 transformOrigin = TransformOrigin(0f, 0f)
             }
             .clip(panelShape)
-            .then(expandedPanelBlurModifier)
-            .background(brush = panelBackgroundBrush, shape = panelShape)
-            .then(
-                if (panelBorderColor != Color.Transparent) {
-                    Modifier.border(width = NuvioStrokes.tokens.hairline, color = panelBorderColor, shape = panelShape)
-                } else {
-                    Modifier
-                }
-            )
-            .padding(horizontal = NuvioTheme.spacing.md, vertical = NuvioTheme.spacing.lg - NuvioTheme.spacing.xxs)
     ) {
-        if (showProfileSelector && activeProfileName.isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .offset(y = NuvioTheme.spacing.md),
-                contentAlignment = Alignment.Center
-            ) {
-                SidebarProfileItem(
-                    profileName = activeProfileName,
-                    profileColorHex = activeProfileColorHex,
-                    profileAvatarImageUrl = activeProfileAvatarImageUrl,
-                    focusEnabled = keepSidebarFocusDuringCollapse,
-                    labelAlpha = sidebarLabelAlpha,
-                    onFocusChanged = { focused ->
-                        if (focused) onDrawerItemFocused(drawerItems.size)
-                    },
-                    onClick = onSwitchProfile,
-                    modifier = Modifier.fillMaxWidth(0.92f)
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .then(panelBlurModifier)
+        ) {
+            if (useLegacySnapshotBlur && legacyBlurImageBitmap != null) {
+                Image(
+                    bitmap = legacyBlurImageBitmap,
+                    contentDescription = null,
+                    contentScale = ContentScale.FillBounds,
+                    filterQuality = FilterQuality.Medium,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
-        } else {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .offset(y = NuvioTheme.spacing.md),
-                contentAlignment = Alignment.Center
-            ) {
-                BrandWordmark(
-                    contentDescription = stringResource(R.string.app_name),
-                    modifier = Modifier
-                        .fillMaxWidth(0.72f)
-                        .height(36.dp),
-                    alpha = sidebarLabelAlpha
-                )
-            }
+                    .fillMaxSize()
+                    .background(brush = panelBackgroundBrush, shape = panelShape)
+                    .then(
+                        if (panelBorderColor != Color.Transparent) {
+                            Modifier.border(
+                                width = NuvioStrokes.tokens.hairline,
+                                color = panelBorderColor,
+                                shape = panelShape
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+            )
         }
-
-        Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
 
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
+                .fillMaxSize()
+                .padding(horizontal = NuvioTheme.spacing.md, vertical = NuvioTheme.spacing.lg - NuvioTheme.spacing.xxs)
         ) {
-            Column(
-                modifier = Modifier.offset(y = (-12).dp),
-                verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm - NuvioTheme.spacing.xxs)
-            ) {
-                drawerItems.forEachIndexed { index, item ->
-                    key(item.route) {
-                        SidebarNavigationItem(
-                            label = item.label,
-                            iconRes = item.iconRes,
-                            icon = item.icon,
-                            selected = selectedDrawerRoute == item.route,
-                            focusEnabled = keepSidebarFocusDuringCollapse,
-                            labelAlpha = sidebarLabelAlpha,
-                            iconScale = sidebarIconScale,
-                            onFocusChanged = {
-                                if (it) {
-                                    onDrawerItemFocused(index)
+            if (showProfileSelector && activeProfileName.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .offset(y = NuvioTheme.spacing.md),
+                    contentAlignment = Alignment.Center
+                ) {
+                    SidebarProfileItem(
+                        profileName = activeProfileName,
+                        profileColorHex = activeProfileColorHex,
+                        profileAvatarImageUrl = activeProfileAvatarImageUrl,
+                        focusEnabled = keepSidebarFocusDuringCollapse,
+                        labelAlpha = sidebarLabelAlpha,
+                        onFocusChanged = { focused ->
+                            if (focused) onDrawerItemFocused(drawerItems.size)
+                        },
+                        onClick = onSwitchProfile,
+                        modifier = Modifier
+                            .fillMaxWidth(0.92f)
+                            .then(
+                                if (profileFocusRequester != null) {
+                                    Modifier.focusRequester(profileFocusRequester)
+                                } else {
+                                    Modifier
                                 }
-                            },
-                            onClick = { onDrawerItemClick(item.route) },
-                            modifier = Modifier
-                                .fillMaxWidth(0.92f)
-                                .focusRequester(drawerItemFocusRequesters.getValue(item.route))
-                        )
+                            )
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .offset(y = NuvioTheme.spacing.md),
+                    contentAlignment = Alignment.Center
+                ) {
+                    BrandWordmark(
+                        contentDescription = stringResource(R.string.app_name),
+                        modifier = Modifier
+                            .fillMaxWidth(0.72f)
+                            .height(36.dp),
+                        alpha = sidebarLabelAlpha
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .offset(y = (-12).dp),
+                    verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm - NuvioTheme.spacing.xxs),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    drawerItems.forEachIndexed { index, item ->
+                        key(item.route) {
+                            SidebarNavigationItem(
+                                label = item.label,
+                                iconRes = item.iconRes,
+                                icon = item.icon,
+                                selected = selectedDrawerRoute == item.route,
+                                focusEnabled = keepSidebarFocusDuringCollapse,
+                                labelAlpha = sidebarLabelAlpha,
+                                iconScale = sidebarIconScale,
+                                onFocusChanged = {
+                                    if (it) {
+                                        onDrawerItemFocused(index)
+                                    }
+                                },
+                                onClick = { onDrawerItemClick(item.route) },
+                                modifier = Modifier
+                                    .fillMaxWidth(0.92f)
+                                    .focusRequester(drawerItemFocusRequesters.getValue(item.route))
+                            )
+                        }
                     }
                 }
             }
@@ -229,6 +301,11 @@ internal fun ModernSidebarBlurPanel(
     }
 }
 
+/**
+ * Zero-recomposition TV sidebar item matching the 60fps SettingsRailButton / SettingsToggleRow
+ * drawBehind architecture: focus fill and ring are rendered directly in Draw phase with zero
+ * Card wrapper overhead and zero concurrent animations.
+ */
 @Composable
 private fun SidebarNavigationItem(
     label: String,
@@ -242,92 +319,70 @@ private fun SidebarNavigationItem(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    var isFocused by remember { mutableStateOf(false) }
+    val focusState = remember { mutableStateOf(false) }
     val colors = NuvioTheme.colors
-    val shape = RoundedCornerShape(NuvioRadii.tokens.full)
-    val palette = NuvioTheme.palette
-    val accentColor = palette.secondary
-    val backgroundColorTarget = when {
-        isFocused && selected -> accentColor.copy(alpha = 0.28f)
-        isFocused -> Color.White.copy(alpha = 0.12f)
-        selected -> accentColor.copy(alpha = 0.15f)
-        else -> Color.Transparent
-    }
-    val animatedBackgroundColor by animateColorAsState(
-        targetValue = backgroundColorTarget,
-        animationSpec = tween(durationMillis = NuvioMotion.tokens.durations.fast),
-        label = "sidebarItemBackground"
-    )
-    val backgroundColor = if (selected && !isFocused) backgroundColorTarget else animatedBackgroundColor
+    val accentColor = NuvioTheme.palette.secondary
+    val focusRingBrush = NuvioTheme.focusRing.brush()
+    val focusBorderWidth = NuvioTheme.spacing.xxs
 
-    val contentColorTarget = when {
-        selected -> accentColor
-        isFocused -> colors.TextPrimary
-        else -> colors.text.onOverlay
-    }
-    val animatedContentColor by animateColorAsState(
-        targetValue = contentColorTarget,
-        animationSpec = tween(durationMillis = NuvioMotion.tokens.durations.fast),
-        label = "sidebarItemContent"
-    )
-    val contentColor = if (selected && !isFocused) contentColorTarget else animatedContentColor
+    val focusedSelectedBg = accentColor.copy(alpha = 0.28f)
+    val focusedBg = Color.White.copy(alpha = 0.14f)
+    val selectedBg = accentColor.copy(alpha = 0.15f)
+    val textStyle = LocalTextStyle.current
 
-    val iconBrush = if (selected) palette.accentBrush() else null
-    val iconTintTarget = when {
-        selected -> Color.White
-        isFocused -> colors.TextPrimary
-        else -> colors.text.onOverlay
-    }
-    val animatedIconTint by animateColorAsState(
-        targetValue = iconTintTarget,
-        animationSpec = tween(durationMillis = NuvioMotion.tokens.durations.fast),
-        label = "sidebarItemIconTint"
-    )
-    val iconTint = if (selected && !isFocused) iconTintTarget else animatedIconTint
-    val itemScale by animateFloatAsState(
-        targetValue = if (isFocused) 1.1f else 1f,
-        animationSpec = tween(durationMillis = NuvioMotion.tokens.durations.fast, easing = NuvioMotion.tokens.easings.standard),
-        label = "sidebarItemScale"
-    )
-
-    Card(
-        onClick = onClick,
+    Row(
         modifier = modifier
-            .graphicsLayer {
-                scaleX = itemScale
-                scaleY = itemScale
-                transformOrigin = TransformOrigin.Center
+            .semantics {
+                contentDescription = label
+                role = Role.Tab
+                this.selected = selected
             }
-            .onFocusChanged {
-                isFocused = it.hasFocus
-                onFocusChanged(it.hasFocus)
-            }
-            .focusProperties { canFocus = focusEnabled },
-        colors = CardDefaults.colors(
-            containerColor = backgroundColor,
-            focusedContainerColor = backgroundColor,
-        ),
-        border = CardDefaults.border(
-            border = androidx.tv.material3.Border.None,
-            focusedBorder = androidx.tv.material3.Border(
-                border = androidx.compose.foundation.BorderStroke(NuvioStrokes.tokens.thin, Color.Transparent),
-                shape = shape
-            )
-        ),
-        shape = CardDefaults.shape(shape = shape),
-        scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
-    ) {
-        Row(
-            modifier = Modifier
-                .semantics {
-                    contentDescription = label
-                    role = Role.Tab
-                    this.selected = selected
+            .focusProperties { canFocus = focusEnabled }
+            .onFocusChanged { state ->
+                val nowFocused = state.hasFocus
+                if (focusState.value != nowFocused) {
+                    focusState.value = nowFocused
                 }
-                .fillMaxWidth()
-                .padding(horizontal = NuvioTheme.spacing.lg - NuvioTheme.spacing.xxs, vertical = NuvioTheme.spacing.sm + NuvioTheme.spacing.xxs),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+                onFocusChanged(nowFocused)
+            }
+            .drawBehind {
+                val focused = focusState.value
+                val bg = when {
+                    focused && selected -> focusedSelectedBg
+                    focused -> focusedBg
+                    selected -> selectedBg
+                    else -> Color.Transparent
+                }
+                val radiusPx = size.height * 0.5f
+                if (bg.alpha > 0f) {
+                    drawRoundRect(
+                        color = bg,
+                        cornerRadius = CornerRadius(radiusPx, radiusPx)
+                    )
+                }
+                if (focused) {
+                    val strokePx = focusBorderWidth.toPx()
+                    val half = strokePx * 0.5f
+                    drawRoundRect(
+                        brush = focusRingBrush,
+                        topLeft = Offset(half, half),
+                        size = Size(size.width - strokePx, size.height - strokePx),
+                        cornerRadius = CornerRadius((radiusPx - half).coerceAtLeast(0f)),
+                        style = Stroke(width = strokePx)
+                    )
+                }
+            }
+            .clickable(
+                interactionSource = null,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(
+                horizontal = NuvioTheme.spacing.lg - NuvioTheme.spacing.xxs,
+                vertical = NuvioTheme.spacing.sm + NuvioTheme.spacing.xxs
+            ),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Box(
             modifier = Modifier
                 .size(SidebarLeadingVisualSize)
@@ -337,45 +392,92 @@ private fun SidebarNavigationItem(
                 },
             contentAlignment = Alignment.Center
         ) {
-            val iconModifier = if (iconBrush != null) {
-                Modifier
-                    .size(NuvioComponents.tokens.sidebar.iconSize)
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithCache {
-                        onDrawWithContent {
-                            drawContent()
-                            drawRect(brush = iconBrush, blendMode = BlendMode.SrcIn)
-                        }
-                    }
-            } else {
-                Modifier.size(NuvioComponents.tokens.sidebar.iconSize)
-            }
-            when {
-                icon != null -> Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = iconModifier
-                )
-                iconRes != null -> Icon(
-                    painter = rememberRawSvgPainter(iconRes),
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = iconModifier
-                )
-            }
+            SidebarNavigationItemIcon(
+                icon = icon,
+                iconRes = iconRes,
+                selected = selected,
+                focusState = focusState,
+                accentColor = accentColor,
+                focusedTint = colors.TextPrimary,
+                normalTint = colors.text.onOverlay
+            )
         }
         Spacer(modifier = Modifier.width(SidebarContentGap))
 
-        AutoResizeText(
+        SidebarAutoResizeLabel(
             text = label,
-            color = contentColor,
+            style = textStyle,
+            colorProducer = ColorProducer {
+                when {
+                    selected -> accentColor
+                    focusState.value -> colors.TextPrimary
+                    else -> colors.text.onOverlay
+                }
+            },
             modifier = Modifier
                 .weight(1f)
                 .graphicsLayer { alpha = labelAlpha }
         )
-        }
     }
+}
+
+@Composable
+private fun SidebarNavigationItemIcon(
+    icon: ImageVector?,
+    iconRes: Int?,
+    selected: Boolean,
+    focusState: State<Boolean>,
+    accentColor: Color,
+    focusedTint: Color,
+    normalTint: Color
+) {
+    val tint = when {
+        selected -> accentColor
+        focusState.value -> focusedTint
+        else -> normalTint
+    }
+    val iconModifier = Modifier.size(NuvioComponents.tokens.sidebar.iconSize)
+    when {
+        icon != null -> Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = iconModifier
+        )
+        iconRes != null -> Icon(
+            painter = rememberRawSvgPainter(iconRes),
+            contentDescription = null,
+            tint = tint,
+            modifier = iconModifier
+        )
+    }
+}
+
+@Composable
+private fun SidebarAutoResizeLabel(
+    text: String,
+    style: TextStyle,
+    colorProducer: ColorProducer,
+    modifier: Modifier = Modifier
+) {
+    val maxFontSize = if (style.fontSize.type == TextUnitType.Sp) style.fontSize else 14.sp
+    val autoSize = remember(maxFontSize) {
+        TextAutoSize.StepBased(
+            minFontSize = 9.sp,
+            maxFontSize = maxFontSize,
+            stepSize = 1.sp
+        )
+    }
+    BasicText(
+        text = text,
+        modifier = modifier,
+        style = style,
+        color = colorProducer,
+        autoSize = autoSize,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Clip
+    )
 }
 
 @Composable
@@ -389,42 +491,62 @@ private fun SidebarProfileItem(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    var isFocused by remember { mutableStateOf(false) }
+    val focusState = remember { mutableStateOf(false) }
     val colors = NuvioTheme.colors
-    val shape = RoundedCornerShape(NuvioRadii.tokens.full)
-    val backgroundColor = if (isFocused) Color.White.copy(alpha = 0.12f) else Color.Transparent
-    Card(
-        onClick = onClick,
+    val focusRingBrush = NuvioTheme.focusRing.brush()
+    val focusBorderWidth = NuvioTheme.spacing.xxs
+    val focusedBg = Color.White.copy(alpha = 0.14f)
+    val baseProfileStyle = MaterialTheme.typography.titleLarge
+    val profileStyle = remember(baseProfileStyle, profileName) {
+        baseProfileStyle.copy(
+            fontWeight = FontWeight.SemiBold,
+            textDirection = profileName.contentTextDirection()
+        )
+    }
+
+    Row(
         modifier = modifier
-            .onFocusChanged {
-                isFocused = it.hasFocus
-                onFocusChanged(it.hasFocus)
+            .semantics {
+                contentDescription = profileName
+                role = Role.Button
             }
-            .focusProperties { canFocus = focusEnabled },
-        colors = CardDefaults.colors(
-            containerColor = backgroundColor,
-            focusedContainerColor = backgroundColor,
-        ),
-        border = CardDefaults.border(
-            border = androidx.tv.material3.Border.None,
-            focusedBorder = androidx.tv.material3.Border(
-                border = androidx.compose.foundation.BorderStroke(NuvioStrokes.tokens.thin, Color.Transparent),
-                shape = shape
-            )
-        ),
-        shape = CardDefaults.shape(shape = shape),
-        scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
-    ) {
-        Row(
-            modifier = Modifier
-                .semantics {
-                    contentDescription = profileName
-                    role = Role.Button
+            .focusProperties { canFocus = focusEnabled }
+            .onFocusChanged { state ->
+                val nowFocused = state.hasFocus
+                if (focusState.value != nowFocused) {
+                    focusState.value = nowFocused
                 }
-                .fillMaxWidth()
-                .padding(horizontal = NuvioTheme.spacing.lg - NuvioTheme.spacing.xxs, vertical = NuvioTheme.spacing.sm + NuvioTheme.spacing.xxs),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+                onFocusChanged(nowFocused)
+            }
+            .drawBehind {
+                if (focusState.value) {
+                    val radiusPx = size.height * 0.5f
+                    drawRoundRect(
+                        color = focusedBg,
+                        cornerRadius = CornerRadius(radiusPx, radiusPx)
+                    )
+                    val strokePx = focusBorderWidth.toPx()
+                    val half = strokePx * 0.5f
+                    drawRoundRect(
+                        brush = focusRingBrush,
+                        topLeft = Offset(half, half),
+                        size = Size(size.width - strokePx, size.height - strokePx),
+                        cornerRadius = CornerRadius((radiusPx - half).coerceAtLeast(0f)),
+                        style = Stroke(width = strokePx)
+                    )
+                }
+            }
+            .clickable(
+                interactionSource = null,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(
+                horizontal = NuvioTheme.spacing.lg - NuvioTheme.spacing.xxs,
+                vertical = NuvioTheme.spacing.sm + NuvioTheme.spacing.xxs
+            ),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Box(
             modifier = Modifier.size(SidebarLeadingVisualSize),
             contentAlignment = Alignment.Center
@@ -438,17 +560,15 @@ private fun SidebarProfileItem(
             )
         }
         Spacer(modifier = Modifier.width(SidebarProfileContentGap))
-        AutoResizeText(
+        SidebarAutoResizeLabel(
             text = profileName,
-            color = colors.text.onOverlay,
+            style = profileStyle,
+            colorProducer = ColorProducer {
+                if (focusState.value) colors.TextPrimary else colors.text.onOverlay
+            },
             modifier = Modifier
                 .weight(1f)
-                .graphicsLayer { alpha = labelAlpha },
-            style = androidx.tv.material3.MaterialTheme.typography.titleLarge.copy(
-                fontWeight = FontWeight.SemiBold,
-                textDirection = profileName.contentTextDirection()
-            )
+                .graphicsLayer { alpha = labelAlpha }
         )
-        }
     }
 }

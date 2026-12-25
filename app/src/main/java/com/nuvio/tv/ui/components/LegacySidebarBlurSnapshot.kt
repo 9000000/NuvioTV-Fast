@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
@@ -59,15 +58,17 @@ internal suspend fun captureBlurredWindowRegion(
     val destWidth = (srcWidth * scale).roundToInt().coerceAtLeast(8)
     val destHeight = (srcHeight * scale).roundToInt().coerceAtLeast(8)
 
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+        // Avoid synchronous software canvas capture on Main Thread on API 24-25;
+        // the sidebar renders immediately with its translucent scrim fallback.
+        return null
+    }
+
     val bitmap = runCatching {
         Bitmap.createBitmap(destWidth, destHeight, Bitmap.Config.ARGB_8888)
     }.getOrNull() ?: return null
 
-    val captured = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        captureWithPixelCopy(window, clampedRect, bitmap)
-    } else {
-        captureWithSoftwareCanvas(decorView, clampedRect, scale, bitmap)
-    }
+    val captured = captureWithPixelCopy(window, clampedRect, bitmap)
 
     if (!captured) {
         bitmap.recycle()
@@ -119,19 +120,6 @@ private suspend fun captureWithPixelCopy(
     }
     return result == PixelCopy.SUCCESS
 }
-
-private fun captureWithSoftwareCanvas(
-    decorView: android.view.View,
-    srcRect: Rect,
-    scale: Float,
-    destBitmap: Bitmap
-): Boolean = runCatching {
-    val canvas = Canvas(destBitmap)
-    canvas.scale(scale, scale)
-    canvas.translate(-srcRect.left.toFloat(), -srcRect.top.toFloat())
-    decorView.draw(canvas)
-    true
-}.getOrDefault(false)
 
 /**
  * Fast O(W*H) in-place StackBlur (Mario Klingemann algorithm) on an ARGB_8888 [Bitmap].

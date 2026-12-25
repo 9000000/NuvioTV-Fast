@@ -149,3 +149,21 @@
 - **Fix Applied**: (1) Guarded `ModernHomeVerticalGridView`'s `onChildViewHolderSelected` via `shouldClaimRowFocusOnVerticalSelect(...)` so dataset re-layouts never interrupt or reset an already-focused or horizontally-navigating row; (2) Deferred `focusRowViewHolderDirect` / `focusRowHolder` via `post { ... }` whenever `isInLayout || isComputingLayout` in both `ModernHomeVerticalGridView` and `ClassicHomeVerticalGridView` so child `setSelectedPosition` / `requestLayout()` can never execute synchronously inside the parent vertical grid's layout pass; (3) Changed `ModernHomeRowsAdapter.submitRows` `areContentsTheSame` from raw `o.isLoading == n.isLoading` to `isPlaceholderRow(o) == isPlaceholderRow(n)` and resolved live focused position in `savedCardIndexFor`; (4) Added `ensureAncestorLayoutPropagation()` defense-in-depth inside `scheduleDeferredSmoothFlush` on both `ModernInteropHorizontalGridView` and `InteropHorizontalGridView`.
 - **Prevention**: Added `shouldClaimRowFocusOnVerticalSelect` unit tests and source-contract assertions in `ModernHomeVerticalStepHandoffPolicyTest.kt`.
 - **Status**: Fixed
+
+## [2026-12-25 22:50] - `FastSidebarPolicyTest` matched literal `"decorView.draw("` inside a comment
+
+- **Type**: Process
+- **Severity**: Low
+- **File**: `app/src/main/java/com/nuvio/tv/ui/components/LegacySidebarBlurSnapshot.kt:62`, `app/src/test/java/com/nuvio/tv/ui/components/FastSidebarPolicyTest.kt:64`
+- **Agent**: Antigravity
+- **Root Cause**: A newly added explanatory comment in `LegacySidebarBlurSnapshot.kt` contained the literal substring `decorView.draw(canvas)`, triggering the source-text policy assertion `assertFalse(legacyBlur.contains("decorView.draw("))`.
+- **Error Message**:
+  ```
+  FastSidebarPolicyTest > collapsed pill, legacy blur snapshot, and LiveTV inset avoid layout jank and main-thread stalls FAILED
+      java.lang.AssertionError at FastSidebarPolicyTest.kt:64
+  ```
+- **Fix Applied**: Reworded the comment in `LegacySidebarBlurSnapshot.kt` to describe software canvas capture without duplicating the forbidden API literal.
+- **Prevention**: When writing source-text policy tests, either strip comments or avoid writing the exact forbidden API token inside explanatory comments in the inspected file.
+- **Status**: Fixed
+
+---

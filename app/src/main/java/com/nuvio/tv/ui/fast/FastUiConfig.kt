@@ -10,6 +10,6 @@ object FastUiConfig {
     @Volatile var useNativeLeanbackCatalogRows: Boolean = true
     @Volatile var useNativeLeanbackDetailRows: Boolean = true
     @Volatile var useNativeLeanbackGrids: Boolean = true
-    @Volatile var useNativeSidebar: Boolean = true
+    @Volatile var useNativeSidebar: Boolean = false
     @Volatile var useExpandedContinueWatchingCards: Boolean = true
 }

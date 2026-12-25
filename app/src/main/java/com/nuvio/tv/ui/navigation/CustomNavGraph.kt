@@ -1,9 +1,13 @@
 package com.nuvio.tv.ui.navigation
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
+import com.nuvio.tv.LocalRootContentInset
 import com.nuvio.tv.features.livetv.LiveTvGuideScreen
 import com.nuvio.tv.features.livetv.LiveTvRepository
 import com.nuvio.tv.ui.screens.settings.LiveTvSettingsScreen
@@ -21,6 +25,7 @@ object CustomNavGraph {
     fun registerRoutes(builder: NavGraphBuilder, navController: NavHostController) {
         builder.composable(Screen.LiveTv.route) {
             val liveTvScope = rememberCoroutineScope()
+            Box(modifier = Modifier.padding(start = LocalRootContentInset.current)) {
             LiveTvGuideScreen(
                 onChannelSelected = { channel ->
                     liveTvScope.launch {
@@ -55,6 +60,7 @@ object CustomNavGraph {
                     navController.navigate(Screen.LiveTvSettings.route)
                 }
             )
+            }
         }
         builder.composable(Screen.LiveTvSettings.route) {
             LiveTvSettingsScreen(
