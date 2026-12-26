@@ -210,13 +210,11 @@ internal fun ModernSidebarBlurPanel(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = NuvioTheme.spacing.md, vertical = NuvioTheme.spacing.lg - NuvioTheme.spacing.xxs)
+                .padding(horizontal = NuvioTheme.spacing.md, vertical = NuvioTheme.spacing.md)
         ) {
             if (showProfileSelector && activeProfileName.isNotEmpty()) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .offset(y = NuvioTheme.spacing.md),
+                    modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
                     SidebarProfileItem(
@@ -242,22 +240,20 @@ internal fun ModernSidebarBlurPanel(
                 }
             } else {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .offset(y = NuvioTheme.spacing.md),
+                    modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
                     BrandWordmark(
                         contentDescription = stringResource(R.string.app_name),
                         modifier = Modifier
                             .fillMaxWidth(0.72f)
-                            .height(36.dp),
+                            .height(32.dp),
                         alpha = sidebarLabelAlpha
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
+            Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
 
             Box(
                 modifier = Modifier
@@ -267,10 +263,8 @@ internal fun ModernSidebarBlurPanel(
                 contentAlignment = Alignment.Center
             ) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .offset(y = (-12).dp),
-                    verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm - NuvioTheme.spacing.xxs),
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     drawerItems.forEachIndexed { index, item ->
@@ -379,7 +373,7 @@ private fun SidebarNavigationItem(
             )
             .padding(
                 horizontal = NuvioTheme.spacing.lg - NuvioTheme.spacing.xxs,
-                vertical = NuvioTheme.spacing.sm + NuvioTheme.spacing.xxs
+                vertical = 6.dp
             ),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -543,7 +537,7 @@ private fun SidebarProfileItem(
             )
             .padding(
                 horizontal = NuvioTheme.spacing.lg - NuvioTheme.spacing.xxs,
-                vertical = NuvioTheme.spacing.sm + NuvioTheme.spacing.xxs
+                vertical = 6.dp
             ),
         verticalAlignment = Alignment.CenterVertically
     ) {

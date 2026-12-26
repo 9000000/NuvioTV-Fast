@@ -22,11 +22,13 @@ class FastSidebarPolicyTest {
         assertFalse("ModernSidebarBlurPanel must not use offscreen compositing per item", modernPanel.contains("CompositingStrategy.Offscreen"))
         assertTrue("ModernSidebarBlurPanel must render focus in drawBehind", modernPanel.contains(".drawBehind {"))
         assertTrue("ModernSidebarBlurPanel must support vertical scrolling for small viewports", modernPanel.contains("verticalScroll("))
+        assertFalse("ModernSidebarBlurPanel must not apply negative vertical offset that clips top item inside verticalScroll", modernPanel.contains(".offset(y = (-12).dp)"))
         assertTrue("ModernSidebarBlurPanel must preserve ProfileAvatarCircle avatar URL", modernPanel.contains("avatarImageUrl = profileAvatarImageUrl"))
 
         assertFalse("MainActivity must not wrap LegacySidebarButton in tv.material3.Card", mainActivity.contains("Card("))
         assertFalse("MainActivity must not use animateColorAsState in sidebar items", mainActivity.contains("animateColorAsState("))
         assertFalse("MainActivity must not use animateDpAsState layout animations in LegacySidebarScaffold", mainActivity.contains("animateDpAsState("))
+        assertFalse("LegacySidebarScaffold must not use overlapping offset(y = 28.dp) under header", mainActivity.contains(".offset(y = 28.dp)"))
         assertTrue("MainActivity must render LegacySidebarButton focus in drawBehind", mainActivity.contains(".drawBehind {"))
     }
 

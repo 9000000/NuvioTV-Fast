@@ -167,3 +167,21 @@
 - **Status**: Fixed
 
 ---
+
+## [2026-12-26 10:42] - Rapid multi-key D-pad burst collapsed to +1 step in `O(1)` focus handler
+
+- **Type**: Logic
+- **Severity**: Medium
+- **File**: `app/src/main/java/com/nuvio/tv/ui/screens/settings/SettingsScreen.kt:515, 650`, `app/src/main/java/com/nuvio/tv/MainActivity.kt:2065, 2860`
+- **Agent**: Antigravity
+- **Root Cause**: Explicit `O(1)` `onPreviewKeyEvent` focus handlers read `railController.currentFocusedCategory` / `focusedDrawerIndexState.intValue` and called `FocusRequester.requestFocus()` without updating the tracked focus index synchronously; when multiple key events arrived before `onFocusChanged` dispatched, subsequent keys computed the same `currentIdx + 1`.
+- **Error Message**:
+  ```
+  Visual verification on Mi Box 4 (192.168.7.142):
+  Sending `input keyevent 20 20 20 20 20 20 20` from item #1 moved only 1 step to item #2.
+  ```
+- **Fix Applied**: Updated `railController.currentFocusedCategory` (Settings Rail & Horizon TopBar) and `focusedDrawerIndexState.intValue` (Modern & Legacy Sidebar) synchronously immediately before calling `requestFocus()`.
+- **Prevention**: Any `onPreviewKeyEvent` handler using tracked index/category for `O(1)` focus jumps MUST mutate the tracked cursor synchronously before calling `requestFocus()`, and must be visually verified with multi-key bursts on real hardware.
+- **Status**: Fixed
+
+---

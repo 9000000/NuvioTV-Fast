@@ -20,6 +20,8 @@ class FastSettingsEnginePolicyTest {
         assertFalse("SettingsScreen must not run double-composition AnimatedContent on tab switch", settingsScreen.contains("AnimatedContent("))
         assertFalse("Horizon top bar must not run 5 simultaneous animateFloatAsState pill glides", settingsScreen.contains("animateFloatAsState("))
         assertTrue("Focus handoff delay must be 0ms", settingsScreen.contains("SETTINGS_DETAIL_FOCUS_DELAY_MS = 0L"))
+        assertTrue("Tab settle debounce must wait 550ms before loading detail pane", settingsScreen.contains("SETTINGS_TAB_FOCUS_SELECT_DELAY_MS = 550L"))
+        assertFalse("Rail focus must not bypass 550ms settle delay via lastRailFocusChangeMs", settingsScreen.contains("lastRailFocusChangeMs"))
         assertTrue("BackHandler must reset allowDetailAutofocus", settingsScreen.contains("detailHasFocus = false") && settingsScreen.contains("allowDetailAutofocus = false"))
         assertTrue("ExtensionsSettingsContent must receive live allowDetailAutofocus", settingsScreen.contains("autoFocusEnabled = allowDetailAutofocus"))
 

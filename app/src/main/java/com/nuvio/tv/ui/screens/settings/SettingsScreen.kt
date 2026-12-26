@@ -119,7 +119,8 @@ private const val SETTINGS_RAIL_FOCUS_RETRY_WINDOW_MS = 200L
  * first time the rail takes focus the mark reads as set and the restoration is skipped.
  */
 private const val NO_RAIL_FALLBACK = -1L
-private const val SETTINGS_TAB_FOCUS_SELECT_DELAY_MS = 140L
+// [CUSTOM-HOOK: M20-FastSettings] Strict 550ms settle debounce while moving across settings tabs
+private const val SETTINGS_TAB_FOCUS_SELECT_DELAY_MS = 550L
 
 // Retry window per frame while waiting for the newly switched category's LazyColumn to attach its
 // initial focus requester before falling back to a directional move.
@@ -443,7 +444,6 @@ fun SettingsScreen(
             }
 
             var focusedTabCategory by remember { mutableStateOf<SettingsCategory?>(null) }
-            var lastRailFocusChangeMs by remember { mutableLongStateOf(0L) }
             val selectFocusedTab: (SettingsCategory) -> Unit = { category ->
                 if (selectedCategory != category) {
                     if (category == SettingsCategory.INTEGRATION) {
@@ -457,15 +457,9 @@ fun SettingsScreen(
 
             LaunchedEffect(focusedTabCategory) {
                 val category = focusedTabCategory ?: return@LaunchedEffect
-                val now = android.os.SystemClock.uptimeMillis()
-                val msSinceLast = now - lastRailFocusChangeMs
-                lastRailFocusChangeMs = now
-                if (msSinceLast > SETTINGS_TAB_FOCUS_SELECT_DELAY_MS) {
-                    selectFocusedTab(category)
-                } else {
-                    delay(SETTINGS_TAB_FOCUS_SELECT_DELAY_MS)
-                    selectFocusedTab(category)
-                }
+                if (category == selectedCategory) return@LaunchedEffect
+                delay(SETTINGS_TAB_FOCUS_SELECT_DELAY_MS)
+                selectFocusedTab(category)
             }
 
             if (isHorizonStyle) {

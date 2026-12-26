@@ -2101,20 +2101,16 @@ private fun LegacySidebarScaffold(
                             }
                         }
                 ) {
-                    if (isExpanded) {
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .fillMaxWidth()
-                        ) {
-                            Spacer(modifier = Modifier.height(30.dp))
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        if (isExpanded) {
+                            Spacer(modifier = Modifier.height(NuvioTheme.spacing.md))
                             if (hasSidebarProfileItem) {
                                 LegacySidebarProfileRow(
                                     profileName = activeProfileName,
                                     profileColorHex = activeProfileColorHex,
                                     profileAvatarImageUrl = activeProfileAvatarImageUrl,
                                     itemWidth = itemWidth,
-                                    itemHeight = sidebarTokens.itemHeight,
+                                    itemHeight = 46.dp,
                                     focusRequester = profileFocusRequester,
                                     onFocused = { focusedDrawerIndexState.intValue = drawerItems.size },
                                     onClick = {
@@ -2127,57 +2123,58 @@ private fun LegacySidebarScaffold(
                                     contentDescription = stringResource(R.string.app_name),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(42.dp)
+                                        .height(34.dp)
                                 )
                             }
+                            Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
                         }
-                    }
 
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .offset(y = 28.dp)
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            horizontalAlignment = Alignment.Start
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                            contentAlignment = Alignment.CenterStart
                         ) {
-                            drawerItems.forEachIndexed { index, item ->
-                                key(item.route) {
-                                    LegacySidebarButton(
-                                        label = item.label,
-                                        iconRes = item.iconRes,
-                                        icon = item.icon,
-                                        selected = selectedDrawerRoute == item.route,
-                                        expanded = isExpanded,
-                                        onFocused = { focusedDrawerIndexState.intValue = index },
-                                        onClick = {
-                                            keyboardController?.hide()
-                                            onNavigate(item.route)
-                                            navigateToDrawerRoute(
-                                                navController = navController,
-                                                currentRoute = currentRoute,
-                                                targetRoute = item.route
-                                            )
-                                            drawerState.setValue(DrawerValue.Closed)
-                                            if (currentRoute == item.route) {
-                                                val landed = restoreContentFocusSync(
-                                                    contentFocusRequester,
-                                                    contentContainerFocusRequester
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm - NuvioTheme.spacing.xxs),
+                                horizontalAlignment = Alignment.Start
+                            ) {
+                                drawerItems.forEachIndexed { index, item ->
+                                    key(item.route) {
+                                        LegacySidebarButton(
+                                            label = item.label,
+                                            iconRes = item.iconRes,
+                                            icon = item.icon,
+                                            selected = selectedDrawerRoute == item.route,
+                                            expanded = isExpanded,
+                                            onFocused = { focusedDrawerIndexState.intValue = index },
+                                            onClick = {
+                                                keyboardController?.hide()
+                                                onNavigate(item.route)
+                                                navigateToDrawerRoute(
+                                                    navController = navController,
+                                                    currentRoute = currentRoute,
+                                                    targetRoute = item.route
                                                 )
-                                                pendingContentFocusTransfer = !landed
-                                            } else {
-                                                pendingContentFocusTransfer = false
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .focusRequester(drawerItemFocusRequesters.getValue(item.route))
-                                            .width(itemWidth)
-                                            .offset(x = NuvioTheme.spacing.md)
-                                    )
+                                                drawerState.setValue(DrawerValue.Closed)
+                                                if (currentRoute == item.route) {
+                                                    val landed = restoreContentFocusSync(
+                                                        contentFocusRequester,
+                                                        contentContainerFocusRequester
+                                                    )
+                                                    pendingContentFocusTransfer = !landed
+                                                } else {
+                                                    pendingContentFocusTransfer = false
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .focusRequester(drawerItemFocusRequesters.getValue(item.route))
+                                                .width(itemWidth)
+                                                .offset(x = NuvioTheme.spacing.md)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2372,7 +2369,7 @@ private fun LegacySidebarButton(
 
     Box(
         modifier = modifier
-            .height(NuvioComponents.tokens.sidebar.itemHeight)
+            .height(46.dp)
             .semantics {
                 contentDescription = label
                 role = Role.Tab
