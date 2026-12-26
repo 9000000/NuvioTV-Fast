@@ -1945,6 +1945,8 @@ internal fun PlayerRuntimeController.initializePlayer(
                     }
                 })
 
+                maybeScheduleStallWatchdog(isInitialLoad = true)
+
                 addAnalyticsListener(object : AnalyticsListener {
                     override fun onPlaybackStateChanged(eventTime: AnalyticsListener.EventTime, state: Int) {
                         playbackAnalyticsDiagnostics.onPlaybackStateChanged(eventTime, state)
@@ -2316,6 +2318,7 @@ internal fun PlayerRuntimeController.resetAddonSubtitleStateForNewStream() {
     stopSidecarAddonSubtitle(clearView = true)
     _uiState.update {
         it.copy(
+            subtitleTracks = emptyList(),
             addonSubtitles = emptyList(),
             selectedAddonSubtitle = null,
             selectedSubtitleTrackIndex = -1,
@@ -2491,7 +2494,7 @@ private class SubtitleOffsetRenderersFactory(
         for (renderer in built) {
             if (renderer::class.java == MediaCodecVideoRenderer::class.java) {
                 val builder = MediaCodecVideoRenderer.Builder(context)
-                    .setCodecAdapterFactory(getCodecAdapterFactory())
+                    .setCodecAdapterFactory(OmxDvPrimingAdapter.factory(getCodecAdapterFactory()))
                     .setMediaCodecSelector(mediaCodecSelector)
                     .setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs)
                     .setEnableDecoderFallback(enableDecoderFallback)

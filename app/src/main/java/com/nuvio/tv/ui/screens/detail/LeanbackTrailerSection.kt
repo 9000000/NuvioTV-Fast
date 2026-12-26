@@ -49,10 +49,16 @@ internal fun LeanbackTrailerSection(
             val key = trailer.playbackKey ?: return@mapNotNull null
             val ytId = trailer.ytId?.trim()?.takeIf { it.isNotBlank() }
             val title = trailer.name?.takeIf { it.isNotBlank() }
-                ?: trailer.type?.takeIf { it.isNotBlank() }
+                ?: localizedTrailerType(trailer.type, trailerFallbackTitle)
                 ?: trailerFallbackTitle
-            val subtitle = buildList {
-                trailer.type?.takeIf { it.isNotBlank() }?.let(::add)
+            val description = trailer.description
+                ?.lines()
+                ?.map(String::trim)
+                ?.filter(String::isNotBlank)
+                ?.joinToString(" • ")
+                ?.takeIf(String::isNotBlank)
+            val subtitle = description ?: buildList {
+                localizedTrailerType(trailer.type, trailerFallbackTitle)?.let(::add)
                 trailer.lang?.takeIf { it.isNotBlank() }?.uppercase()?.let(::add)
             }.joinToString(" • ")
 
