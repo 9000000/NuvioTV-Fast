@@ -94,6 +94,7 @@ abstract class LeanbackBaseViewHolder(
     protected val placeholderBackgroundDrawable = GradientDrawable().apply {
         setColor(Color.parseColor("#1A1A1A"))
         cornerRadius = cornerRadiusPx
+        alpha = 0
     }
 
     protected fun applyPlaceholderBackgroundShape() {
@@ -110,8 +111,17 @@ abstract class LeanbackBaseViewHolder(
 
     protected fun ensurePlaceholderBackground() {
         applyPlaceholderBackgroundShape()
+        if (placeholderBackgroundDrawable.alpha != 255) {
+            placeholderBackgroundDrawable.alpha = 255
+        }
         if (cardContainer.background !== placeholderBackgroundDrawable) {
             cardContainer.background = placeholderBackgroundDrawable
+        }
+    }
+
+    protected fun hidePlaceholderBackground() {
+        if (placeholderBackgroundDrawable.alpha != 0) {
+            placeholderBackgroundDrawable.alpha = 0
         }
     }
 
@@ -164,6 +174,7 @@ abstract class LeanbackBaseViewHolder(
         root.isFocusable = true
         root.isFocusableInTouchMode = true
         root.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        cardContainer.background = placeholderBackgroundDrawable
 
         root.onFocusChangeListener = View.OnFocusChangeListener { _, hasFocus ->
             updateFocusVisual(hasFocus)
@@ -289,6 +300,52 @@ abstract class LeanbackBaseViewHolder(
             glowView.visibility = View.GONE
             cardContainer.foreground = null
         }
+    }
+
+    /**
+     * Lightweight visual focus border toggle used during continuous horizontal VSync glide on
+     * Classic Home while real View focus stays parked on [InteropHorizontalGridView].
+     * Avoids `requestFocus()`, software blur glow, dominant-color extraction, and Prism sweeps.
+     */
+    fun setHoldBorderActive(active: Boolean) {
+        root.removeCallbacks(deferredGlowRunnable)
+        glowView.visibility = View.GONE
+        if (!active) {
+            wasFocusedForPrism = false
+            focusBorderDrawable.cancelPrismArrival()
+            if (!root.hasFocus()) {
+                cardContainer.foreground = null
+            }
+            return
+        }
+        val style = adapter.themeStyle
+        if (style.hideFocusBorder) {
+            cardContainer.foreground = null
+            return
+        }
+        focusBorderDrawable.isOval = isCircle
+        if (!isCircle) {
+            focusBorderDrawable.cornerRadiusPx = cornerRadiusPx
+        }
+        val borderColor = style.resolveFocusedBorderColor(
+            dominantColor = currentDominantColor,
+            blendWithDominant = false
+        )
+        val resolvedBorderWidthPx = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            style.borderWidthDp,
+            root.resources.displayMetrics
+        ).coerceAtLeast(2f)
+        focusBorderDrawable.configure(
+            widthPx = resolvedBorderWidthPx,
+            color = borderColor,
+            rainbowColors = if (style.isRainbowBorder) style.focusGradientColors else null,
+            isPrism = style.isPrismBorder,
+            prismRich = !com.nuvio.tv.core.device.DeviceMemoryTier.isConstrained,
+            density = root.resources.displayMetrics.density
+        )
+        focusBorderDrawable.cancelPrismArrival()
+        cardContainer.foreground = focusBorderDrawable
     }
 
     protected fun triggerPrismExpandSpin() {

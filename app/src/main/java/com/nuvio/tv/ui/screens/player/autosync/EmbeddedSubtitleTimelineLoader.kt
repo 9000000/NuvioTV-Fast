@@ -146,6 +146,23 @@ internal object EmbeddedSubtitleTimelineLoader {
     private val inFlight = mutableMapOf<String, CompletableDeferred<IndexedEmbeddedTimeline?>>()
 
     /**
+     * Non-blocking cache peek for callers (such as built-in subtitle TTS timing lookup) that want
+     * already-indexed container cue boundaries without issuing any network or disk I/O.
+     */
+    fun peekCached(
+        sourceUrl: String,
+        sourceHeaders: Map<String, String> = emptyMap(),
+    ): IndexedEmbeddedTimeline? {
+        if (sourceUrl.isBlank()) return null
+        val headersHash = sourceHeaders.hashCode()
+        val prefix = "$sourceUrl#$headersHash#"
+        return synchronized(cacheLock) {
+            cache["${prefix}false"]?.timeline
+                ?: cache["${prefix}true"]?.timeline
+        }
+    }
+
+    /**
      * Starts loading the index in [scope] so a later [load] finds it cached or joins the
      * in-flight download instead of starting from zero when AutoSync runs.
      */

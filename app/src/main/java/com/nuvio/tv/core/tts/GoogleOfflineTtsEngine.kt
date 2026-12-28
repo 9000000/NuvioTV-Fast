@@ -22,6 +22,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
@@ -81,6 +82,7 @@ class GoogleOfflineTtsEngine @Inject constructor(
     private val ttsLock = Any()
     private val utteranceSeq = AtomicLong(0L)
     private val activeUtteranceId = AtomicReference<String?>(null)
+    private val orphanTempCleaned = AtomicBoolean(false)
     private val ttsExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "NuvioTtsWorker").apply { isDaemon = true }
     }
@@ -300,7 +302,7 @@ class GoogleOfflineTtsEngine @Inject constructor(
             if (isReady) tts else null
         }
         runCatching { sinkToClear?.clear() }
-        fileToDelete?.let { deleteTempFileQuietly(it) }
+        fileToDelete?.let { deleteTempFileAsync(it) }
         if (readyInstance != null) {
             ttsExecutor.execute {
                 runCatching { readyInstance.stop() }
@@ -358,6 +360,7 @@ class GoogleOfflineTtsEngine @Inject constructor(
 
     private fun initializeLocked() {
         releaseInternalLocked(clearPending = false)
+        cleanupOrphanedTempFilesOnceAsync()
         initAttempted = true
         isReady = false
         initFailed = false
@@ -733,7 +736,7 @@ class GoogleOfflineTtsEngine @Inject constructor(
                     if (result == TextToSpeech.ERROR_NOT_INSTALLED_YET) {
                         handleVoiceNotInstalled()
                     }
-                    deleteTempFileQuietly(tempFile)
+                    deleteTempFileAsync(tempFile)
                     consumeCompletionCallback(utteranceId)
                 } else if (activeUtteranceId.get() == utteranceId) {
                     _isSpeaking.value = true
@@ -939,6 +942,26 @@ class GoogleOfflineTtsEngine @Inject constructor(
         return File(dir, "$utteranceId.wav")
     }
 
+    private fun cleanupOrphanedTempFilesOnceAsync() {
+        if (!orphanTempCleaned.compareAndSet(false, true)) return
+        drainExecutor.execute {
+            runCatching {
+                val dir = File(context.cacheDir, "tts_pcm_tmp")
+                if (dir.isDirectory) {
+                    dir.listFiles()?.forEach { file ->
+                        if (file.isFile && file.name.startsWith(UTTERANCE_ID_PREFIX) && file.name.endsWith(".wav")) {
+                            runCatching { file.delete() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun deleteTempFileAsync(file: File) {
+        drainExecutor.execute { deleteTempFileQuietly(file) }
+    }
+
     private fun deleteTempFileQuietly(file: File) {
         runCatching {
             if (file.exists()) {
@@ -969,7 +992,7 @@ class GoogleOfflineTtsEngine @Inject constructor(
                 null
             }
         }
-        fileToDelete?.let { deleteTempFileQuietly(it) }
+        fileToDelete?.let { deleteTempFileAsync(it) }
         callback?.invoke()
     }
 
@@ -988,7 +1011,7 @@ class GoogleOfflineTtsEngine @Inject constructor(
                 activeOnCompleted = null
             }
         }
-        fileToDelete?.let { deleteTempFileQuietly(it) }
+        fileToDelete?.let { deleteTempFileAsync(it) }
     }
 
     private fun releaseInternalLocked(clearPending: Boolean) {
@@ -996,7 +1019,7 @@ class GoogleOfflineTtsEngine @Inject constructor(
         activeUtteranceStarted = false
         cancelDrainFutureLocked()
         activePcmCapture?.let { capture ->
-            deleteTempFileQuietly(capture.tempFile)
+            deleteTempFileAsync(capture.tempFile)
             runCatching { capture.sink.clear() }
         }
         activePcmCapture = null

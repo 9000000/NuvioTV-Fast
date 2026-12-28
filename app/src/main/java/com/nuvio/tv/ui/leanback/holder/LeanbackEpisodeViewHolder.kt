@@ -277,7 +277,7 @@ class LeanbackEpisodeViewHolder(
                     blurred = shouldBlurThumbnail,
                     isStillBound = { currentItem?.key == boundKey },
                     onCacheHit = { result ->
-                        cardContainer.background = null
+                        hidePlaceholderBackground()
                         resolveDominantColorFromImage(
                             result = result,
                             boundKey = boundKey,
@@ -286,7 +286,7 @@ class LeanbackEpisodeViewHolder(
                         )
                     },
                     onAsyncSuccess = { result ->
-                        cardContainer.background = null
+                        hidePlaceholderBackground()
                         resolveDominantColorFromImage(
                             result = result,
                             boundKey = boundKey,

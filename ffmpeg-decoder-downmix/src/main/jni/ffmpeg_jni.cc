@@ -395,11 +395,8 @@ AUDIO_DECODER_FUNC(jlong, ffmpegReset, jlong jContext, jbyteArray extraData) {
     float savedCenterDuck = 0.25f;
     float savedSurroundDuck = 0.65f;
     if (decoderContext->tts_mix) {
-      std::lock_guard<std::mutex> guard(decoderContext->tts_mix->lock);
-      savedTtsEnabled = decoderContext->tts_mix->enabled;
-      savedVoiceGain = decoderContext->tts_mix->voice_gain;
-      savedCenterDuck = decoderContext->tts_mix->center_duck_gain;
-      savedSurroundDuck = decoderContext->tts_mix->surround_duck_gain;
+      ttsSnapshotConfig(decoderContext->tts_mix, &savedTtsEnabled,
+                        &savedVoiceGain, &savedCenterDuck, &savedSurroundDuck);
     }
     jstring requestedOutputLayoutName = NULL;
     if (decoderContext->requested_output_layout_name) {
@@ -433,9 +430,7 @@ AUDIO_DECODER_FUNC(jlong, ffmpegReset, jlong jContext, jbyteArray extraData) {
   clearResampler(decoderContext);
   resetLimiter(&decoderContext->limiter);
   if (decoderContext->tts_mix) {
-    std::lock_guard<std::mutex> guard(decoderContext->tts_mix->lock);
-    decoderContext->tts_mix->clearBufferLocked();
-    decoderContext->tts_mix->duck_envelope = 0.0f;
+    ttsResetOnSeek(decoderContext->tts_mix);
   }
   return (jlong)decoderContext;
 }

@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -29,12 +30,14 @@ import javax.inject.Singleton
  * Coordinates subtitle cue synchronization, carry-over queueing, playback lifecycle hooks, and
  * voice previewing against [GoogleOfflineTtsEngine] and profile-scoped [SubtitleTtsConfig].
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 @Singleton
 class SubtitleTtsCoordinator internal constructor(
     private val engine: GoogleOfflineTtsEngine,
     configFlow: Flow<SubtitleTtsConfig>,
     mainDispatcher: CoroutineDispatcher,
     private val transliterator: EnglishToVietnameseTransliterator? = null,
+    workerDispatcher: CoroutineDispatcher = mainDispatcher,
 ) {
     @Inject
     constructor(
@@ -57,6 +60,7 @@ class SubtitleTtsCoordinator internal constructor(
         }.distinctUntilChanged(),
         mainDispatcher = Dispatchers.Main.immediate,
         transliterator = transliterator,
+        workerDispatcher = Dispatchers.Default.limitedParallelism(1),
     )
 
     companion object {
@@ -95,10 +99,11 @@ class SubtitleTtsCoordinator internal constructor(
         }
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
+    private val workerScope = CoroutineScope(SupervisorJob() + workerDispatcher)
     private val queueState = SubtitleTtsCueQueueState()
     private val timerLock = Any()
     private val sessionSeq = AtomicLong(0L)
+    private val controlSeq = AtomicLong(0L)
 
     private var carryOverTimeoutJob: Job? = null
     private var speechWatchdogJob: Job? = null
@@ -133,7 +138,7 @@ class SubtitleTtsCoordinator internal constructor(
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
     init {
-        scope.launch {
+        workerScope.launch {
             configFlow
                 .catch { error ->
                     Log.w(TAG, "Error observing player TTS settings", error)
@@ -164,6 +169,7 @@ class SubtitleTtsCoordinator internal constructor(
         preserveSpokenHistory: Boolean = false,
     ): Long {
         val token = sessionSeq.incrementAndGet()
+        controlSeq.incrementAndGet()
         currentSessionToken = token
         isSessionActive = true
         isPlaybackActive = initiallyPlaying
@@ -231,6 +237,7 @@ class SubtitleTtsCoordinator internal constructor(
 
     /** Clears cue history and stops current speech when the user seeks to a new position. */
     fun onSeek() {
+        controlSeq.incrementAndGet()
         cancelCarryOverTimer()
         queueState.resetAllHistory()
         engine.stop()
@@ -238,6 +245,7 @@ class SubtitleTtsCoordinator internal constructor(
 
     /** Clears cue history and stops current speech when the subtitle track is changed or disabled. */
     fun onSubtitleTrackChanged() {
+        controlSeq.incrementAndGet()
         cancelCarryOverTimer()
         queueState.resetAllHistory()
         engine.stop()
@@ -245,6 +253,7 @@ class SubtitleTtsCoordinator internal constructor(
 
     /** Stops active speech and clears any pending carry-over cue without wiping active cue snapshot. */
     fun stopSpeaking() {
+        controlSeq.incrementAndGet()
         cancelCarryOverTimer()
         queueState.resetActivePlayback()
         engine.stop()
@@ -255,6 +264,7 @@ class SubtitleTtsCoordinator internal constructor(
      * resume seek) while preserving recent spoken history for seamless in-place player rebuilds.
      */
     fun clearBufferedCue() {
+        controlSeq.incrementAndGet()
         cancelCarryOverTimer()
         queueState.clearBufferedActiveCue()
         engine.stop()
@@ -276,6 +286,34 @@ class SubtitleTtsCoordinator internal constructor(
             return
         }
 
+        val sessionSnap = currentSessionToken
+        val controlSnap = controlSeq.get()
+        workerScope.launch {
+            processSubtitleCueOnWorker(
+                rawText = rawText,
+                timingContext = timingContext,
+                sessionSnap = sessionSnap,
+                controlSnap = controlSnap,
+            )
+        }
+    }
+
+    private fun processSubtitleCueOnWorker(
+        rawText: String,
+        timingContext: SubtitleCuePlaybackContext?,
+        sessionSnap: Long,
+        controlSnap: Long,
+    ) {
+        val currentConfig = _config.value
+        if (!isSessionActive ||
+            !isPlaybackActive ||
+            currentSessionToken != sessionSnap ||
+            controlSeq.get() != controlSnap ||
+            !currentConfig.enabled
+        ) {
+            return
+        }
+
         engine.ensureInitialized(
             allowNetworkVoiceFallback = currentConfig.allowNetworkVoiceFallback,
             preferredLanguageCode = currentConfig.preferredLanguageCode,
@@ -288,7 +326,7 @@ class SubtitleTtsCoordinator internal constructor(
                     handlePlaybackCompleted(decision.expectedActiveGen)
                 } else {
                     val pendingBudgetMs = SubtitleTtsTimingCalculator.resolveSpeechBudgetMs(timingContext)
-                    if (decision.startCarryOverTimer || carryOverTimeoutJob == null) {
+                    if (decision.startCarryOverTimer || carryOverTimeoutJob == null || decision.queuedCount >= MAX_PENDING_QUEUE_SIZE) {
                         startCarryOverTimer(
                             expectedActiveGen = decision.expectedActiveGen,
                             pendingCueBudgetMs = pendingBudgetMs,
@@ -303,6 +341,7 @@ class SubtitleTtsCoordinator internal constructor(
                     cleanText = decision.cleanText,
                     budgetMs = decision.budgetMs,
                     config = currentConfig,
+                    backlogCount = 0,
                 )
             }
         }
@@ -319,40 +358,44 @@ class SubtitleTtsCoordinator internal constructor(
         overrideConfig: SubtitleTtsConfig? = null,
     ) {
         stopSpeaking()
-
+        val controlSnap = controlSeq.get()
         val effectiveConfig = overrideConfig ?: _config.value
-        engine.ensureInitialized(
-            allowNetworkVoiceFallback = effectiveConfig.allowNetworkVoiceFallback,
-            preferredLanguageCode = effectiveConfig.preferredLanguageCode,
-        )
 
-        val clampedVolume = SubtitleTtsTimingCalculator.clampVolume(
-            value = effectiveConfig.voiceVolume,
-            fallback = SubtitleTtsTimingCalculator.DEFAULT_VOICE_VOLUME,
-        )
-        val previewVolume = if (clampedVolume <= MIN_PREVIEW_VOLUME) {
-            FALLBACK_PREVIEW_VOLUME
-        } else {
-            clampedVolume
+        workerScope.launch {
+            if (controlSeq.get() != controlSnap) return@launch
+            engine.ensureInitialized(
+                allowNetworkVoiceFallback = effectiveConfig.allowNetworkVoiceFallback,
+                preferredLanguageCode = effectiveConfig.preferredLanguageCode,
+            )
+
+            val clampedVolume = SubtitleTtsTimingCalculator.clampVolume(
+                value = effectiveConfig.voiceVolume,
+                fallback = SubtitleTtsTimingCalculator.DEFAULT_VOICE_VOLUME,
+            )
+            val previewVolume = if (clampedVolume <= MIN_PREVIEW_VOLUME) {
+                FALLBACK_PREVIEW_VOLUME
+            } else {
+                clampedVolume
+            }
+            val cleanText = SubtitleTtsTextCleaner.clean(sampleText).ifBlank { sampleText.trim() }
+            val (_, finalSpeechText) = prepareSpeechText(cleanText, effectiveConfig)
+            if (finalSpeechText.isBlank() || controlSeq.get() != controlSnap) return@launch
+
+            _statusMessage.value = null
+            // Keep preview playback isolated from the movie cue queue so previewing a voice inside
+            // the player overlay never latches isSpeechActive or triggers queued playback advances.
+            engine.speak(
+                text = finalSpeechText,
+                voiceName = effectiveConfig.voiceName,
+                pitch = SubtitleTtsTimingCalculator.clampPitch(effectiveConfig.pitch),
+                speed = SubtitleTtsTimingCalculator.clampBaseSpeed(effectiveConfig.baseSpeed),
+                volume = previewVolume,
+                allowNetworkVoiceFallback = effectiveConfig.allowNetworkVoiceFallback,
+                preferredLanguageCode = effectiveConfig.preferredLanguageCode,
+                usePcmSinkIfAvailable = false,
+                onCompleted = null,
+            )
         }
-        val cleanText = SubtitleTtsTextCleaner.clean(sampleText).ifBlank { sampleText.trim() }
-        val (_, finalSpeechText) = prepareSpeechText(cleanText, effectiveConfig)
-        if (finalSpeechText.isBlank()) return
-
-        _statusMessage.value = null
-        // Keep preview playback isolated from the movie cue queue so previewing a voice inside
-        // the player overlay never latches isSpeechActive or triggers queued playback advances.
-        engine.speak(
-            text = finalSpeechText,
-            voiceName = effectiveConfig.voiceName,
-            pitch = SubtitleTtsTimingCalculator.clampPitch(effectiveConfig.pitch),
-            speed = SubtitleTtsTimingCalculator.clampBaseSpeed(effectiveConfig.baseSpeed),
-            volume = previewVolume,
-            allowNetworkVoiceFallback = effectiveConfig.allowNetworkVoiceFallback,
-            preferredLanguageCode = effectiveConfig.preferredLanguageCode,
-            usePcmSinkIfAvailable = false,
-            onCompleted = null,
-        )
     }
 
     /** Refreshes available Google TTS voices for [allowNetworkFallback] and [preferredLanguageCode]. */
@@ -414,6 +457,7 @@ class SubtitleTtsCoordinator internal constructor(
     }
 
     private fun releaseSessionInternal(preserveSpokenHistory: Boolean = false) {
+        controlSeq.incrementAndGet()
         isSessionActive = false
         isPlaybackActive = false
         cancelCarryOverTimer()
@@ -448,6 +492,7 @@ class SubtitleTtsCoordinator internal constructor(
         cleanText: String,
         budgetMs: Long?,
         config: SubtitleTtsConfig,
+        backlogCount: Int = 0,
     ) {
         val (spokenCleanText, finalSpeechText) = prepareSpeechText(cleanText, config)
         val targetSpeed = SubtitleTtsTimingCalculator.calculateTimingAwareSpeed(
@@ -456,6 +501,7 @@ class SubtitleTtsCoordinator internal constructor(
             baseSpeed = config.baseSpeed,
             autoSpeedEnabled = config.autoSpeedEnabled,
             maxAutoSpeed = config.maxAutoSpeed,
+            backlogCount = backlogCount,
         )
         val estimatedSpeechMs = SubtitleTtsTimingCalculator.estimateSpokenDurationMs(
             cleanText = spokenCleanText,
@@ -491,7 +537,7 @@ class SubtitleTtsCoordinator internal constructor(
         synchronized(timerLock) {
             speechWatchdogJob?.cancel()
             lateinit var job: Job
-            job = scope.launch(start = CoroutineStart.LAZY) {
+            job = workerScope.launch(start = CoroutineStart.LAZY) {
                 val initialDelayMs = (estimatedSpeechMs * 0.70).toLong().coerceIn(280L, 2_500L)
                 delay(initialDelayMs)
                 val hardDeadlineAtMs = activeSpeechStartedAtMs + (estimatedSpeechMs + 1_200L).coerceAtLeast(1_500L)
@@ -521,7 +567,7 @@ class SubtitleTtsCoordinator internal constructor(
     }
 
     private fun dispatchPlaybackCompleted(gen: Long) {
-        scope.launch {
+        workerScope.launch {
             handlePlaybackCompleted(gen)
         }
     }
@@ -548,6 +594,7 @@ class SubtitleTtsCoordinator internal constructor(
                     cleanText = decision.request.cleanText,
                     budgetMs = decision.adjustedBudgetMs,
                     config = currentConfig,
+                    backlogCount = decision.remainingQueuedCount,
                 )
             }
         }
@@ -570,7 +617,7 @@ class SubtitleTtsCoordinator internal constructor(
         synchronized(timerLock) {
             carryOverTimeoutJob?.cancel()
             lateinit var job: Job
-            job = scope.launch(start = CoroutineStart.LAZY) {
+            job = workerScope.launch(start = CoroutineStart.LAZY) {
                 val deadlineAtMs = defaultMonotonicNowMs() + waitLimitMs
                 while (defaultMonotonicNowMs() < deadlineAtMs) {
                     if (queueState.currentGen() != expectedActiveGen || !queueState.hasActiveSpeech()) {
@@ -617,6 +664,7 @@ class SubtitleTtsCoordinator internal constructor(
                             cleanText = decision.request.cleanText,
                             budgetMs = decision.adjustedBudgetMs,
                             config = currentConfig,
+                            backlogCount = decision.remainingQueuedCount,
                         )
                     }
                 }

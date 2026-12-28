@@ -4,6 +4,7 @@ import kotlin.math.abs
 
 internal const val MAX_CARRY_OVER_MS = 1500L
 internal const val MAX_QUEUE_STALE_MS = 2500L
+internal const val MAX_PENDING_QUEUE_SIZE = 2
 
 private const val NANOS_PER_MILLI = 1_000_000L
 private const val MAX_RECENT_SPOKEN_LINES = 12
@@ -37,6 +38,7 @@ internal sealed interface CueDispatchDecision {
     data class QueuedPending(
         val expectedActiveGen: Long,
         val startCarryOverTimer: Boolean,
+        val queuedCount: Int = 1,
     ) : CueDispatchDecision
 
     data object Ignored : CueDispatchDecision
@@ -47,6 +49,7 @@ internal sealed interface CompletionAdvanceDecision {
         val playbackGen: Long,
         val request: PendingCueRequest,
         val adjustedBudgetMs: Long?,
+        val remainingQueuedCount: Int = 0,
     ) : CompletionAdvanceDecision
 
     data object DroppedStale : CompletionAdvanceDecision
@@ -86,7 +89,7 @@ internal class SubtitleTtsCueQueueState(
     private var lastSpokenKey: String = ""
     private var isSpeechActive: Boolean = false
     private var activePlaybackGen: Long = 0L
-    private var pendingCue: PendingCueRequest? = null
+    private val pendingQueue = ArrayDeque<PendingCueRequest>(MAX_PENDING_QUEUE_SIZE + 1)
 
     fun recordRawCueWhenDisabled(rawText: String, timingContext: SubtitleCuePlaybackContext?) {
         synchronized(lock) {
@@ -187,21 +190,27 @@ internal class SubtitleTtsCueQueueState(
         }
 
         if (waitForCueCompletion && isSpeechActive) {
-            val hadPending = pendingCue != null
-            pendingCue = PendingCueRequest(
-                rawText = rawText,
-                cleanText = effectiveCleanText,
-                cleanLines = novelLines,
-                timingContext = timingContext,
-                arrivedAtMs = now,
+            val hadPending = pendingQueue.isNotEmpty()
+            while (pendingQueue.size >= MAX_PENDING_QUEUE_SIZE) {
+                pendingQueue.removeFirst()
+            }
+            pendingQueue.addLast(
+                PendingCueRequest(
+                    rawText = rawText,
+                    cleanText = effectiveCleanText,
+                    cleanLines = novelLines,
+                    timingContext = timingContext,
+                    arrivedAtMs = now,
+                )
             )
             return@synchronized CueDispatchDecision.QueuedPending(
                 expectedActiveGen = activePlaybackGen,
                 startCarryOverTimer = !hadPending,
+                queuedCount = pendingQueue.size,
             )
         }
 
-        pendingCue = null
+        pendingQueue.clear()
         recordSpokenLinesLocked(novelLines, cleanedLines, effectiveKey, cueStartMs, cueEndMs, now)
         isSpeechActive = true
         val gen = ++activePlaybackGen
@@ -229,7 +238,11 @@ internal class SubtitleTtsCueQueueState(
     }
 
     fun hasPendingCue(): Boolean = synchronized(lock) {
-        pendingCue != null
+        pendingQueue.isNotEmpty()
+    }
+
+    fun pendingCount(): Int = synchronized(lock) {
+        pendingQueue.size
     }
 
     fun clearActiveIfGen(gen: Long) {
@@ -258,51 +271,61 @@ internal class SubtitleTtsCueQueueState(
     }
 
     private fun consumePendingCueLocked(): CompletionAdvanceDecision {
-        val next = pendingCue ?: return CompletionAdvanceDecision.Idle
-        pendingCue = null
+        if (pendingQueue.isEmpty()) return CompletionAdvanceDecision.Idle
 
         val now = nowMs()
-        val overdueMs = (now - next.arrivedAtMs).coerceAtLeast(0L)
-        if (overdueMs > maxQueueStaleMs) {
-            return CompletionAdvanceDecision.DroppedStale
+        while (pendingQueue.isNotEmpty()) {
+            val next = pendingQueue.removeFirst()
+            val overdueMs = (now - next.arrivedAtMs).coerceAtLeast(0L)
+            if (overdueMs > maxQueueStaleMs) {
+                if (pendingQueue.isEmpty()) {
+                    return CompletionAdvanceDecision.DroppedStale
+                }
+                continue
+            }
+
+            val originalBudgetMs = SubtitleTtsTimingCalculator.resolveSpeechBudgetMs(next.timingContext)
+            val adjustedBudgetMs = originalBudgetMs?.let { budget ->
+                (budget - overdueMs).coerceAtLeast(SubtitleTtsTimingCalculator.MIN_SPEECH_BUDGET_MS)
+            }
+
+            val effectiveKey = SubtitleTtsTextCleaner.normalizeLineKey(next.cleanText)
+            val cueStartMs = next.timingContext?.currentCue?.startMs
+            val cueEndMs = next.timingContext?.currentCue?.endMs
+            recordSpokenLinesLocked(next.cleanLines, next.cleanLines, effectiveKey, cueStartMs, cueEndMs, now)
+
+            isSpeechActive = true
+            val gen = ++activePlaybackGen
+
+            return CompletionAdvanceDecision.SpeakQueued(
+                playbackGen = gen,
+                request = next,
+                adjustedBudgetMs = adjustedBudgetMs,
+                remainingQueuedCount = pendingQueue.size,
+            )
         }
 
-        val originalBudgetMs = SubtitleTtsTimingCalculator.resolveSpeechBudgetMs(next.timingContext)
-        val adjustedBudgetMs = originalBudgetMs?.let { budget ->
-            (budget - overdueMs).coerceAtLeast(SubtitleTtsTimingCalculator.MIN_SPEECH_BUDGET_MS)
-        }
-
-        val effectiveKey = SubtitleTtsTextCleaner.normalizeLineKey(next.cleanText)
-        val cueStartMs = next.timingContext?.currentCue?.startMs
-        val cueEndMs = next.timingContext?.currentCue?.endMs
-        recordSpokenLinesLocked(next.cleanLines, next.cleanLines, effectiveKey, cueStartMs, cueEndMs, now)
-
-        isSpeechActive = true
-        val gen = ++activePlaybackGen
-
-        return CompletionAdvanceDecision.SpeakQueued(
-            playbackGen = gen,
-            request = next,
-            adjustedBudgetMs = adjustedBudgetMs,
-        )
+        return CompletionAdvanceDecision.DroppedStale
     }
 
     fun clearPendingQueue() {
         synchronized(lock) {
-            pendingCue = null
+            pendingQueue.clear()
         }
     }
 
     /**
-     * Stops active speech and discards any pending cue while preserving already-spoken history
+     * Stops active speech and discards any pending cues while preserving already-spoken history
      * and already-spoken on-screen lines (removing only un-spoken pending lines so resuming
      * can speak a cue that never got to play without repeating spoken lines).
      */
     fun resetActivePlayback(): Long = synchronized(lock) {
-        pendingCue?.cleanLines?.forEach { pendingLine ->
-            activeScreenLines.remove(SubtitleTtsTextCleaner.normalizeLineKey(pendingLine))
+        for (pending in pendingQueue) {
+            pending.cleanLines.forEach { pendingLine ->
+                activeScreenLines.remove(SubtitleTtsTextCleaner.normalizeLineKey(pendingLine))
+            }
         }
-        pendingCue = null
+        pendingQueue.clear()
         isSpeechActive = false
         ++activePlaybackGen
     }
@@ -311,7 +334,7 @@ internal class SubtitleTtsCueQueueState(
     fun clearBufferedActiveCue(): Long = synchronized(lock) {
         lastActiveRawText = ""
         lastActiveTimingContext = null
-        pendingCue = null
+        pendingQueue.clear()
         activeScreenLines.clear()
         isSpeechActive = false
         ++activePlaybackGen
@@ -324,7 +347,7 @@ internal class SubtitleTtsCueQueueState(
         activeScreenLines.clear()
         recentSpokenLines.clear()
         lastSpokenKey = ""
-        pendingCue = null
+        pendingQueue.clear()
         isSpeechActive = false
         ++activePlaybackGen
     }
@@ -436,19 +459,22 @@ internal class SubtitleTtsCueQueueState(
         cueStartMs: Long?,
         now: Long,
     ): Boolean {
-        val currentPending = pendingCue ?: return false
-        val pendingKey = SubtitleTtsTextCleaner.normalizeLineKey(currentPending.cleanText)
-        if (effectiveKey != pendingKey) return false
-        val pendingStartMs = currentPending.timingContext?.currentCue?.startMs
-        val pendingEndMs = currentPending.timingContext?.currentCue?.endMs
-        return when {
-            cueStartMs == null || pendingStartMs == null ->
-                (now - currentPending.arrivedAtMs).coerceAtLeast(0L) <= NULL_TIMING_DEDUP_WINDOW_MS
-            cueStartMs == pendingStartMs -> true
-            pendingEndMs != null ->
-                cueStartMs in (pendingStartMs - TIMING_JITTER_TOLERANCE_MS)..(pendingEndMs + CONTINUOUS_CUE_GAP_MS)
-            else -> abs(cueStartMs - pendingStartMs) <= TIMING_JITTER_TOLERANCE_MS
+        for (currentPending in pendingQueue) {
+            val pendingKey = SubtitleTtsTextCleaner.normalizeLineKey(currentPending.cleanText)
+            if (effectiveKey != pendingKey) continue
+            val pendingStartMs = currentPending.timingContext?.currentCue?.startMs
+            val pendingEndMs = currentPending.timingContext?.currentCue?.endMs
+            val matches = when {
+                cueStartMs == null || pendingStartMs == null ->
+                    (now - currentPending.arrivedAtMs).coerceAtLeast(0L) <= NULL_TIMING_DEDUP_WINDOW_MS
+                cueStartMs == pendingStartMs -> true
+                pendingEndMs != null ->
+                    cueStartMs in (pendingStartMs - TIMING_JITTER_TOLERANCE_MS)..(pendingEndMs + CONTINUOUS_CUE_GAP_MS)
+                else -> abs(cueStartMs - pendingStartMs) <= TIMING_JITTER_TOLERANCE_MS
+            }
+            if (matches) return true
         }
+        return false
     }
 
     private fun recordSpokenLinesLocked(

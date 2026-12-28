@@ -18,6 +18,7 @@ import coil3.request.crossfade
 import com.nuvio.tv.core.image.ArtworkMemoryCache
 import com.nuvio.tv.core.image.CustomPosterFallbackInterceptor
 import com.nuvio.tv.core.image.HomePosterPriority
+import com.nuvio.tv.core.image.HomePosterScroll
 import com.nuvio.tv.core.image.HomePosterViewport
 import com.nuvio.tv.core.image.HomePostersOnDisk
 import com.nuvio.tv.core.image.HomeStartCalm
@@ -122,6 +123,22 @@ private class WarmupScan(
     fun next(): Int = indices[cursor++]
 }
 
+internal fun isHomePosterWarmupIdle(
+    verticalScrolling: Boolean,
+    viewportScrolling: Boolean,
+    verticalGlideActive: Boolean,
+    holdScrolling: Boolean,
+    horizontalHoldScrolling: Boolean,
+    viewportHorizontalScrolling: Boolean,
+    globalScrollSignal: Boolean
+): Boolean = !verticalScrolling &&
+    !viewportScrolling &&
+    !verticalGlideActive &&
+    !holdScrolling &&
+    !horizontalHoldScrolling &&
+    !viewportHorizontalScrolling &&
+    !globalScrollSignal
+
 /**
  * Background Home poster warm-up for [FastModernHomeRowsList] when idle:
  * 1. Offscreen cards of visible rows.
@@ -137,6 +154,7 @@ internal fun FastHomePosterWarmup(
     focusedItemByRow: Map<String, Int>,
     isVerticalScrolling: () -> Boolean,
     isVerticalGlideActive: () -> Boolean,
+    isHorizontalHoldScrolling: () -> Boolean = { false },
     isConstrainedDevice: Boolean,
     rowCardDimensionsPx: (String) -> Triple<Int, Int, Float>
 ) {
@@ -146,14 +164,19 @@ internal fun FastHomePosterWarmup(
     val latestFocused = rememberUpdatedState(focusedItemByRow)
     val latestIsVerticalScrolling = rememberUpdatedState(isVerticalScrolling)
     val latestIsVerticalGlide = rememberUpdatedState(isVerticalGlideActive)
+    val latestIsHorizontalHold = rememberUpdatedState(isHorizontalHoldScrolling)
     val latestCardDims = rememberUpdatedState(rowCardDimensionsPx)
 
     LaunchedEffect(viewport, loader, isConstrainedDevice) {
-        fun isIdle(): Boolean =
-            !viewport.scrolling &&
-                !latestIsVerticalScrolling.value() &&
-                !latestIsVerticalGlide.value() &&
-                !LeanbackArtworkLoader.isHoldScrolling
+        fun isIdle(): Boolean = isHomePosterWarmupIdle(
+            verticalScrolling = latestIsVerticalScrolling.value(),
+            viewportScrolling = viewport.scrolling,
+            verticalGlideActive = latestIsVerticalGlide.value(),
+            holdScrolling = LeanbackArtworkLoader.isHoldScrolling,
+            horizontalHoldScrolling = latestIsHorizontalHold.value(),
+            viewportHorizontalScrolling = viewport.horizontalScrolling,
+            globalScrollSignal = HomePosterScroll.scrolling
+        )
 
         val seenOnDisk = HashSet<String>()
         var previousFirstRow = -1
@@ -197,7 +220,9 @@ internal fun FastHomePosterWarmup(
                 }.first { it }
                 changed.set(true)
             }
-            fun stillCurrent(): Boolean = !changed.get() && isIdle()
+            fun stillCurrent(): Boolean = !changed.get() &&
+                isIdle() &&
+                homeWarmupFocusWaitMs(SystemClock.uptimeMillis() - viewport.lastFocusMoveAtMs) <= 0L
 
             val memoryAheadRows = if (isConstrainedDevice) 1 else 3
             val diskWarmScreens = if (isConstrainedDevice) 2 else 3

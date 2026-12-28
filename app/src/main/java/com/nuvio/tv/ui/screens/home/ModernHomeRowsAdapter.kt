@@ -122,6 +122,7 @@ internal class ModernHomeRowsAdapter(
     var onVerticalHoldRelease: () -> Unit = {}
     var onNavigateLeftOnFirstItem: (rowKey: String) -> Boolean = { false }
     var onNavigateBackToFirst: (rowKey: String, grid: ModernInteropHorizontalGridView) -> Boolean = { _, _ -> false }
+    var onHorizontalHoldChanged: (Boolean) -> Unit = {}
     var onBackdropInteraction: () -> Unit = {}
     var onExpandedTrailerEnded: () -> Unit = {}
 
@@ -239,6 +240,23 @@ internal class ModernHomeRowsAdapter(
                 holder.floatingRingView.hideRing(false)
             }
         }
+    }
+
+    /**
+     * Pre-warms at most ONE card ViewHolder per idle frame into [sharedCardPool] so the first
+     * horizontal hold after Home opens hits warm recycled cards instead of bursting inflation.
+     */
+    fun prewarmNextCardHolder(targetCards: Int): Boolean {
+        val currentCards = sharedCardPool.getRecycledViewCount(LeanbackPoolManager.VIEW_TYPE_MODERN_CARD)
+        if (currentCards >= targetCards) return false
+        val seedHolder = attachedHolders.firstOrNull() ?: return false
+        if (!seedHolder.gridView.isAttachedToWindow) return false
+        val cardHolder = seedHolder.rowAdapter.createViewHolder(
+            seedHolder.gridView,
+            LeanbackPoolManager.VIEW_TYPE_MODERN_CARD
+        )
+        sharedCardPool.putRecycledView(cardHolder)
+        return currentCards + 1 < targetCards
     }
 
     fun refreshAllVisibleRowImages() {
@@ -419,6 +437,7 @@ internal class ModernHomeRowsAdapter(
             val rk = holderRef.boundRowKey
             if (rk != null) onNavigateBackToFirst(rk, gridView) else false
         }
+        gridView.onHorizontalHoldChanged = { holding -> onHorizontalHoldChanged(holding) }
         gridView.canTakeFocus = {
             val rk = holderRef.boundRowKey
             rk != null && !isSidebarExpandedProvider() && rk == activeRowKeyProvider()

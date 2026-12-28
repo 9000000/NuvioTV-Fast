@@ -17,6 +17,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.core.graphics.ColorUtils
 import androidx.recyclerview.widget.RecyclerView
+import com.nuvio.tv.core.device.DeviceMemoryTier
 import com.nuvio.tv.ui.leanback.core.FocusArrivalTracker
 import com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec
 import com.nuvio.tv.ui.leanback.core.LeanbackThemeStyle
@@ -757,6 +758,7 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
         val h = if (drawnCardHeightPx > 0) minOf(drawnCardHeightPx.toFloat(), availH) else availH
         if (w <= 0f || h <= 0f) return
 
+        val prismRich = !(prismHoldOrbitRequested && DeviceMemoryTier.isConstrained)
         if (themeStyle.isPrismBorder) {
             val painter = prismPainter ?: PrismGlintPainter().also { prismPainter = it }
             if (isAnimatingTargetSize) {
@@ -781,7 +783,7 @@ class ModernRowFloatingFocusRingView(context: Context) : View(context) {
                     isOval = false,
                     density = prismDensity,
                     offsetDp = PrismGlintPainter.DEFAULT_OFFSET_DP,
-                    rich = true
+                    rich = prismRich
                 )
                 if (prismUseExplicitPhase) {
                     painter.drawAtPhase(

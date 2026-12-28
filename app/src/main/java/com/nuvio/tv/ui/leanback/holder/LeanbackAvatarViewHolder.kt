@@ -159,7 +159,7 @@ class LeanbackAvatarViewHolder(
                     heightPx = diameter,
                     isStillBound = { currentItem?.key == boundKey },
                     onCacheHit = { result ->
-                        cardContainer.background = null
+                        hidePlaceholderBackground()
                         initialsText?.visibility = View.GONE
                         resolveDominantColorFromImage(
                             result = result,
@@ -169,7 +169,7 @@ class LeanbackAvatarViewHolder(
                         )
                     },
                     onAsyncSuccess = { result ->
-                        cardContainer.background = null
+                        hidePlaceholderBackground()
                         initialsText?.visibility = View.GONE
                         resolveDominantColorFromImage(
                             result = result,

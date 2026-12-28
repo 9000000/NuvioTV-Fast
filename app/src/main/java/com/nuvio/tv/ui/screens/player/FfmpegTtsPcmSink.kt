@@ -2,82 +2,30 @@ package com.nuvio.tv.ui.screens.player
 
 import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer
 import com.nuvio.tv.core.tts.TtsPcmSink
-import java.lang.reflect.Method
 
 /**
- * Reflection-safe bridge into [FfmpegAudioRenderer]'s native 5.1 AC-3 TTS mixer methods.
+ * Direct zero-reflection bridge into [FfmpegAudioRenderer]'s native 5.1 AC-3 TTS mixer methods.
  *
- * Caching the reflected [Method] handles avoids per-chunk lookup overhead while gracefully
- * degrading to `false`/no-op if an older prebuilt FFmpeg AAR without TTS mix hooks is loaded.
+ * Calls the typed methods directly with zero varargs/boxing allocations on the hot PCM streaming
+ * path, while still degrading gracefully to `false`/no-op if an older prebuilt FFmpeg AAR without
+ * TTS mix hooks is ever loaded (latched once on [LinkageError]).
  */
 internal object FfmpegTtsAc3Bridge {
 
-    private data class Handles(
-        val setTtsMixConfig: Method?,
-        val pushTtsPcm: Method?,
-        val clearTtsPcm: Method?,
-        val getTtsBufferedMs: Method?,
-        val isTtsAc3MixActive: Method?,
-    ) {
-        val supported: Boolean
-            get() = setTtsMixConfig != null &&
-                pushTtsPcm != null &&
-                clearTtsPcm != null &&
-                getTtsBufferedMs != null &&
-                isTtsAc3MixActive != null
-    }
-
     @Volatile
-    private var cachedClass: Class<*>? = null
-
-    @Volatile
-    private var cachedHandles: Handles? = null
-
-    private fun resolve(renderer: FfmpegAudioRenderer): Handles {
-        val clazz = renderer.javaClass
-        val existing = cachedHandles
-        if (existing != null && cachedClass == clazz) {
-            return existing
-        }
-        val handles = Handles(
-            setTtsMixConfig = runCatching {
-                clazz.getMethod(
-                    "setTtsMixConfig",
-                    Boolean::class.javaPrimitiveType,
-                    Float::class.javaPrimitiveType,
-                    Float::class.javaPrimitiveType,
-                    Float::class.javaPrimitiveType,
-                )
-            }.getOrNull(),
-            pushTtsPcm = runCatching {
-                clazz.getMethod(
-                    "pushTtsPcm",
-                    ByteArray::class.java,
-                    Int::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType,
-                    Int::class.javaPrimitiveType,
-                    Boolean::class.javaPrimitiveType,
-                )
-            }.getOrNull(),
-            clearTtsPcm = runCatching {
-                clazz.getMethod("clearTtsPcm")
-            }.getOrNull(),
-            getTtsBufferedMs = runCatching {
-                clazz.getMethod("getTtsBufferedMs")
-            }.getOrNull(),
-            isTtsAc3MixActive = runCatching {
-                clazz.getMethod("isTtsAc3MixActive")
-            }.getOrNull(),
-        )
-        cachedClass = clazz
-        cachedHandles = handles
-        return handles
-    }
+    private var directMethodsUnavailable: Boolean = false
 
     fun isSupported(renderer: FfmpegAudioRenderer?): Boolean {
-        if (renderer == null) return false
-        return resolve(renderer).supported
+        if (renderer == null || directMethodsUnavailable) return false
+        return try {
+            renderer.isTtsAc3MixActive()
+            true
+        } catch (_: LinkageError) {
+            directMethodsUnavailable = true
+            false
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     fun setTtsMixConfig(
@@ -87,12 +35,16 @@ internal object FfmpegTtsAc3Bridge {
         centerDuckGain: Float,
         surroundDuckGain: Float,
     ): Boolean {
-        if (renderer == null) return false
-        val method = resolve(renderer).setTtsMixConfig ?: return false
-        return runCatching {
-            method.invoke(renderer, enabled, voiceGain, centerDuckGain, surroundDuckGain)
+        if (renderer == null || directMethodsUnavailable) return false
+        return try {
+            renderer.setTtsMixConfig(enabled, voiceGain, centerDuckGain, surroundDuckGain)
             true
-        }.getOrDefault(false)
+        } catch (_: LinkageError) {
+            directMethodsUnavailable = true
+            false
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     fun pushTtsPcm(
@@ -104,11 +56,9 @@ internal object FfmpegTtsAc3Bridge {
         channelCount: Int,
         isFloat: Boolean,
     ) {
-        if (renderer == null) return
-        val method = resolve(renderer).pushTtsPcm ?: return
-        runCatching {
-            method.invoke(
-                renderer,
+        if (renderer == null || directMethodsUnavailable) return
+        try {
+            renderer.pushTtsPcm(
                 pcmData,
                 offsetBytes,
                 lengthBytes,
@@ -116,25 +66,46 @@ internal object FfmpegTtsAc3Bridge {
                 channelCount,
                 isFloat,
             )
+        } catch (_: LinkageError) {
+            directMethodsUnavailable = true
+        } catch (_: Throwable) {
+            // Best-effort PCM delivery; never crash TTS worker thread.
         }
     }
 
     fun clearTtsPcm(renderer: FfmpegAudioRenderer?) {
-        if (renderer == null) return
-        val method = resolve(renderer).clearTtsPcm ?: return
-        runCatching { method.invoke(renderer) }
+        if (renderer == null || directMethodsUnavailable) return
+        try {
+            renderer.clearTtsPcm()
+        } catch (_: LinkageError) {
+            directMethodsUnavailable = true
+        } catch (_: Throwable) {
+            // Ignore
+        }
     }
 
     fun getTtsBufferedMs(renderer: FfmpegAudioRenderer?): Int {
-        if (renderer == null) return 0
-        val method = resolve(renderer).getTtsBufferedMs ?: return 0
-        return runCatching { (method.invoke(renderer) as? Int) ?: 0 }.getOrDefault(0)
+        if (renderer == null || directMethodsUnavailable) return 0
+        return try {
+            renderer.getTtsBufferedMs()
+        } catch (_: LinkageError) {
+            directMethodsUnavailable = true
+            0
+        } catch (_: Throwable) {
+            0
+        }
     }
 
     fun isTtsAc3MixActive(renderer: FfmpegAudioRenderer?): Boolean {
-        if (renderer == null) return false
-        val method = resolve(renderer).isTtsAc3MixActive ?: return false
-        return runCatching { (method.invoke(renderer) as? Boolean) == true }.getOrDefault(false)
+        if (renderer == null || directMethodsUnavailable) return false
+        return try {
+            renderer.isTtsAc3MixActive()
+        } catch (_: LinkageError) {
+            directMethodsUnavailable = true
+            false
+        } catch (_: Throwable) {
+            false
+        }
     }
 }
 

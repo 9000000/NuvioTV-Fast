@@ -332,4 +332,48 @@ class SubtitleTtsTimingCalculatorTest {
         )
         assertEquals(550L, cappedWait)
     }
+
+    @Test
+    fun backlogCountAcceleratesSpeechSpeedToFinishQueuedSentences() {
+        val sentence = "Chúng ta phải rời khỏi đây ngay lập tức."
+        val normalSpeed = SubtitleTtsTimingCalculator.calculateTimingAwareSpeed(
+            cleanText = sentence,
+            budgetMs = 3_500L,
+            baseSpeed = 1.4f,
+            autoSpeedEnabled = true,
+            maxAutoSpeed = 2.5f,
+            backlogCount = 0,
+        )
+        val oneQueuedSpeed = SubtitleTtsTimingCalculator.calculateTimingAwareSpeed(
+            cleanText = sentence,
+            budgetMs = 3_500L,
+            baseSpeed = 1.4f,
+            autoSpeedEnabled = true,
+            maxAutoSpeed = 2.5f,
+            backlogCount = 1,
+        )
+        val twoQueuedSpeed = SubtitleTtsTimingCalculator.calculateTimingAwareSpeed(
+            cleanText = sentence,
+            budgetMs = 3_500L,
+            baseSpeed = 1.4f,
+            autoSpeedEnabled = true,
+            maxAutoSpeed = 2.5f,
+            backlogCount = 2,
+        )
+
+        assertEquals(1.4f, normalSpeed, 0.001f)
+        assertTrue("Expected 1-queued speed ($oneQueuedSpeed) > normal ($normalSpeed)", oneQueuedSpeed > normalSpeed)
+        assertTrue("Expected 2-queued speed ($twoQueuedSpeed) > 1-queued ($oneQueuedSpeed)", twoQueuedSpeed > oneQueuedSpeed)
+        assertTrue("Must respect maxAutoSpeed cap", twoQueuedSpeed <= 2.5f)
+
+        val disabledAutoSpeed = SubtitleTtsTimingCalculator.calculateTimingAwareSpeed(
+            cleanText = sentence,
+            budgetMs = 3_500L,
+            baseSpeed = 1.4f,
+            autoSpeedEnabled = false,
+            maxAutoSpeed = 2.5f,
+            backlogCount = 2,
+        )
+        assertEquals(1.4f, disabledAutoSpeed, 0.001f)
+    }
 }

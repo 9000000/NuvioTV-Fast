@@ -100,7 +100,11 @@ class PlayerSettingsDataStoreTtsMutualExclusionTest {
         val profileManager = mockk<ProfileManager>(relaxed = true) {
             every { this@mockk.activeProfileId } returns activeProfileId
         }
-        val context = mockk<Context>(relaxed = true)
+        val tempFilesDir = java.io.File(System.getProperty("java.io.tmpdir"), "nuvio_tts_mutual_test")
+        val context = mockk<Context>(relaxed = true) {
+            every { filesDir } returns tempFilesDir
+            every { applicationContext } returns this
+        }
         val playerDataStore = PlayerSettingsDataStore(factory, profileManager, context)
         val ttsDataStore = TtsSettingsDataStore(factory, profileManager)
         return Harness(playerDataStore, ttsDataStore, stores)

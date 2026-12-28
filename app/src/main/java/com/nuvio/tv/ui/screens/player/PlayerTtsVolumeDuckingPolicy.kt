@@ -30,6 +30,23 @@ object PlayerTtsVolumeDuckingPolicy {
     }
 
     /**
+     * Resolves the `ExoPlayer.volume` scale without double-ducking when
+     * [TtsStereoDownmixAudioProcessor] is already applying in-pipeline PCM ducking.
+     *
+     * When the PCM processor is actively ducking samples, `ExoPlayer.volume` stays at `1.0f` so
+     * a configured `0.25f` movie volume is not squared to `0.0625f` on HALs that honor
+     * `AudioTrack.setVolume`. When the processor is inactive, `ExoPlayer.volume` receives
+     * [duckingScale] as a fallback.
+     */
+    fun resolveExoPlayerVolumeScale(
+        duckingScale: Float,
+        isPcmProcessorDuckingActive: Boolean
+    ): Float {
+        if (isPcmProcessorDuckingActive) return MAX_DUCKING_VOLUME_SCALE
+        return duckingScale.coerceIn(MIN_DUCKING_VOLUME_SCALE, MAX_DUCKING_VOLUME_SCALE)
+    }
+
+    /**
      * Emits (isSpeaking, movieVolume) whenever either input changes, so a movie volume adjusted
      * mid-speech is applied immediately instead of waiting for the next speaking transition.
      */

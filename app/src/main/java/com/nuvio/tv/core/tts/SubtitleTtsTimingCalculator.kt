@@ -112,11 +112,15 @@ object SubtitleTtsTimingCalculator {
         return BASE_UTTERANCE_OVERHEAD_MS + wordsDurationMs + countPunctuationPauseMs(trimmed)
     }
 
+    private const val BACKLOG_BUDGET_COMPRESSION = 0.45f
+    private const val BACKLOG_SPEED_BOOST = 0.22f
+
     /**
      * Calculates the target speech speed to fit [cleanText] within [budgetMs].
      *
      * Keeps [baseSpeed] untouched when auto-speed is disabled or when estimated duration already
-     * fits within [budgetMs], and falls back to length-based scaling when [budgetMs] is `null`.
+     * fits within [budgetMs] (with no queued backlog), and scales faster up to [maxAutoSpeed]
+     * when [backlogCount] > 0 so rapid dialogue finishes every queued sentence without dropping lines.
      */
     fun calculateTimingAwareSpeed(
         cleanText: String,
@@ -124,6 +128,7 @@ object SubtitleTtsTimingCalculator {
         baseSpeed: Float,
         autoSpeedEnabled: Boolean,
         maxAutoSpeed: Float = DEFAULT_MAX_AUTO_SPEED,
+        backlogCount: Int = 0,
     ): Float {
         val safeBaseSpeed = clampBaseSpeed(baseSpeed)
         if (!autoSpeedEnabled) {
@@ -131,30 +136,50 @@ object SubtitleTtsTimingCalculator {
         }
 
         val safeMaxSpeed = resolveSafeMaxSpeed(safeBaseSpeed, maxAutoSpeed)
+        val safeBacklog = backlogCount.coerceAtLeast(0)
+        val backlogFloorSpeed = if (safeBacklog > 0) {
+            (safeBaseSpeed * (1f + safeBacklog * BACKLOG_SPEED_BOOST)).coerceIn(safeBaseSpeed, safeMaxSpeed)
+        } else {
+            safeBaseSpeed
+        }
+
         if (budgetMs == null) {
-            return SubtitleTtsTextCleaner.calculateEffectiveSpeed(
+            val lengthSpeed = SubtitleTtsTextCleaner.calculateEffectiveSpeed(
                 cleanText = cleanText,
                 baseSpeed = safeBaseSpeed,
                 autoSpeedEnabled = true,
                 maxAutoSpeed = safeMaxSpeed,
             )
+            val boosted = if (safeBacklog > 0) {
+                (lengthSpeed * (1f + safeBacklog * BACKLOG_SPEED_BOOST)).coerceIn(backlogFloorSpeed, safeMaxSpeed)
+            } else {
+                lengthSpeed
+            }
+            return boosted
         }
 
         val naturalDurationMs = estimateNaturalDurationMs(cleanText)
         if (naturalDurationMs <= 0L) {
-            return safeBaseSpeed
+            return backlogFloorSpeed
         }
         if (budgetMs <= 0L) {
             return safeMaxSpeed
         }
 
-        val estimatedAtBaseMs = naturalDurationMs.toFloat() / safeBaseSpeed
-        if (estimatedAtBaseMs <= budgetMs.toFloat()) {
-            return safeBaseSpeed
+        val effectiveBudgetMs = if (safeBacklog > 0) {
+            (budgetMs.toFloat() / (1f + safeBacklog * BACKLOG_BUDGET_COMPRESSION))
+                .coerceAtLeast(MIN_SPEECH_BUDGET_MS.toFloat())
+        } else {
+            budgetMs.toFloat()
         }
 
-        val requiredSpeed = safeBaseSpeed * (estimatedAtBaseMs / budgetMs.toFloat())
-        return requiredSpeed.coerceIn(safeBaseSpeed, safeMaxSpeed)
+        val estimatedAtBaseMs = naturalDurationMs.toFloat() / safeBaseSpeed
+        if (estimatedAtBaseMs <= effectiveBudgetMs) {
+            return backlogFloorSpeed
+        }
+
+        val requiredSpeed = safeBaseSpeed * (estimatedAtBaseMs / effectiveBudgetMs)
+        return requiredSpeed.coerceIn(backlogFloorSpeed, safeMaxSpeed)
     }
 
     /** Clamps [value] into `[min, max]` if finite, otherwise returns [fallback]. */

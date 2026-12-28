@@ -36,6 +36,106 @@ internal fun PlayerRuntimeController.activeTtsAc3MixLookaheadUs(): Long =
         leadMs = _uiState.value.ttsConfig.surroundLeadMs
     )
 
+/**
+ * Resolves timing metadata (`startMs`, `endMs`, `nextCueStartMs`) for built-in Media3 subtitle
+ * tracks using an O(log N) in-memory lookup against any cached container timeline (zero I/O),
+ * falling back to the live adjusted media clock so consecutive identical lines never collide.
+ */
+internal fun PlayerRuntimeController.buildBuiltInTtsTimingContext(
+    cues: List<androidx.media3.common.text.Cue>,
+): com.nuvio.tv.core.tts.SubtitleCuePlaybackContext? {
+    if (!_uiState.value.ttsConfig.enabled) return null
+    val text = cues.mapNotNull { it.text?.toString()?.trim()?.takeIf(String::isNotBlank) }
+        .joinToString("\n")
+    if (text.isBlank()) return null
+
+    val player = _exoPlayer
+    val playbackSpeed = player?.playbackParameters?.speed
+        ?.takeIf { it.isFinite() && it > 0.05f }
+        ?: _uiState.value.playbackSpeed
+    val basePosMs = player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+    val adjustedPosMs = (
+        basePosMs +
+            (audioDelayUs.get() - subtitleDelayUs.get() - streamSubtitleDelayUs.get() + activeTtsAc3MixLookaheadUs()) / 1_000L
+        ).coerceAtLeast(0L)
+
+    val indexed = com.nuvio.tv.ui.screens.player.autosync.EmbeddedSubtitleTimelineLoader.peekCached(
+        sourceUrl = currentStreamUrl,
+        sourceHeaders = currentHeaders,
+    )
+    if (indexed != null && indexed.tracks.isNotEmpty()) {
+        val selectedTrack = _uiState.value.subtitleTracks.getOrNull(_uiState.value.selectedSubtitleTrackIndex)
+        val targetLang = selectedTrack?.language?.trim()?.lowercase()?.substringBefore('-')
+        val refTrack = indexed.tracks.firstOrNull { track ->
+            val trackLang = track.language?.trim()?.lowercase()?.substringBefore('-')
+            targetLang != null && trackLang == targetLang && track.cues.isNotEmpty()
+        } ?: indexed.tracks.firstOrNull { it.cues.isNotEmpty() }
+
+        val refCues = refTrack?.cues
+        if (!refCues.isNullOrEmpty()) {
+            val matchIndex = findClosestIndexedCueIndex(refCues, adjustedPosMs)
+            if (matchIndex >= 0) {
+                val matched = refCues[matchIndex]
+                val nextStart = refCues.getOrNull(matchIndex + 1)?.startTimeMs
+                return com.nuvio.tv.core.tts.SubtitleTimelineTimingHelper.createTimingContext(
+                    rawText = text,
+                    startMs = matched.startTimeMs,
+                    endMs = matched.endTimeMs,
+                    playbackSpeed = playbackSpeed,
+                    nextCueStartMs = nextStart,
+                    positionMs = adjustedPosMs,
+                )
+            }
+        }
+    }
+
+    return com.nuvio.tv.core.tts.SubtitleCuePlaybackContext(
+        currentCue = com.nuvio.tv.core.tts.TimedSpeechCue(
+            rawText = text,
+            startMs = adjustedPosMs,
+            endMs = null,
+            nextCueStartMs = null,
+        ),
+        playbackSpeed = playbackSpeed,
+        positionMs = adjustedPosMs,
+    )
+}
+
+internal fun findClosestIndexedCueIndex(
+    cues: List<SubtitleSyncCue>,
+    positionMs: Long,
+    toleranceMs: Long = 1_500L,
+): Int {
+    if (cues.isEmpty()) return -1
+    var lo = 0
+    var hi = cues.lastIndex
+    while (lo <= hi) {
+        val mid = (lo + hi) ushr 1
+        val cue = cues[mid]
+        when {
+            positionMs < cue.startTimeMs -> hi = mid - 1
+            positionMs > cue.endTimeMs -> lo = mid + 1
+            else -> return mid
+        }
+    }
+    var bestIdx = -1
+    var bestDist = Long.MAX_VALUE
+    for (candidate in intArrayOf(hi, lo)) {
+        if (candidate !in cues.indices) continue
+        val cue = cues[candidate]
+        val dist = when {
+            positionMs < cue.startTimeMs -> cue.startTimeMs - positionMs
+            positionMs > cue.endTimeMs -> positionMs - cue.endTimeMs
+            else -> 0L
+        }
+        if (dist <= toleranceMs && dist < bestDist) {
+            bestDist = dist
+            bestIdx = candidate
+        }
+    }
+    return bestIdx
+}
+
 internal fun PlayerRuntimeController.isTtsStereoForceActive(): Boolean =
     _uiState.value.ttsConfig.shouldForceStereoDownmix
 
@@ -45,6 +145,20 @@ internal fun PlayerRuntimeController.isTtsAc3MixActive(): Boolean =
 
 internal fun PlayerRuntimeController.isTtsAudioRouteOverrideActive(): Boolean =
     isTtsStereoForceActive() || isTtsAc3MixActive()
+
+internal fun PlayerRuntimeController.applyExoTtsDuckingScale(
+    player: androidx.media3.exoplayer.ExoPlayer?,
+    duckingScale: Float
+) {
+    ttsStereoDownmixAudioProcessor.setDuckingGain(duckingScale)
+    val exoVolume = PlayerTtsVolumeDuckingPolicy.resolveExoPlayerVolumeScale(
+        duckingScale = duckingScale,
+        isPcmProcessorDuckingActive = ttsStereoDownmixAudioProcessor.isHandlingDucking()
+    )
+    if (player != null && player.volume != exoVolume) {
+        player.volume = exoVolume
+    }
+}
 
 internal fun PlayerRuntimeController.onTtsAudioRouteChanged(
     reason: String,
@@ -238,8 +352,7 @@ internal fun PlayerRuntimeController.applyEffectiveAudioStereoModeInPlace(reason
                 configuredMovieVolume = ttsConfig.movieVolume
             )
         }
-        ttsStereoDownmixAudioProcessor.setDuckingGain(duckingScale)
-        player.volume = duckingScale
+        applyExoTtsDuckingScale(player, duckingScale)
         updateAudioControlAvailability()
         if (!wasPlaying || userPausedManually) {
             player.playWhenReady = false
@@ -284,8 +397,7 @@ internal fun PlayerRuntimeController.applyEffectiveAudioStereoModeInPlace(reason
             configuredMovieVolume = ttsConfig.movieVolume
         )
     }
-    ttsStereoDownmixAudioProcessor.setDuckingGain(duckingScale)
-    player.volume = duckingScale
+    applyExoTtsDuckingScale(player, duckingScale)
 
     if (!config.forceStereoPcm && !config.ttsAc3SurroundMix && reason == "tts_toggle") {
         if (ttsSinkChanged || ttsAc3MixChanged) {

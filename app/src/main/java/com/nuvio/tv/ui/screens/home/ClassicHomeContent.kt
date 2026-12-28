@@ -224,6 +224,7 @@ fun ClassicHomeContent(
     }
 
     val isFastScrollingState = remember { mutableStateOf(false) }
+    val isHorizontalHoldScrolling = remember { mutableStateOf(false) }
     val stableTrailerPreviewUrls = remember { mutableStateOf(trailerPreviewUrls) }.apply { value = trailerPreviewUrls }
     val stableTrailerPreviewAudioUrls = remember { mutableStateOf(trailerPreviewAudioUrls) }.apply { value = trailerPreviewAudioUrls }
     var focusedArtwork by remember { mutableStateOf<ClassicFocusArtwork?>(null) }
@@ -262,11 +263,11 @@ fun ClassicHomeContent(
 
     LaunchedEffect(uiState.focusedPosterBackdropTrailerEnabled) {
         if (!uiState.focusedPosterBackdropTrailerEnabled) return@LaunchedEffect
-        snapshotFlow { focusedCatalogItem }.collectLatest { item ->
-            if (item == null) return@collectLatest
+        snapshotFlow { focusedCatalogItem to isHorizontalHoldScrolling.value }.collectLatest { (item, holdingHorizontal) ->
+            if (item == null || holdingHorizontal) return@collectLatest
             if (stableTrailerPreviewUrls.value.containsKey(item.id)) return@collectLatest
             delay(150)
-            if (focusedCatalogItem?.id != item.id) return@collectLatest
+            if (isHorizontalHoldScrolling.value || focusedCatalogItem?.id != item.id) return@collectLatest
             latestOnRequestTrailerPreview(item)
         }
     }
@@ -278,12 +279,13 @@ fun ClassicHomeContent(
         uiState.focusedPosterBackdropExpandEnabled,
         uiState.focusedPosterBackdropExpandDelaySeconds,
         verticalScrollState.isScrollInProgress,
+        isHorizontalHoldScrolling.value,
         isSidebarExpanded
     ) {
         expandedRowKeyState.value = null
         expandedItemKeyState.value = null
         if (!uiState.focusedPosterBackdropExpandEnabled) return@LaunchedEffect
-        if (isSidebarExpanded || verticalScrollState.isScrollInProgress) return@LaunchedEffect
+        if (isSidebarExpanded || verticalScrollState.isScrollInProgress || isHorizontalHoldScrolling.value) return@LaunchedEffect
         val rowKey = focusedExpandRowKey ?: return@LaunchedEffect
         val itemKey = focusedExpandItemKey ?: return@LaunchedEffect
         val delayMs = LeanbackCardExpandSpec.computeBackdropExpandDelayMs(
@@ -294,6 +296,7 @@ fun ClassicHomeContent(
         if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
         if (!isSidebarExpandedState.value &&
             !verticalScrollState.isScrollInProgress &&
+            !isHorizontalHoldScrolling.value &&
             focusedExpandRowKey == rowKey &&
             focusedExpandItemKey == itemKey
         ) {
@@ -652,6 +655,11 @@ fun ClassicHomeContent(
         }
     }
     rowsAdapter.onBackdropInteraction = { expandInteractionNonce++ }
+    rowsAdapter.onHorizontalHoldChanged = { holding ->
+        if (isHorizontalHoldScrolling.value != holding) {
+            isHorizontalHoldScrolling.value = holding
+        }
+    }
     rowsAdapter.onExpandedTrailerEnded = {
         expandedRowKeyState.value = null
         expandedItemKeyState.value = null
@@ -874,6 +882,37 @@ fun ClassicHomeContent(
             }
     }
 
+    val isConstrainedDevice = remember { com.nuvio.tv.core.device.DeviceMemoryTier.isConstrained }
+
+    // Staggered card-only pool pre-warm (max 1 card/frame after HomeStartCalm) so the first
+    // horizontal hold on Classic Home hits warm ViewHolders with zero inflation stutter.
+    LaunchedEffect(rowsAdapter, sharedCardPool, imageViewport, isConstrainedDevice, globalLandscape) {
+        HomeStartCalm.awaitEnd { imageViewport.visibleRequests.get() > 0 }
+        delay(250L)
+        val targetCards = if (isConstrainedDevice) 6 else 10
+        var attempts = 0
+        val maxAttempts = targetCards * 4
+        while (attempts < maxAttempts) {
+            attempts++
+            withFrameNanos { }
+            val grid = verticalGridRef.get()
+            if (grid == null || !grid.isAttachedToWindow) {
+                delay(120L)
+                continue
+            }
+            if (verticalScrollState.isScrollInProgress ||
+                verticalScrollState.isHoldScrolling ||
+                grid.isHoldingVerticalKey ||
+                isHorizontalHoldScrolling.value ||
+                imageViewport.horizontalScrolling
+            ) {
+                delay(160L)
+                continue
+            }
+            if (!rowsAdapter.prewarmNextCardHolder(targetCards = targetCards, useLandscape = globalLandscape)) break
+        }
+    }
+
     // Vertical image prefetch (gated by HomeStartCalm and hold scrolling).
     LaunchedEffect(
         verticalPrefetchImageLoader,
@@ -970,7 +1009,11 @@ fun ClassicHomeContent(
                 shouldBypassThrottle = { !it.isScrolling }
             ) { snapshot ->
                 HomeStartCalm.awaitEnd { imageViewport.visibleRequests.get() > 0 }
-                if (verticalGridRef.get()?.isHoldingVerticalKey == true || LeanbackArtworkLoader.isHoldScrolling) {
+                if (verticalGridRef.get()?.isHoldingVerticalKey == true ||
+                    LeanbackArtworkLoader.isHoldScrolling ||
+                    isHorizontalHoldScrolling.value ||
+                    imageViewport.horizontalScrolling
+                ) {
                     return@collectThrottledLeadingTrailing
                 }
                 val rows = latestVisibleHomeRows.value
@@ -1112,7 +1155,7 @@ fun ClassicHomeContent(
                 artworkProvider = { focusedArtwork },
                 enabled = uiState.classicFocusGradientEnabled,
                 visibleProvider = { catalogFocusBackdropVisible.value },
-                updatesPausedProvider = { isVerticalScrollingState.value },
+                updatesPausedProvider = { isVerticalScrollingState.value || isHorizontalHoldScrolling.value },
                 debounceMs = 1_000L,
                 modifier = Modifier.fillMaxSize()
             )

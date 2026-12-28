@@ -1012,12 +1012,9 @@ internal fun PlayerRuntimeController.initializePlayer(
                 context = context,
                 subtitleDelayUsProvider = { subtitleDelayUs.get() + streamSubtitleDelayUs.get() },
                 audioDelayUsProvider = audioDelayUs::get,
-                ttsLookaheadUsProvider = {
-                    if (_uiState.value.shouldHideVisualSubtitles) {
-                        activeTtsAc3MixLookaheadUs()
-                    } else {
-                        0L
-                    }
+                ttsLookaheadUsProvider = { activeTtsAc3MixLookaheadUs() },
+                shouldDelayVisualCuesProvider = {
+                    !_uiState.value.shouldHideVisualSubtitles && activeTtsAc3MixLookaheadUs() > 0L
                 },
                 shouldNormalizeCuePositionProvider = { true },
                 shouldStripSdhProvider = {
@@ -1085,7 +1082,10 @@ internal fun PlayerRuntimeController.initializePlayer(
                     applyCenterMixLevel(_uiState.value.centerMixLevelDb)
                     updateAudioControlAvailability()
                 },
-                onCuesShown = subtitleCueTracker::update,
+                onCuesShown = { cues ->
+                    val timingContext = buildBuiltInTtsTimingContext(cues)
+                    subtitleCueTracker.updateWithTiming(cues, timingContext)
+                },
                 presentCues = { cues -> presentExoCues(cues) }
             ).setExtensionRendererMode(effectiveDecoderPriority)
                 .setEnableDecoderFallback(true)
@@ -2425,6 +2425,7 @@ private class SubtitleOffsetRenderersFactory(
     private val subtitleDelayUsProvider: () -> Long,
     private val audioDelayUsProvider: () -> Long,
     private val ttsLookaheadUsProvider: () -> Long = { 0L },
+    private val shouldDelayVisualCuesProvider: () -> Boolean = { false },
     private val shouldNormalizeCuePositionProvider: () -> Boolean,
     private val shouldStripSdhProvider: () -> Boolean,
     private val isBuiltInSubtitleProvider: () -> Boolean,
@@ -2598,9 +2599,19 @@ private class SubtitleOffsetRenderersFactory(
         extensionRendererMode: Int,
         out: ArrayList<Renderer>
     ) {
+        val visualTarget = StyledCueTextOutput(output, presentCues)
+        val visualDelayBuffer = VisualCueDelayBuffer(
+            outputLooper = outputLooper,
+            onDeliverVisual = { cueGroup -> visualTarget.onCues(cueGroup) }
+        )
         val normalizingOutput = CueNormalizingTextOutput(
             delegate = SdhFilteringTextOutput(
-                CueTrackingTextOutput(StyledCueTextOutput(output, presentCues), onCuesShown),
+                CueTrackingTextOutput(
+                    delegate = visualTarget,
+                    onCuesShown = onCuesShown,
+                    visualDelayBuffer = visualDelayBuffer,
+                    shouldDelayVisualProvider = shouldDelayVisualCuesProvider
+                ),
                 shouldStripSdhProvider
             ),
             shouldNormalizeCuePositionProvider = shouldNormalizeCuePositionProvider,
@@ -2619,7 +2630,8 @@ private class SubtitleOffsetRenderersFactory(
                 baseRenderer = out[index],
                 subtitleDelayUsProvider = subtitleDelayUsProvider,
                 audioDelayUsProvider = audioDelayUsProvider,
-                ttsLookaheadUsProvider = ttsLookaheadUsProvider
+                ttsLookaheadUsProvider = ttsLookaheadUsProvider,
+                visualDelayBuffer = visualDelayBuffer
             )
         }
     }
@@ -2794,16 +2806,34 @@ private class SubtitleOffsetRenderer(
     private val baseRenderer: Renderer,
     private val subtitleDelayUsProvider: () -> Long,
     private val audioDelayUsProvider: () -> Long,
-    private val ttsLookaheadUsProvider: () -> Long = { 0L }
+    private val ttsLookaheadUsProvider: () -> Long = { 0L },
+    private val visualDelayBuffer: VisualCueDelayBuffer? = null,
 ) : ForwardingRenderer(baseRenderer) {
 
     override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
         val subtitleOffsetUs = subtitleDelayUsProvider()
         val audioOffsetUs = audioDelayUsProvider()
-        val ttsLookaheadUs = ttsLookaheadUsProvider()
-        val adjustedPositionUs = (positionUs + audioOffsetUs - subtitleOffsetUs + ttsLookaheadUs).coerceAtLeast(0L)
-        
+        val ttsLookaheadUs = ttsLookaheadUsProvider().coerceAtLeast(0L)
+        val visualPositionUs = (positionUs + audioOffsetUs - subtitleOffsetUs).coerceAtLeast(0L)
+        visualDelayBuffer?.onRenderTick(visualPositionUs, ttsLookaheadUs)
+        val adjustedPositionUs = (visualPositionUs + ttsLookaheadUs).coerceAtLeast(0L)
+
         super.render(adjustedPositionUs, elapsedRealtimeUs)
+    }
+
+    override fun resetPosition(positionUs: Long) {
+        visualDelayBuffer?.onPositionReset(positionUs)
+        super.resetPosition(positionUs)
+    }
+
+    override fun disable() {
+        visualDelayBuffer?.clear()
+        super.disable()
+    }
+
+    override fun reset() {
+        visualDelayBuffer?.clear()
+        super.reset()
     }
 }
 

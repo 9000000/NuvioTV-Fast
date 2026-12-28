@@ -32,6 +32,15 @@ internal class TtsStereoDownmixAudioProcessor : BaseAudioProcessor() {
 
     private var currentDuckingGain: Float = 1f
 
+    private var attackStep: Float = 1f / (DUCK_ATTACK_SECONDS * DEFAULT_SAMPLE_RATE_HZ)
+    private var releaseStep: Float = 1f / (DUCK_RELEASE_SECONDS * DEFAULT_SAMPLE_RATE_HZ)
+
+    @Volatile
+    private var lastReportedDuckingActive: Boolean = false
+
+    @Volatile
+    var onDuckingActiveChanged: ((Boolean) -> Unit)? = null
+
     fun setEnabled(enabled: Boolean): Boolean {
         if (this.enabled == enabled) return false
         this.enabled = enabled
@@ -39,6 +48,13 @@ internal class TtsStereoDownmixAudioProcessor : BaseAudioProcessor() {
     }
 
     fun isEnabled(): Boolean = enabled
+
+    /**
+     * Returns `true` when this processor is actively configured in the audio pipeline and
+     * applying smooth PCM ducking itself (so callers must keep `ExoPlayer.volume = 1f` to avoid
+     * double-ducking).
+     */
+    fun isHandlingDucking(): Boolean = isActive && duckingEnabled
 
     /**
      * Enables in-pipeline PCM ducking while TTS is active on a decoded PCM output path so movie
@@ -73,6 +89,9 @@ internal class TtsStereoDownmixAudioProcessor : BaseAudioProcessor() {
         if (!shouldDownmix && !duckingEnabled) {
             return AudioProcessor.AudioFormat.NOT_SET
         }
+        val sampleRate = inputAudioFormat.sampleRate.takeIf { it > 0 }?.toFloat() ?: DEFAULT_SAMPLE_RATE_HZ
+        attackStep = 1f / (DUCK_ATTACK_SECONDS * sampleRate).coerceAtLeast(1f)
+        releaseStep = 1f / (DUCK_RELEASE_SECONDS * sampleRate).coerceAtLeast(1f)
         val outChannels = if (shouldDownmix) STEREO_CHANNELS else inputAudioFormat.channelCount
         return AudioProcessor.AudioFormat(
             inputAudioFormat.sampleRate,
@@ -83,10 +102,20 @@ internal class TtsStereoDownmixAudioProcessor : BaseAudioProcessor() {
 
     override fun onFlush() {
         currentDuckingGain = targetDuckingGain
+        notifyDuckingActiveIfChanged()
     }
 
     override fun onReset() {
         currentDuckingGain = 1f
+        notifyDuckingActiveIfChanged()
+    }
+
+    private fun notifyDuckingActiveIfChanged() {
+        val activeNow = isHandlingDucking()
+        if (lastReportedDuckingActive != activeNow) {
+            lastReportedDuckingActive = activeNow
+            onDuckingActiveChanged?.invoke(activeNow)
+        }
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -130,12 +159,9 @@ internal class TtsStereoDownmixAudioProcessor : BaseAudioProcessor() {
         val target = if (duckingEnabled) targetDuckingGain else 1f
         val current = currentDuckingGain
         if (current == target) return target
-        val sampleRate = inputAudioFormat.sampleRate.takeIf { it > 0 }?.toFloat() ?: 48_000f
         val next = if (target < current) {
-            val attackStep = 1f / (DUCK_ATTACK_SECONDS * sampleRate).coerceAtLeast(1f)
             (current - attackStep).coerceAtLeast(target)
         } else {
-            val releaseStep = 1f / (DUCK_RELEASE_SECONDS * sampleRate).coerceAtLeast(1f)
             (current + releaseStep).coerceAtMost(target)
         }
         currentDuckingGain = next
@@ -392,6 +418,7 @@ internal class TtsStereoDownmixAudioProcessor : BaseAudioProcessor() {
         internal const val BACK_SURROUND_GAIN = 0.5f // -6 dB
         private const val DUCK_ATTACK_SECONDS = 0.020f
         private const val DUCK_RELEASE_SECONDS = 0.180f
+        private const val DEFAULT_SAMPLE_RATE_HZ = 48_000f
 
         internal fun normalizationScaleFor(inChannels: Int): Float = when (inChannels) {
             3, 4 -> 1f / (1f + CENTER_GAIN)

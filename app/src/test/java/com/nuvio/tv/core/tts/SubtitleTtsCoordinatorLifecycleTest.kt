@@ -5,6 +5,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -272,5 +273,59 @@ class SubtitleTtsCoordinatorLifecycleTest {
             engine.speak(capture(spoken), any(), any(), any(), any(), any(), any(), any(), any())
         }
         assertEquals(listOf("Gặp Tô ni Xờ tác.", "Hello Tony Stark."), spoken)
+    }
+
+    @Test
+    fun cueProcessingRunsOffMainThreadOnWorkerDispatcherAndRespectsControlCancellation() {
+        val engine = mockk<GoogleOfflineTtsEngine>(relaxed = true)
+        every { engine.availability } returns MutableStateFlow(GoogleTtsAvailability.READY)
+        every { engine.voices } returns MutableStateFlow(emptyList())
+        every { engine.activeVoiceName } returns MutableStateFlow(null)
+        every { engine.isGoogleEngineActive } returns MutableStateFlow(true)
+        every { engine.isSpeaking } returns MutableStateFlow(false)
+        every { engine.hasActiveUtteranceStarted() } returns false
+        every { engine.isEngineSpeakingNow() } returns false
+
+        val workerDispatcher = StandardTestDispatcher()
+        val configFlow = MutableStateFlow(
+            SubtitleTtsConfig(
+                enabled = true,
+                waitForCueCompletion = true,
+                transliterateEnglishNames = false,
+            ),
+        )
+        val coordinator = SubtitleTtsCoordinator(
+            engine = engine,
+            configFlow = configFlow,
+            mainDispatcher = UnconfinedTestDispatcher(),
+            transliterator = null,
+            workerDispatcher = workerDispatcher,
+        )
+        workerDispatcher.scheduler.runCurrent()
+
+        coordinator.startSession(initiallyPlaying = true)
+        val ctx = SubtitleCuePlaybackContext(
+            currentCue = TimedSpeechCue("Câu kiểm tra worker", startMs = 1_000L, endMs = 3_000L),
+        )
+        coordinator.onSubtitleCueChanged("Câu kiểm tra worker", ctx)
+
+        // Nothing executed synchronously on the calling (Main) thread yet.
+        verify(exactly = 0) {
+            engine.speak(any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+
+        // Seeking before the worker drains cancels the queued cue cleanly.
+        coordinator.onSeek()
+        workerDispatcher.scheduler.runCurrent()
+        verify(exactly = 0) {
+            engine.speak(any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+
+        // A fresh cue after seek runs on the worker dispatcher once drained.
+        coordinator.onSubtitleCueChanged("Câu mới sau khi tua", ctx.copy(currentCue = ctx.currentCue.copy(startMs = 10_000L)))
+        workerDispatcher.scheduler.runCurrent()
+        verify(exactly = 1) {
+            engine.speak(eq("Câu mới sau khi tua."), any(), any(), any(), any(), any(), any(), any(), any())
+        }
     }
 }

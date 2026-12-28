@@ -35,7 +35,7 @@ class SubtitleTtsCueQueueStateTest {
     }
 
     @Test
-    fun waitForCompletionOverwritesSinglePendingSlotAndAdjustsBudgetByOverdueMs() {
+    fun waitForCompletionPreservesTwoSlotFifoQueueAndAdjustsBudgetByOverdueMs() {
         var nowMs = 1_000L
         val queue = SubtitleTtsCueQueueState(nowMs = { nowMs })
 
@@ -53,6 +53,7 @@ class SubtitleTtsCueQueueStateTest {
         val q2 = queue.onCueArrived("Câu hai", cue2, waitForCueCompletion = true) as CueDispatchDecision.QueuedPending
         assertEquals(gen1, q2.expectedActiveGen)
         assertTrue(q2.startCarryOverTimer)
+        assertEquals(1, q2.queuedCount)
 
         nowMs = 1_650L
         assertEquals(CueDispatchDecision.Ignored, queue.onCueArrived("Câu hai", cue2, waitForCueCompletion = true))
@@ -64,15 +65,28 @@ class SubtitleTtsCueQueueStateTest {
         )
         val q3 = queue.onCueArrived("Câu ba", cue3, waitForCueCompletion = true) as CueDispatchDecision.QueuedPending
         assertFalse(q3.startCarryOverTimer)
+        assertEquals(2, q3.queuedCount)
 
         assertEquals(CompletionAdvanceDecision.Idle, queue.onPlaybackCompleted(gen1 - 1))
         assertTrue(queue.hasPendingCue())
+        assertEquals(2, queue.pendingCount())
 
+        // Finishing cue1 advances to cue2 first (never dropping the middle line!) with remainingQueuedCount = 1.
+        nowMs = 2_000L
+        val advance2 = queue.onPlaybackCompleted(gen1) as CompletionAdvanceDecision.SpeakQueued
+        assertEquals("Câu hai", advance2.request.cleanText)
+        assertEquals(520L, advance2.adjustedBudgetMs)
+        assertEquals(1, advance2.remainingQueuedCount)
+        assertTrue(advance2.playbackGen > gen1)
+        assertTrue(queue.hasPendingCue())
+        assertTrue(queue.hasActiveSpeech())
+
+        // Finishing cue2 then advances cleanly to cue3 with remainingQueuedCount = 0.
         nowMs = 2_300L
-        val advance = queue.onPlaybackCompleted(gen1) as CompletionAdvanceDecision.SpeakQueued
-        assertEquals("Câu ba", advance.request.cleanText)
-        assertEquals(1_420L, advance.adjustedBudgetMs)
-        assertTrue(advance.playbackGen > gen1)
+        val advance3 = queue.onPlaybackCompleted(advance2.playbackGen) as CompletionAdvanceDecision.SpeakQueued
+        assertEquals("Câu ba", advance3.request.cleanText)
+        assertEquals(1_420L, advance3.adjustedBudgetMs)
+        assertEquals(0, advance3.remainingQueuedCount)
         assertFalse(queue.hasPendingCue())
         assertTrue(queue.hasActiveSpeech())
     }

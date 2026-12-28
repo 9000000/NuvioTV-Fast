@@ -234,6 +234,7 @@ fun ModernHomeContent(
     val lastHeroNavigationAtMs = remember { mutableLongStateOf(0L) }
     val heroFocusSettleDelayMs = remember { mutableLongStateOf(MODERN_HERO_FOCUS_DEBOUNCE_MS) }
     val isFastScrolling = remember { mutableStateOf(false) }
+    val isHorizontalHoldScrolling = remember { mutableStateOf(false) }
     val isRapidHorizontalNav = remember { mutableStateOf(false) }
     val settledHeroItemKey = remember { mutableStateOf<String?>(null) }
     val focusedCatalogSelection = remember { mutableStateOf<FocusedCatalogSelection?>(null) }
@@ -315,6 +316,7 @@ fun ModernHomeContent(
             trailerPlaybackTarget,
             uiState.focusedPosterBackdropExpandDelaySeconds,
             verticalScrollState.isScrollInProgress,
+            isHorizontalHoldScrolling.value,
             // Re-run when the sidebar takes/returns focus so a pending expand cannot
             // complete while the user is on the Home button (#2815).
             isSidebarExpanded.value
@@ -324,7 +326,7 @@ fun ModernHomeContent(
             endedHeroTrailerFocusKey = null
             if (!shouldActivateFocusedPosterFlow) return@LaunchedEffect
             if (isSidebarExpanded.value) return@LaunchedEffect
-            if (verticalScrollState.isScrollInProgress) return@LaunchedEffect
+            if (verticalScrollState.isScrollInProgress || isHorizontalHoldScrolling.value) return@LaunchedEffect
             val selection = focusedCatalogSelection.value ?: return@LaunchedEffect
             if (selection.payload !is ModernPayload.Catalog) return@LaunchedEffect
             val expansionDelayMs = (uiState.focusedPosterBackdropExpandDelaySeconds.coerceAtLeast(0) * 1000L).coerceAtLeast(150L)
@@ -333,6 +335,7 @@ fun ModernHomeContent(
             if (shouldActivateFocusedPosterFlow &&
                 !isSidebarExpanded.value &&
                 !verticalScrollState.isScrollInProgress &&
+                !isHorizontalHoldScrolling.value &&
                 focusedCatalogSelection.value?.focusKey == selection.focusKey
             ) {
                 expandedCatalogFocusKey.value = selection.focusKey
@@ -342,13 +345,14 @@ fun ModernHomeContent(
         LaunchedEffect(
             focusedCatalogSelection.value?.focusKey,
             effectiveAutoplayEnabled,
-            verticalScrollState.isScrollInProgress
+            verticalScrollState.isScrollInProgress,
+            isHorizontalHoldScrolling.value
         ) {
             if (!effectiveAutoplayEnabled) {
                 lastRequestedTrailerFocusKey = null
                 return@LaunchedEffect
             }
-            if (verticalScrollState.isScrollInProgress) return@LaunchedEffect
+            if (verticalScrollState.isScrollInProgress || isHorizontalHoldScrolling.value) return@LaunchedEffect
             val selection = focusedCatalogSelection.value ?: run {
                 lastRequestedTrailerFocusKey = null
                 return@LaunchedEffect
@@ -359,7 +363,7 @@ fun ModernHomeContent(
             }
             if (selection.focusKey == lastRequestedTrailerFocusKey) return@LaunchedEffect
             delay(MODERN_HERO_FOCUS_SETTLE_DELAY_MS)
-            if (focusedCatalogSelection.value?.focusKey != selection.focusKey) return@LaunchedEffect
+            if (isHorizontalHoldScrolling.value || focusedCatalogSelection.value?.focusKey != selection.focusKey) return@LaunchedEffect
             onRequestTrailerPreview(
                 payload.itemId,
                 payload.trailerTitle,
@@ -624,7 +628,11 @@ fun ModernHomeContent(
         val currentHeroFocusKey = activeHeroItemKeyState.value
         val latestOnHeroItemFocus by rememberUpdatedState(onSettledItemFocus)
         val latestOnCancelPendingItemFocus by rememberUpdatedState(onCancelPendingItemFocus)
-        LaunchedEffect(currentHeroFocusKey) {
+        LaunchedEffect(currentHeroFocusKey, isHorizontalHoldScrolling.value) {
+            if (isHorizontalHoldScrolling.value) {
+                latestOnCancelPendingItemFocus()
+                return@LaunchedEffect
+            }
             if (currentHeroFocusKey == null) return@LaunchedEffect
             val currentSettled = settledHeroItemKey.value
             if (currentSettled == null || currentSettled.contains("__placeholder_")) {
@@ -635,13 +643,15 @@ fun ModernHomeContent(
             if (currentHeroFocusKey == currentSettled) return@LaunchedEffect
             latestOnCancelPendingItemFocus()
             delay(MODERN_HERO_FOCUS_SETTLE_DELAY_MS)
-            settledHeroItemKey.value = currentHeroFocusKey
+            if (!isHorizontalHoldScrolling.value) {
+                settledHeroItemKey.value = currentHeroFocusKey
+            }
         }
 
         // Fire TMDB / external meta / detail prefetch only after the hero item settles.
         val settledKey = settledHeroItemKey.value
         LaunchedEffect(settledKey) {
-            if (settledKey == null || settledKey.contains("__placeholder_")) return@LaunchedEffect
+            if (settledKey == null || settledKey.contains("__placeholder_") || isHorizontalHoldScrolling.value) return@LaunchedEffect
             val row = activeRowState.value ?: return@LaunchedEffect
             val settledItem = row.items.list.firstOrNull { it.key == settledKey } ?: return@LaunchedEffect
             settledItem.metaPreview?.let { latestOnHeroItemFocus(it) }
@@ -962,7 +972,7 @@ fun ModernHomeContent(
                     )
                     val holdStableDuringEnrichment =
                         currentLive.enrichmentActive && stableHeroRef[0] != null
-                    val isRapidNav = isRapidHorizontalNav.value || isSettling || holdStableDuringEnrichment
+                    val isRapidNav = isRapidHorizontalNav.value || isHorizontalHoldScrolling.value || isSettling || holdStableDuringEnrichment
                     stableHeroRef[0] = nextStableHeroSceneState(
                         currentLive = currentLive,
                         stable = stableHeroRef[0],
@@ -1158,6 +1168,17 @@ fun ModernHomeContent(
             val onFocusedHeroMediaNonceChangeLambda = remember { { nonce: Int -> focusedHeroMediaNonce.intValue = nonce } }
             val onExpansionInteractionNonceChangeLambda = remember { { nonce: Int -> expansionInteractionNonce.intValue = nonce } }
             val onFastScrollingChangedLambda = remember { { scrolling: Boolean -> isFastScrolling.value = scrolling } }
+            val latestCancelPendingFocusForHold = rememberUpdatedState(onCancelPendingItemFocus)
+            val onHorizontalHoldChangedLambda = remember {
+                { holding: Boolean ->
+                    if (isHorizontalHoldScrolling.value != holding) {
+                        isHorizontalHoldScrolling.value = holding
+                        if (holding) {
+                            latestCancelPendingFocusForHold.value()
+                        }
+                    }
+                }
+            }
             val onExpandedCatalogFocusKeyChangeLambda = remember { { key: String? -> expandedCatalogFocusKey.value = key } }
             val onBackdropInteractionLambda = remember { { expansionInteractionNonce.intValue++; Unit } }
             val onContinueWatchingOptionsLambda = remember { { item: ContinueWatchingItem -> optionsItem.value = item } }
@@ -1196,6 +1217,8 @@ fun ModernHomeContent(
                 activeItemIndex = activeItemIndex,
                 isFastScrolling = isFastScrolling,
                 onFastScrollingChanged = onFastScrollingChangedLambda,
+                isHorizontalHoldScrolling = isHorizontalHoldScrolling,
+                onHorizontalHoldChanged = onHorizontalHoldChangedLambda,
                 contentFocusRequester = contentFocusRequester,
                 rowsViewportHeight = rowsViewportHeight,
                 singleRowMode = singleRowEnabled,

@@ -1077,6 +1077,7 @@ class HomeStartupReviewFixesTest {
             customUiPreferencesDataStore = mockk(relaxed = true) { every { modernSingleRowEnabled } returns flowOf(false) }
         )
         viewModel.startupGracePeriodActive = false
+        viewModel.eagerCatalogLoadCountOverride = 4
         viewModel.currentTmdbSettings = TmdbSettings(enabled = false)
         // Keep catalog updates, their clock and shuffle on virtual time.
         val testDispatcher = mainDispatcherRule.dispatcher

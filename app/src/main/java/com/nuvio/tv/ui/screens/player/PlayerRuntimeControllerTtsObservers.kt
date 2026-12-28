@@ -27,6 +27,21 @@ internal fun PlayerRuntimeController.observeSurroundForkSettings() {
 }
 
 internal fun PlayerRuntimeController.observeSubtitleTts() {
+    ttsStereoDownmixAudioProcessor.onDuckingActiveChanged = { isActive ->
+        scope.launch {
+            if (isUsingMpvEngine()) return@launch
+            val player = _exoPlayer ?: return@launch
+            val targetScale = ttsStereoDownmixAudioProcessor.currentTargetDuckingGain()
+            val exoVolume = PlayerTtsVolumeDuckingPolicy.resolveExoPlayerVolumeScale(
+                duckingScale = targetScale,
+                isPcmProcessorDuckingActive = isActive
+            )
+            if (player.volume != exoVolume) {
+                player.volume = exoVolume
+            }
+        }
+    }
+
     scope.launch {
         var previousRouteSignature: Pair<Boolean, Boolean>? = null
         combine(
@@ -154,8 +169,7 @@ internal fun PlayerRuntimeController.observeSubtitleTts() {
                     configuredMovieVolume = movieVolume
                 )
             }
-            ttsStereoDownmixAudioProcessor.setDuckingGain(duckingScale)
-            _exoPlayer?.volume = duckingScale
+            applyExoTtsDuckingScale(_exoPlayer, duckingScale)
             mpvView?.applyAudioOutputLevel(duckingVolumeScale = duckingScale)
         }
     }

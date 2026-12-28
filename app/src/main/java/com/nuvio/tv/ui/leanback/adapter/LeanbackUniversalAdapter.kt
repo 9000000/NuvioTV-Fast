@@ -193,6 +193,13 @@ class LeanbackUniversalAdapter(
         onItemFocused(position, item)
     }
 
+    fun recordPendingFocusedPosition(position: Int) {
+        if (position in items.indices) {
+            pendingFocusedPosition = position
+            pendingFocusedItem = items[position]
+        }
+    }
+
     fun flushPendingFocusedItem() {
         val pos = pendingFocusedPosition
         val pending = pendingFocusedItem
@@ -400,7 +407,8 @@ class LeanbackUniversalAdapter(
             return
         }
 
-        if (rv.scrollState != RecyclerView.SCROLL_STATE_IDLE) {
+        val isHoldingHorizontal = (rv as? InteropHorizontalGridView)?.isHoldingHorizontalKey == true
+        if (rv.scrollState != RecyclerView.SCROLL_STATE_IDLE || isHoldingHorizontal) {
             // Defer update until scroll settles to prevent mid-scroll layout hitches
             return
         }

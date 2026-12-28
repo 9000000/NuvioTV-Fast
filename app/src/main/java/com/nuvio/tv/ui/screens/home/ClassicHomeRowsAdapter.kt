@@ -86,6 +86,7 @@ internal class ClassicHomeRowsAdapter(
     var onVerticalHoldRelease: () -> Unit = {}
     var onNavigateLeftOnFirstItem: () -> Boolean = { false }
     var onNavigateBackToFirst: (rowKey: String, grid: InteropHorizontalGridView) -> Boolean = { _, _ -> false }
+    var onHorizontalHoldChanged: (Boolean) -> Unit = {}
     var onBackdropInteraction: () -> Unit = {}
     var onExpandedTrailerEnded: () -> Unit = {}
 
@@ -176,6 +177,25 @@ internal class ClassicHomeRowsAdapter(
                 trailerAudioUrl = if (matches && visualConfig.playTrailerInExpandedCard) trailerAudioUrl else null
             )
         }
+    }
+
+    /**
+     * Pre-warms at most ONE card ViewHolder per idle frame into [sharedCardPool] so the first
+     * horizontal hold on Classic Home hits warm recycled cards without inflation stutter.
+     */
+    fun prewarmNextCardHolder(targetCards: Int, useLandscape: Boolean): Boolean {
+        val viewType = if (useLandscape) {
+            LeanbackPoolManager.VIEW_TYPE_POSTER_LANDSCAPE
+        } else {
+            LeanbackPoolManager.VIEW_TYPE_POSTER
+        }
+        val currentCards = sharedCardPool.getRecycledViewCount(viewType)
+        if (currentCards >= targetCards) return false
+        val seedHolder = attachedRowHolders.firstOrNull() ?: return false
+        if (!seedHolder.gridView.isAttachedToWindow) return false
+        val cardHolder = seedHolder.rowAdapter.createViewHolder(seedHolder.gridView, viewType)
+        sharedCardPool.putRecycledView(cardHolder)
+        return currentCards + 1 < targetCards
     }
 
     fun refreshAllVisibleRowImages() {
@@ -329,6 +349,7 @@ internal class ClassicHomeRowsAdapter(
             val key = holderRef.boundRowKey
             if (key != null) onNavigateBackToFirst(key, gridView) else false
         }
+        gridView.onHorizontalHoldChanged = { holding -> onHorizontalHoldChanged(holding) }
         gridView.canTakeFocus = { !isSidebarExpandedProvider() }
 
         return holderRef

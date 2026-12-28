@@ -23,12 +23,20 @@ import coil3.request.Disposable
 import com.nuvio.tv.domain.model.isPlaceholder
 import com.nuvio.tv.ui.leanback.adapter.LeanbackUniversalAdapter
 import com.nuvio.tv.ui.leanback.container.InteropHorizontalGridView
+import com.nuvio.tv.ui.leanback.core.FixedSizePosterImageView
 import com.nuvio.tv.ui.leanback.core.LeanbackArtworkLoader
 import com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec
 import com.nuvio.tv.ui.leanback.core.LeanbackColorEngine
 import com.nuvio.tv.ui.leanback.core.PillProgressBarDrawable
 import com.nuvio.tv.ui.leanback.core.PlayStoreGlowView
 import com.nuvio.tv.ui.leanback.model.LeanbackCardItem
+
+private fun View.setOverlayVisible(visible: Boolean) {
+    val target = if (visible) View.VISIBLE else View.INVISIBLE
+    if (visibility != target) {
+        visibility = target
+    }
+}
 
 /**
  * Leanback ViewHolder for standard Poster cards (Portrait 2:3 or Landscape 16:9).
@@ -831,56 +839,69 @@ class LeanbackPosterViewHolder(
 
         val subtitle = posterItem?.subtitle
         if (isSeeAll) {
-            seeAllOverlay?.visibility = View.VISIBLE
+            seeAllOverlay?.setOverlayVisible(true)
             seeAllLabelText?.text = item.title
-            fallbackTitleText?.visibility = View.GONE
+            fallbackTitleText?.setOverlayVisible(false)
             titleText?.visibility = View.GONE
             subtitleText?.visibility = View.GONE
             placeholderBackgroundDrawable.shape = GradientDrawable.RECTANGLE
             placeholderBackgroundDrawable.setColor(style.avatarPlaceholderColor)
             placeholderBackgroundDrawable.cornerRadius = cornerRadiusPx
-            cardContainer.background = placeholderBackgroundDrawable
+            placeholderBackgroundDrawable.alpha = 255
+            if (cardContainer.background !== placeholderBackgroundDrawable) {
+                cardContainer.background = placeholderBackgroundDrawable
+            }
         } else {
-            seeAllOverlay?.visibility = View.GONE
+            seeAllOverlay?.setOverlayVisible(false)
             // Title & Subtitle text
             if (showLabels && titleText != null && item.title.isNotBlank()) {
-                titleText.visibility = View.VISIBLE
-                titleText.text = item.title
-            } else {
-                titleText?.visibility = View.GONE
+                if (titleText.visibility != View.VISIBLE) {
+                    titleText.visibility = View.VISIBLE
+                }
+                if (titleText.text?.toString() != item.title) {
+                    titleText.text = item.title
+                }
+            } else if (titleText != null && titleText.visibility != View.GONE) {
+                titleText.visibility = View.GONE
             }
 
             if (showLabels && subtitleText != null && !subtitle.isNullOrBlank()) {
-                subtitleText.visibility = View.VISIBLE
-                subtitleText.text = subtitle
-            } else {
-                subtitleText?.visibility = View.GONE
+                if (subtitleText.visibility != View.VISIBLE) {
+                    subtitleText.visibility = View.VISIBLE
+                }
+                if (subtitleText.text?.toString() != subtitle) {
+                    subtitleText.text = subtitle
+                }
+            } else if (subtitleText != null && subtitleText.visibility != View.GONE) {
+                subtitleText.visibility = View.GONE
             }
         }
 
         // Progress bar
         val progress = posterItem?.progressPercent
         if (!isSeeAll && progress != null && progress > 0 && progressBar != null) {
-            progressBar.visibility = View.VISIBLE
+            progressBar.setOverlayVisible(true)
             progressBar.progress = progress.coerceIn(0, 100)
         } else {
-            progressBar?.visibility = View.GONE
+            progressBar?.setOverlayVisible(false)
         }
 
         // Badge text (top-end)
         val badge = posterItem?.badgeText
         if (!isSeeAll && !badge.isNullOrBlank() && badgeView != null) {
-            badgeView.visibility = View.VISIBLE
-            badgeView.text = badge
+            badgeView.setOverlayVisible(true)
+            if (badgeView.text?.toString() != badge) {
+                badgeView.text = badge
+            }
         } else {
-            badgeView?.visibility = View.GONE
+            badgeView?.setOverlayVisible(false)
         }
 
         // Watched indicator badge (top-start)
         if (!isSeeAll && posterItem?.isWatched == true && watchedBadgeView != null) {
-            watchedBadgeView.visibility = View.VISIBLE
+            watchedBadgeView.setOverlayVisible(true)
         } else {
-            watchedBadgeView?.visibility = View.GONE
+            watchedBadgeView?.setOverlayVisible(false)
         }
 
         // Accessibility content description
@@ -896,7 +917,7 @@ class LeanbackPosterViewHolder(
         // Coil image loading with zero GPU overdraw & MemoryCache fast-path
         if (imageUrl != null) {
             if (!sameImageRequest) {
-                fallbackTitleText?.visibility = View.GONE
+                fallbackTitleText?.setOverlayVisible(false)
                 val boundKey = item.key
                 boundImageUrl = imageUrl
                 boundFallbackUrl = fallbackUrl
@@ -913,8 +934,8 @@ class LeanbackPosterViewHolder(
                     priority = adapter.visiblePosterPriority(),
                     isStillBound = { currentItem?.key == boundKey },
                     onCacheHit = { result ->
-                        cardContainer.background = null
-                        fallbackTitleText?.visibility = View.GONE
+                        hidePlaceholderBackground()
+                        fallbackTitleText?.setOverlayVisible(false)
                         if (root.hasFocus() || bindingAdapterPosition == 0) {
                             lastLoadedColorKey = colorCacheKey
                             resolveDominantColorFromImage(
@@ -926,8 +947,8 @@ class LeanbackPosterViewHolder(
                         }
                     },
                     onAsyncSuccess = { result ->
-                        cardContainer.background = null
-                        fallbackTitleText?.visibility = View.GONE
+                        hidePlaceholderBackground()
+                        fallbackTitleText?.setOverlayVisible(false)
                         if (root.hasFocus() || bindingAdapterPosition == 0) {
                             lastLoadedColorKey = colorCacheKey
                             resolveDominantColorFromImage(
@@ -942,8 +963,10 @@ class LeanbackPosterViewHolder(
                         boundImageUrl = null
                         ensurePlaceholderBackground()
                         if (shouldShowFallbackTitle && fallbackTitleText != null) {
-                            fallbackTitleText.text = item.title
-                            fallbackTitleText.visibility = View.VISIBLE
+                            if (fallbackTitleText.text?.toString() != item.title) {
+                                fallbackTitleText.text = item.title
+                            }
+                            fallbackTitleText.setOverlayVisible(true)
                         }
                     }
                 )
@@ -960,10 +983,12 @@ class LeanbackPosterViewHolder(
             if (!isSeeAll) {
                 ensurePlaceholderBackground()
                 if (shouldShowFallbackTitle && fallbackTitleText != null) {
-                    fallbackTitleText.text = item.title
-                    fallbackTitleText.visibility = View.VISIBLE
+                    if (fallbackTitleText.text?.toString() != item.title) {
+                        fallbackTitleText.text = item.title
+                    }
+                    fallbackTitleText.setOverlayVisible(true)
                 } else {
-                    fallbackTitleText?.visibility = View.GONE
+                    fallbackTitleText?.setOverlayVisible(false)
                 }
             }
         }
@@ -995,11 +1020,11 @@ class LeanbackPosterViewHolder(
         lastLoadedColorKey = null
         posterImage.setImageDrawable(null)
         titleText?.isSelected = false
-        badgeView?.visibility = View.GONE
-        watchedBadgeView?.visibility = View.GONE
-        progressBar?.visibility = View.GONE
-        seeAllOverlay?.visibility = View.GONE
-        fallbackTitleText?.visibility = View.GONE
+        badgeView?.setOverlayVisible(false)
+        watchedBadgeView?.setOverlayVisible(false)
+        progressBar?.setOverlayVisible(false)
+        seeAllOverlay?.setOverlayVisible(false)
+        fallbackTitleText?.setOverlayVisible(false)
         root.contentDescription = null
     }
 
@@ -1056,7 +1081,7 @@ class LeanbackPosterViewHolder(
                 clipToOutline = true
             }
 
-            val posterImage = ImageView(context).apply {
+            val posterImage = FixedSizePosterImageView(context).apply {
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
@@ -1065,7 +1090,7 @@ class LeanbackPosterViewHolder(
             }
             mediaClipContainer.addView(posterImage)
 
-            val backdropImage = ImageView(context).apply {
+            val backdropImage = FixedSizePosterImageView(context).apply {
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
@@ -1085,7 +1110,7 @@ class LeanbackPosterViewHolder(
             }
             mediaClipContainer.addView(trailerContainer)
 
-            val trailerCoverImage = ImageView(context).apply {
+            val trailerCoverImage = FixedSizePosterImageView(context).apply {
                 layoutParams = FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
@@ -1161,7 +1186,7 @@ class LeanbackPosterViewHolder(
                     heightPx = pbHeightPx,
                     progressColor = themeStyle.accentColor
                 )
-                visibility = View.GONE
+                visibility = View.INVISIBLE
             }
             mediaClipContainer.addView(progressBar)
 
@@ -1181,7 +1206,7 @@ class LeanbackPosterViewHolder(
                 }
                 setTextColor(Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-                visibility = View.GONE
+                visibility = View.INVISIBLE
             }
             mediaClipContainer.addView(badgeView)
 
@@ -1203,7 +1228,7 @@ class LeanbackPosterViewHolder(
                 setTextColor(Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                 text = "✓"
-                visibility = View.GONE
+                visibility = View.INVISIBLE
             }
             mediaClipContainer.addView(watchedBadgeView)
 
@@ -1216,7 +1241,7 @@ class LeanbackPosterViewHolder(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT
                 )
-                visibility = View.GONE
+                visibility = View.INVISIBLE
             }
             val seeAllArrowText = TextView(context).apply {
                 layoutParams = LinearLayout.LayoutParams(
@@ -1258,7 +1283,7 @@ class LeanbackPosterViewHolder(
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 maxLines = 3
                 ellipsize = TextUtils.TruncateAt.END
-                visibility = View.GONE
+                visibility = View.INVISIBLE
             }
             mediaClipContainer.addView(fallbackTitleText)
 

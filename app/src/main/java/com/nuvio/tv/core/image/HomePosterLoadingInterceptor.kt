@@ -88,6 +88,8 @@ class HomePosterViewport {
     var firstRow by mutableIntStateOf(0)
     var lastRow by mutableIntStateOf(1)
     var scrolling by mutableStateOf(false)
+    @Volatile
+    var horizontalScrolling: Boolean = false
     internal val visibleRequests = AtomicInteger()
 
     @Volatile
@@ -98,7 +100,7 @@ class HomePosterViewport {
     suspend fun <T> warmWhenIdle(stillIdle: () -> Boolean, block: suspend () -> T): T? =
         progressiveLock.withLock {
             while (visibleRequests.get() > 0 && stillIdle()) delay(50)
-            if (scrolling || !stillIdle()) return@withLock null
+            if (scrolling || horizontalScrolling || !stillIdle()) return@withLock null
             block()
         }
 }

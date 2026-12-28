@@ -185,3 +185,157 @@
 - **Status**: Fixed
 
 ---
+
+## [2026-12-26 22:22] - Trailing lambda signature mismatch in CueTrackingTextOutput
+
+- **Type**: Syntax
+- **Severity**: Low
+- **File**: `app/src/main/java/com/nuvio/tv/ui/screens/player/SubtitleCueTracker.kt:211`
+- **Agent**: Antigravity
+- **Root Cause**: Adding optional trailing lambda parameters (`shouldDelayVisualProvider`, `onCueGroupShown`) after `onCuesShown` broke existing 2-argument trailing-lambda call sites (`CueTrackingTextOutput(delegate) { ... }`) in `SubtitleTtsLifecycleAndPlaybackGateTest.kt:142`.
+- **Error Message**:
+  ```
+  e: SubtitleTtsLifecycleAndPlaybackGateTest.kt:142:46 No value passed for parameter 'onCuesShown'.
+  e: SubtitleTtsLifecycleAndPlaybackGateTest.kt:142:68 Unresolved reference 'it'.
+  ```
+- **Fix Applied**: Moved `onCuesShown` to be the final parameter of `CueTrackingTextOutput`'s constructor while keeping optional parameters before it with default values.
+- **Prevention**: When adding optional lambda parameters to existing Kotlin constructors/functions, keep the primary callback as the final parameter to preserve trailing-lambda callers.
+- **Status**: Fixed
+
+---
+
+## [2026-12-26 22:25] - Relaxed Context mock filesDir NPE in PlayerSettingsDataStoreTtsMutualExclusionTest
+
+- **Type**: Process
+- **Severity**: Low
+- **File**: `app/src/test/java/com/nuvio/tv/data/local/PlayerSettingsDataStoreTtsMutualExclusionTest.kt:99`
+- **Agent**: Antigravity
+- **Root Cause**: `mockk<Context>(relaxed = true)` returned a relaxed mock `File` with `path == null` from `context.filesDir`, causing `SubtitleFontStore.get(context)` (`File(context.filesDir, ...)`) to throw `NullPointerException`.
+- **Error Message**:
+  ```
+  java.lang.NullPointerException: Cannot invoke "String.isEmpty()" because "parent.path" is null
+      at java.io.File.<init>(File.java:375)
+      at com.nuvio.tv.core.player.SubtitleFontStore$Companion.get(SubtitleFonts.kt:164)
+  ```
+- **Fix Applied**: Stubbed `context.filesDir` to a real temporary `java.io.File` in `createHarness()`.
+- **Prevention**: Always stub `context.filesDir` / `cacheDir` with real `File` instances when constructing `PlayerSettingsDataStore` in unit tests.
+- **Status**: Fixed
+
+---
+
+## [2026-12-26 23:42] - Misplaced @Composable annotation above helper in FastHomePosterWarmup.kt
+
+- **Type**: Syntax
+- **Severity**: Low
+- **File**: `app/src/main/java/com/nuvio/tv/ui/screens/home/FastHomePosterWarmup.kt:132`
+- **Agent**: Antigravity
+- **Root Cause**: Inserting `internal fun isHomePosterWarmupIdle(...)` directly before `internal fun FastHomePosterWarmup(...)` left `@OptIn` and `@Composable` attached to the pure helper instead of the composable function.
+- **Error Message**:
+  ```
+  e: FastHomePosterWarmup.kt:150:14 Functions which invoke @Composable functions must be marked with the @Composable annotation
+  ```
+- **Fix Applied**: Moved `isHomePosterWarmupIdle` above the KDoc/`@OptIn`/`@Composable` block so `@Composable` remains on `FastHomePosterWarmup`.
+- **Prevention**: Always include preceding annotations in `edit_file` targets when inserting a new helper function before an annotated function.
+- **Status**: Fixed
+
+---
+
+## [2026-12-26 23:54] - 4 unit test failures in testFullDebugUnitTest (source contract, stubbed Observable.mObservers, and uninitialized DeviceMemoryTier)
+
+- **Type**: Process
+- **Severity**: Medium
+- **File**: `app/src/main/java/com/nuvio/tv/ui/screens/home/ModernInteropHorizontalGridView.kt:817`, `app/src/test/java/com/nuvio/tv/ui/screens/home/HorizontalHoldGlideControllerTest.kt:249`, `app/src/test/java/com/nuvio/tv/ui/screens/home/HomeStartupReviewFixesTest.kt:1080`
+- **Agent**: Antigravity
+- **Root Cause**:
+  1. Combining `if (isDispatchingHorizontalMove || horizontalGlideController.isGliding)` broke `LeanbackCoreOptimizationTest`'s literal source check `scrollListener.contains("if (isDispatchingHorizontalMove)")`.
+  2. `HorizontalHoldGlideControllerTest` constructed `LeanbackRowAdapter` and `LeanbackUniversalAdapter` without initializing Android's `Observable.mObservers` stub (`withTestObservable()`), causing NPE on `notifyDataSetChanged()`.
+  3. Pre-existing post-merge mismatch in `HomeStartupReviewFixesTest`: uninitialized `DeviceMemoryTier.isConstrained` defaults to `true` (`eagerHomeCatalogCount = 2`), so 3-4 catalog startup hold tests flushed immediately after 2 rows instead of holding for 250ms.
+- **Error Message**:
+  ```
+  LeanbackCoreOptimizationTest > modern horizontal grid resets scroll state unconditionally on idle and skips intermediate ring moves FAILED (line 1328)
+  HorizontalHoldGlideControllerTest > modern and universal adapters defer submitItems during horizontal hold even when scrollState is IDLE FAILED (NullPointerException: mObservers is null)
+  HomeStartupReviewFixesTest > startup hold releases 250ms after the first row / an empty first catalog result does not count as first content FAILED (expected:<[]> but was:<[cat1, cat2]>)
+  ```
+- **Fix Applied**: Split `isDispatchingHorizontalMove` and `horizontalGlideController.isGliding` into separate `if` checks in `ModernInteropHorizontalGridView.kt`; added `withTestObservable()` in `HorizontalHoldGlideControllerTest.kt`; added `internal var eagerCatalogLoadCountOverride: Int? = null` on `HomeViewModel` and set `= 4` in `HomeStartupReviewFixesTest.newViewModel()`.
+- **Prevention**: Check source-text regression guards before refactoring guarded `if` conditions, always call `withTestObservable()` when instantiating `RecyclerView.Adapter` in JVM unit tests, and isolate tests from uninitialized `DeviceMemoryTier` defaults.
+- **Status**: Fixed
+
+---
+
+## [2026-12-27 00:25] - Real Mi Box 4 horizontal hold bugs: clearChildFocus dropped focus under FOCUS_BLOCK_DESCENDANTS + mid-hold onLoadMore/bind spikes
+
+- **Type**: Runtime
+- **Severity**: High
+- **File**: `app/src/main/java/com/nuvio/tv/ui/screens/home/ModernInteropHorizontalGridView.kt:232`, `app/src/main/java/com/nuvio/tv/ui/leanback/container/InteropHorizontalGridView.kt:611`, `app/src/main/java/com/nuvio/tv/ui/screens/home/LeanbackModernRowAdapter.kt:336`
+- **Agent**: Antigravity
+- **Root Cause**:
+  1. During VSync glide with `FOCUS_BLOCK_DESCENDANTS`, when the previously focused card detached off-screen (or during FLIP collapse), `clearChildFocus()` ran `targetVh.itemView.requestFocus()` which failed under `FOCUS_BLOCK_DESCENDANTS` and returned early without re-anchoring focus on the grid, stopping key-repeat delivery after 0–5 cards.
+  2. `HorizontalHoldGlideController` called `stop()` before `onHeartbeatTimeout()`, zeroing `indexDirection` before landing resolution.
+  3. Calling `onLoadMore` mid-glide triggered 64–70ms Compose recompositions during `Choreographer.CALLBACK_ANIMATION`, while `LeanbackCardViewHolder.bind()` called `applyWidthPx -> gridView.requestLayout()` + `invalidateOutline()` + double background churn + eager 15-view inflation every ~8 frames (12–20ms `ani` spikes).
+- **Error Message**:
+  ```
+  Mi Box 4 framestats (after_right): 56/135 janky (41.48%), ani spikes 12-69.7ms, stopped at card 0/1/5 instead of gliding full 2.5s; dumpsys showed zero focused views after expanded-card hold.
+  ```
+- **Fix Applied**: Guarded `clearChildFocus()` for `isParkingFocusForGlide || horizontalGlideController.isGliding` before descendant `requestFocus()` in both Modern and Classic grids; passed `lastDirection` into `onHeartbeatTimeout`; deferred `onLoadMore` to release; passed `fromBind = true` in `applyWidthPx()` (no `gridView.requestLayout()` on bind); skipped placeholder background churn on cache hit; lazily attached the 6 expanded-card overlay views via `ensureExpandedMediaViews()`; bumped idle pool pre-warm to 10/14 cards; added regression guards in `HorizontalHoldGlideControllerTest`.
+- **Prevention**: Whenever parking focus on a `ViewGroup` with `FOCUS_BLOCK_DESCENDANTS`, `clearChildFocus()` MUST short-circuit to keep focus on the container before any descendant `requestFocus()` call, and never trigger ViewModel pagination/Compose recompositions inside a VSync glide frame.
+- **Status**: Fixed
+
+---
+
+## [2026-12-28 12:42] - Horizontal hold backward snap-back loop & view-recycling starvation during long holds
+
+- **Type**: Logic
+- **Severity**: High
+- **File**: `app/src/main/java/com/nuvio/tv/ui/screens/home/ModernInteropHorizontalGridView.kt:285`, `app/src/main/java/com/nuvio/tv/ui/leanback/container/InteropHorizontalGridView.kt:225`, `app/src/main/java/com/nuvio/tv/ui/screens/home/LeanbackModernRowAdapter.kt:240`
+- **Agent**: Antigravity
+- **Root Cause**:
+  1. `HorizontalHoldGlideController` scrolled cards purely via `scrollBy(stepPx, 0)` without advancing Leanback's `GridLayoutManager.mFocusPosition`.
+  2. When async Coil posters finished loading, `cardContainer.background = null` triggered Android's unconditional `View.requestLayout()`, bubbling up to `HorizontalGridView.onLayout()` -> `GridLayoutManager.onLayoutChildren()`, which re-anchored the entire row back to the stale `mFocusPosition` repeatedly while holding Left or Right.
+  3. Disassembly of `Grid.removeInvisibleItemsAtFront(mFocusPosition, ...)` / `removeInvisibleItemsAtEnd(mFocusPosition, ...)` also proved Leanback refuses to prune/recycle cards past `mFocusPosition`, starving `sharedCardPool` during long holds.
+- **Error Message**:
+  ```
+  User visual test on Mi Box 4: holding Left or Right glides forward a chunk then jerks backward a chunk repeatedly; after2_right_framestats showed 13 card-enter frames yet ended at card 6 (Permafrost).
+  ```
+- **Fix Applied**:
+  1. Replaced `cardContainer.background = null` with `hidePlaceholderBackground()` (`placeholderBackgroundDrawable.alpha = 0`) across Modern & Classic card holders (zero `requestLayout()` on async image completion).
+  2. Disabled Leanback auto-snap during glide via public `setScrollEnabled(false)` and synced `GridLayoutManager.mFocusPosition` per passing card via `syncLeanbackFocusPositionDuringGlide()` (updating `mFocusPosition` with zero scroll so both pruning/recycling works continuously and layout never has a stale anchor), restoring `setScrollEnabled(true)` silently via `restoreScrollEnabledSilently()` on finish/abort/detach.
+  3. Deferred `requestLayout()` and skipped `!changed` `onLayout()` during active glide, flushing safely once settled; stabilized `resolveCardStepPx()` to prefer `cardStepPxProvider()`.
+- **Prevention**: Any custom `scrollBy()` driver on Leanback `BaseGridView` MUST advance `mFocusPosition` (using `setScrollEnabled(false)` + `setSelectedPositionSmooth`) so pruning/recycling stays active and layout never snaps back to a stale selection, and image completion callbacks must never call `setBackground(null)`.
+- **Status**: Fixed
+
+---
+
+## [2026-12-28 12:46] - Fallback cardContainer.background = null inside hidePlaceholderBackground failed self-added test guard
+
+- **Type**: Process
+- **Severity**: Low
+- **File**: `app/src/main/java/com/nuvio/tv/ui/screens/home/LeanbackModernRowAdapter.kt:252`, `app/src/main/java/com/nuvio/tv/ui/leanback/holder/LeanbackBaseViewHolder.kt:126`
+- **Agent**: Antigravity
+- **Root Cause**: `hidePlaceholderBackground()` retained a fallback `cardContainer.background = null` branch, tripping the new `assertFalse(modernAdapter.contains("cardContainer.background = null"))` assertion in `HorizontalHoldGlideControllerTest`.
+- **Error Message**:
+  ```
+  HorizontalHoldGlideControllerTest > modern and classic home horizontal hold wiring meets smoothness contracts FAILED (line 353)
+  ```
+- **Fix Applied**: Attached `placeholderBackgroundDrawable` (with `alpha = 0`) once in `init` of both `LeanbackCardViewHolder` and `LeanbackBaseViewHolder`, and simplified `hidePlaceholderBackground()` to purely toggle `placeholderBackgroundDrawable.alpha = 0`.
+- **Prevention**: Never keep a dead `background = null` fallback branch when `placeholderBackgroundDrawable` is permanently bound in `init`.
+- **Status**: Fixed
+
+---
+
+## [2026-12-28 12:56] - NPE in ModernInteropHorizontalGridView.requestLayout() during super(context) construction
+
+- **Type**: Runtime
+- **Severity**: Critical
+- **File**: `app/src/main/java/com/nuvio/tv/ui/screens/home/ModernInteropHorizontalGridView.kt:1203`, `app/src/main/java/com/nuvio/tv/ui/leanback/container/InteropHorizontalGridView.kt:753`
+- **Agent**: Antigravity
+- **Root Cause**: `HorizontalGridView(context)` invokes virtual `requestLayout()` during `super(context)` before Kotlin subclass property `horizontalGlideController` is initialized, causing `NullPointerException` when reading `horizontalGlideController.isGliding` (R8-obfuscated `qb.b.f`).
+- **Error Message**:
+  ```
+  E ModernHomeVerticalGrid: Layout error in vertical home grid
+  java.lang.NullPointerException: Attempt to read from field 'boolean qb.b.f' on a null object reference
+  ```
+- **Fix Applied**: Added a primitive `private var isHorizontalGliding: Boolean = false` synced via `onGlidingChanged` callback on `HorizontalHoldGlideController` and checked `isHorizontalGliding` inside `requestLayout()`, `onLayout()`, and `hasPendingHorizontalNavigation` in both Modern and Classic horizontal grids. Added regression guard in `HorizontalHoldGlideControllerTest`.
+- **Prevention**: Inside `View` overrides that can be invoked during `super(context)` (`requestLayout`, `onLayout`, `onFocusChanged`, `setVisibility`), NEVER dereference non-primitive Kotlin subclass properties; always read JVM primitive fields.
+- **Status**: Fixed
+
+---

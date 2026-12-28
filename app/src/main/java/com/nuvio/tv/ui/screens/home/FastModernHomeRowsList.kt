@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
@@ -54,6 +55,7 @@ import com.nuvio.tv.ui.util.StableList
 import com.nuvio.tv.ui.util.StableMap
 import com.nuvio.tv.ui.util.StableRef
 import com.nuvio.tv.ui.util.recompositionHighlighter
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import java.util.concurrent.atomic.AtomicReference
@@ -84,6 +86,8 @@ internal fun FastModernHomeRowsList(
     activeItemIndex: State<Int>,
     isFastScrolling: State<Boolean>,
     onFastScrollingChanged: (Boolean) -> Unit,
+    isHorizontalHoldScrolling: State<Boolean>,
+    onHorizontalHoldChanged: (Boolean) -> Unit,
     contentFocusRequester: FocusRequester,
     rowsViewportHeight: Dp,
     singleRowMode: Boolean = false,
@@ -202,6 +206,7 @@ internal fun FastModernHomeRowsList(
     val latestOnActiveRowKeyChange = rememberUpdatedState(onActiveRowKeyChange)
     val latestOnActiveItemIndexChange = rememberUpdatedState(onActiveItemIndexChange)
     val latestOnFastScrollingChanged = rememberUpdatedState(onFastScrollingChanged)
+    val latestOnHorizontalHoldChanged = rememberUpdatedState(onHorizontalHoldChanged)
     val latestOnRequestLazyCatalogLoad = rememberUpdatedState(onRequestLazyCatalogLoad)
     val latestOnRowItemFocusedInternal = rememberUpdatedState(onRowItemFocusedInternal)
     val latestOnNavigateToDetail = rememberUpdatedState(onNavigateToDetail)
@@ -372,6 +377,7 @@ internal fun FastModernHomeRowsList(
         }
     }
     rowsAdapter.onBackdropInteraction = { latestOnBackdropInteraction.value() }
+    rowsAdapter.onHorizontalHoldChanged = { holding -> latestOnHorizontalHoldChanged.value(holding) }
     rowsAdapter.onExpandedTrailerEnded = { latestOnExpandedCatalogFocusKeyChange.value(null) }
     rowsAdapter.onItemClick = { item ->
         when (val p = item.payload) {
@@ -591,6 +597,36 @@ internal fun FastModernHomeRowsList(
     }
 
     val isConstrainedDevice = remember { com.nuvio.tv.core.device.DeviceMemoryTier.isConstrained }
+
+    // Staggered card-only pool pre-warm (max 1 card/frame after HomeStartCalm) so the first
+    // horizontal hold after startup reuses warm ViewHolders with zero inflation spikes.
+    LaunchedEffect(rowsAdapter, sharedCardPool, resolvedViewport, isConstrainedDevice) {
+        HomeStartCalm.awaitEnd { resolvedViewport.visibleRequests.get() > 0 }
+        delay(250L)
+        val targetCards = if (isConstrainedDevice) 10 else 14
+        var attempts = 0
+        val maxAttempts = targetCards * 4
+        while (attempts < maxAttempts) {
+            attempts++
+            withFrameNanos { }
+            val grid = verticalGridRef.get()
+            if (grid == null || !grid.isAttachedToWindow) {
+                delay(120L)
+                continue
+            }
+            if (verticalScrollState.isScrollInProgress ||
+                verticalScrollState.isHoldScrolling ||
+                grid.isHoldingVerticalKey ||
+                isHorizontalHoldScrolling.value ||
+                resolvedViewport.horizontalScrolling
+            ) {
+                delay(160L)
+                continue
+            }
+            if (!rowsAdapter.prewarmNextCardHolder(targetCards)) break
+        }
+    }
+
     val effectiveVerticalPrefetchRows = if (isConstrainedDevice) {
         minOf(loadingProfile.verticalPrefetchRows, 2)
     } else {
@@ -639,7 +675,11 @@ internal fun FastModernHomeRowsList(
                 shouldBypassThrottle = { !it.isScrolling }
             ) { snapshot ->
                 HomeStartCalm.awaitEnd { resolvedViewport.visibleRequests.get() > 0 }
-                if (verticalGridRef.get()?.isHoldingVerticalKey == true || LeanbackArtworkLoader.isHoldScrolling) {
+                if (verticalGridRef.get()?.isHoldingVerticalKey == true ||
+                    LeanbackArtworkLoader.isHoldScrolling ||
+                    isHorizontalHoldScrolling.value ||
+                    resolvedViewport.horizontalScrolling
+                ) {
                     return@collectThrottledLeadingTrailing
                 }
                 if (isConstrainedDevice && snapshot.isScrolling) return@collectThrottledLeadingTrailing
@@ -693,6 +733,7 @@ internal fun FastModernHomeRowsList(
         focusedItemByRow = focusedItemByRowMap,
         isVerticalScrolling = { verticalScrollState.isScrollInProgress },
         isVerticalGlideActive = { verticalGridRef.get()?.isHoldingVerticalKey == true },
+        isHorizontalHoldScrolling = { isHorizontalHoldScrolling.value },
         isConstrainedDevice = isConstrainedDevice,
         rowCardDimensionsPx = ::rowCardDimensionsByKey
     )
@@ -702,7 +743,9 @@ internal fun FastModernHomeRowsList(
             verticalScrollState.detachHandlers()
             LeanbackArtworkLoader.isHoldScrolling = false
             HomePosterScroll.reportStopped()
+            resolvedViewport.horizontalScrolling = false
             latestOnFastScrollingChanged.value(false)
+            latestOnHorizontalHoldChanged.value(false)
         }
     }
 

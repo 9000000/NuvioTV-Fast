@@ -97,26 +97,159 @@ class LeanbackCardViewHolder(
     val fallbackTitleText: TextView? = null,
     private val progressBarHeightPx: Float = 7f,
     val mediaClipContainer: FrameLayout? = null,
-    val backdropImage: ImageView? = null,
-    val trailerContainer: FrameLayout? = null,
-    val trailerCoverImage: ImageView? = null,
-    val expandedGradientView: View? = null,
-    val expandedLogoImage: ImageView? = null,
-    val expandedTitleFallback: TextView? = null
+    backdropImage: ImageView? = null,
+    trailerContainer: FrameLayout? = null,
+    trailerCoverImage: ImageView? = null,
+    expandedGradientView: View? = null,
+    expandedLogoImage: ImageView? = null,
+    expandedTitleFallback: TextView? = null
 ) : RecyclerView.ViewHolder(root) {
+
+    var backdropImage: ImageView? = backdropImage
+        private set
+    var trailerContainer: FrameLayout? = trailerContainer
+        private set
+    var trailerCoverImage: ImageView? = trailerCoverImage
+        private set
+    var expandedGradientView: View? = expandedGradientView
+        private set
+    var expandedLogoImage: ImageView? = expandedLogoImage
+        private set
+    var expandedTitleFallback: TextView? = expandedTitleFallback
+        private set
+
+    /**
+     * Lazily attaches the 6 expanded-card / Clearlogo overlay views into [mediaClipContainer]
+     * only when a card actually expands or displays a Continue Watching Clearlogo.
+     * Keeps normal catalog cards lean (9 views instead of 15) during fast horizontal glide.
+     */
+    private fun ensureExpandedMediaViews() {
+        val clip = mediaClipContainer ?: return
+        if (backdropImage != null && expandedGradientView != null) return
+        val context = root.context
+        val metrics = context.resources.displayMetrics
+        var insertIndex = (clip.indexOfChild(posterImage) + 1).coerceIn(0, clip.childCount)
+
+        if (backdropImage == null) {
+            val view = FixedSizePosterImageView(context).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                visibility = View.GONE
+            }
+            clip.addView(view, insertIndex++)
+            backdropImage = view
+        }
+        if (trailerContainer == null) {
+            val view = FrameLayout(context).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                setBackgroundColor(Color.BLACK)
+                visibility = View.GONE
+            }
+            clip.addView(view, insertIndex++)
+            trailerContainer = view
+        }
+        if (trailerCoverImage == null) {
+            val view = FixedSizePosterImageView(context).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                visibility = View.GONE
+            }
+            clip.addView(view, insertIndex++)
+            trailerCoverImage = view
+        }
+        val overlayHorizPadPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 10f, metrics).toInt()
+        val overlayBottomPadPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 8f, metrics).toInt()
+        if (expandedGradientView == null) {
+            val view = View(context).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.BOTTOM_TOP,
+                    intArrayOf(Color.argb(194, 0, 0, 0), Color.argb(60, 0, 0, 0), Color.TRANSPARENT)
+                )
+                visibility = View.GONE
+            }
+            clip.addView(view, insertIndex++)
+            expandedGradientView = view
+        }
+        if (expandedLogoImage == null) {
+            val view = ImageView(context).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM or Gravity.START
+                ).apply {
+                    marginStart = overlayHorizPadPx
+                    marginEnd = overlayHorizPadPx
+                    bottomMargin = overlayBottomPadPx
+                }
+                scaleType = ImageView.ScaleType.FIT_START
+                visibility = View.GONE
+            }
+            clip.addView(view, insertIndex++)
+            expandedLogoImage = view
+            defaultLogoBottomMarginPx = overlayBottomPadPx
+        }
+        if (expandedTitleFallback == null) {
+            val titleBottomPadPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 10f, metrics).toInt()
+            val view = TextView(context).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM or Gravity.START
+                ).apply {
+                    marginStart = overlayHorizPadPx
+                    marginEnd = overlayHorizPadPx
+                    bottomMargin = titleBottomPadPx
+                }
+                setTextColor(Color.WHITE)
+                adapter.themeStyle.typeface?.let { typeface = it }
+                setTypeface(typeface, Typeface.BOLD)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setShadowLayer(4f, 0f, 1f, Color.argb(180, 0, 0, 0))
+                visibility = View.GONE
+            }
+            clip.addView(view, insertIndex)
+            expandedTitleFallback = view
+            defaultTitleFallbackBottomMarginPx = titleBottomPadPx
+        }
+    }
 
     internal var lastProgressAccentColor: Int = 0
 
     private val placeholderBackgroundDrawable = GradientDrawable().apply {
         setColor(adapter.themeStyle.placeholderColor)
         cornerRadius = cornerRadiusPx
+        alpha = 0
     }
 
     private fun ensurePlaceholderBackground() {
         placeholderBackgroundDrawable.setColor(adapter.themeStyle.placeholderColor)
         placeholderBackgroundDrawable.cornerRadius = cornerRadiusPx
+        if (placeholderBackgroundDrawable.alpha != 255) {
+            placeholderBackgroundDrawable.alpha = 255
+        }
         if (cardContainer.background !== placeholderBackgroundDrawable) {
             cardContainer.background = placeholderBackgroundDrawable
+        }
+    }
+
+    private fun hidePlaceholderBackground() {
+        if (placeholderBackgroundDrawable.alpha != 0) {
+            placeholderBackgroundDrawable.alpha = 0
         }
     }
 
@@ -179,6 +312,7 @@ class LeanbackCardViewHolder(
         root.isFocusable = true
         root.isFocusableInTouchMode = true
         root.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        cardContainer.background = placeholderBackgroundDrawable
 
         val clipOutlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
@@ -333,28 +467,38 @@ class LeanbackCardViewHolder(
         )
     }
 
-    private fun applyWidthPx(widthPx: Int, heightPx: Int) {
+    private fun applyWidthPx(widthPx: Int, heightPx: Int, fromBind: Boolean = false) {
         val safeW = widthPx.coerceAtLeast(1)
         val safeH = heightPx.coerceAtLeast(1)
         var layoutMutated = false
         val cardLp = cardContainer.layoutParams
-        if (cardLp != null && (cardLp.width != safeW || cardLp.height != safeH || cardContainer.width != safeW || cardContainer.height != safeH)) {
-            cardLp.width = safeW
-            cardLp.height = safeH
-            cardContainer.layoutParams = cardLp
-            layoutMutated = true
+        if (cardLp != null) {
+            val lpMismatch = cardLp.width != safeW || cardLp.height != safeH
+            val measuredMismatch = !fromBind && (cardContainer.width != safeW || cardContainer.height != safeH)
+            if (lpMismatch || measuredMismatch) {
+                cardLp.width = safeW
+                cardLp.height = safeH
+                cardContainer.layoutParams = cardLp
+                layoutMutated = true
+            }
         }
         val rootLp = root.layoutParams
-        if (rootLp != null && (rootLp.width != safeW || root.width != safeW)) {
-            rootLp.width = safeW
-            root.layoutParams = rootLp
-            layoutMutated = true
+        if (rootLp != null) {
+            val lpMismatch = rootLp.width != safeW
+            val measuredMismatch = !fromBind && root.width != safeW
+            if (lpMismatch || measuredMismatch) {
+                rootLp.width = safeW
+                root.layoutParams = rootLp
+                layoutMutated = true
+            }
         }
-        mediaClipContainer?.invalidateOutline()
         if (layoutMutated) {
-            val gridView = adapter.attachedRecyclerView
-            if (gridView != null && gridView.isAttachedToWindow && !gridView.isInLayout) {
-                gridView.requestLayout()
+            mediaClipContainer?.invalidateOutline()
+            if (!fromBind) {
+                val gridView = adapter.attachedRecyclerView
+                if (gridView != null && gridView.isAttachedToWindow && !gridView.isInLayout) {
+                    gridView.requestLayout()
+                }
             }
         }
     }
@@ -424,6 +568,9 @@ class LeanbackCardViewHolder(
         bottomOffsetPx: Int = 0,
         requireExpandedState: Boolean = true
     ) {
+        if (showOverlay) {
+            ensureExpandedMediaViews()
+        }
         val grad = expandedGradientView
         val logoView = expandedLogoImage
         val fallbackTitle = expandedTitleFallback
@@ -540,6 +687,7 @@ class LeanbackCardViewHolder(
         )
         val wasExpanded = isBackdropExpanded
         isBackdropExpanded = true
+        ensureExpandedMediaViews()
 
         val (backdrop, landscapePoster, logo) = resolveItemBackdropAndLogo(resolvedItem)
         val resolution = LeanbackCardExpandSpec.resolveExpandedBackdropArtwork(
@@ -774,10 +922,18 @@ class LeanbackCardViewHolder(
         animateOrSnapWidth(targetWidthPx = baseW, heightPx = baseH, animated = animated, expanded = false)
     }
 
+    private fun cancelActiveWidthAnimator() {
+        val prev = widthAnimator
+        if (prev != null) {
+            widthAnimator = null
+            animatingTargetWidthPx = -1
+            adapter.onCardWidthAnimationChanged(active = false)
+            prev.cancel()
+        }
+    }
+
     internal fun resetExpandedStateImmediate() {
-        widthAnimator?.cancel()
-        widthAnimator = null
-        animatingTargetWidthPx = -1
+        cancelActiveWidthAnimator()
         isBackdropExpanded = false
         hideExpandedVisuals()
         val baseW = lastBoundCardWidthPx.takeIf { it > 0 } ?: adapter.cardWidthPx
@@ -793,9 +949,7 @@ class LeanbackCardViewHolder(
         animated: Boolean,
         expanded: Boolean
     ) {
-        widthAnimator?.cancel()
-        widthAnimator = null
-        animatingTargetWidthPx = -1
+        cancelActiveWidthAnimator()
         val startW = currentEffectiveCardWidthPx().takeIf { it > 0 } ?: targetWidthPx
         val gridView = adapter.attachedRecyclerView as? ModernInteropHorizontalGridView
 
@@ -850,6 +1004,7 @@ class LeanbackCardViewHolder(
                     if (widthAnimator === animation) {
                         widthAnimator = null
                         animatingTargetWidthPx = -1
+                        adapter.onCardWidthAnimationChanged(active = false)
                     }
                     // Android always dispatches onAnimationEnd after cancel(); never overwrite
                     // the caller's new target width when this tween was explicitly cancelled.
@@ -874,6 +1029,7 @@ class LeanbackCardViewHolder(
         }
         widthAnimator = animator
         animatingTargetWidthPx = targetWidthPx
+        adapter.onCardWidthAnimationChanged(active = true)
         animator.start()
     }
 
@@ -950,8 +1106,6 @@ class LeanbackCardViewHolder(
 
         if (!sameImageRequest) {
             lastLoadedColorKey = null
-            posterImage.setImageDrawable(null)
-            ensurePlaceholderBackground()
         }
 
         val cachedColor = LeanbackColorEngine.getCachedColor(colorCacheKey)
@@ -971,7 +1125,7 @@ class LeanbackCardViewHolder(
             }
             cardWidthPx
         }
-        applyWidthPx(desiredWidthPx, cardHeightPx)
+        applyWidthPx(desiredWidthPx, cardHeightPx, fromBind = true)
 
         // Title, typography & accessibility description
         val style = adapter.themeStyle
@@ -1081,6 +1235,7 @@ class LeanbackCardViewHolder(
                 boundHeightPx = hPx
                 boundBlurred = shouldBlur
                 imageDisposable?.dispose()
+                var hitMemoryCache = false
                 imageDisposable = LeanbackArtworkLoader.loadIntoImageView(
                     imageView = posterImage,
                     imageUrl = imageUrl,
@@ -1092,7 +1247,8 @@ class LeanbackCardViewHolder(
                     priority = adapter.visiblePosterPriority(),
                     isStillBound = { currentItem?.key == boundKey },
                     onCacheHit = { result ->
-                        if (cardContainer.background != null) cardContainer.background = null
+                        hitMemoryCache = true
+                        hidePlaceholderBackground()
                         fallbackTitleText?.setOverlayVisible(false)
                         if (root.hasFocus() || bindingAdapterPosition == 0) {
                             resolveCardColorFromImage(
@@ -1104,7 +1260,7 @@ class LeanbackCardViewHolder(
                         }
                     },
                     onAsyncSuccess = { result ->
-                        if (cardContainer.background != null) cardContainer.background = null
+                        hidePlaceholderBackground()
                         fallbackTitleText?.setOverlayVisible(false)
                         if (root.hasFocus() || bindingAdapterPosition == 0) {
                             resolveCardColorFromImage(
@@ -1126,6 +1282,10 @@ class LeanbackCardViewHolder(
                         }
                     }
                 )
+                if (!hitMemoryCache) {
+                    posterImage.setImageDrawable(null)
+                    ensurePlaceholderBackground()
+                }
             }
         } else {
             imageDisposable?.dispose()
@@ -1315,15 +1475,18 @@ class LeanbackRowAdapter(
             return false
         }
 
-    val hasAnimatingWidthCard: Boolean
-        get() {
-            val rv = attachedRecyclerView ?: return false
-            for (i in 0 until rv.childCount) {
-                val vh = rv.getChildViewHolder(rv.getChildAt(i)) as? LeanbackCardViewHolder ?: continue
-                if (vh.isAnimatingWidth) return true
-            }
-            return false
+    private var animatingWidthCount: Int = 0
+
+    internal fun onCardWidthAnimationChanged(active: Boolean) {
+        animatingWidthCount = if (active) {
+            animatingWidthCount + 1
+        } else {
+            (animatingWidthCount - 1).coerceAtLeast(0)
         }
+    }
+
+    val hasAnimatingWidthCard: Boolean
+        get() = animatingWidthCount > 0
 
     fun findExpandedOrAnimatingHolder(): LeanbackCardViewHolder? {
         val rv = attachedRecyclerView ?: return null
@@ -1431,6 +1594,18 @@ class LeanbackRowAdapter(
     fun clearPendingFocusedItem() {
         pendingFocusedPosition = RecyclerView.NO_POSITION
         pendingFocusedItem = null
+    }
+
+    /**
+     * Records the target landing index produced by continuous horizontal VSync glide so
+     * [flushPendingFocusedItem] always notifies Compose/Hero once on release even though
+     * intermediate cards never called `requestFocus()`.
+     */
+    fun recordPendingFocusedPosition(position: Int) {
+        if (position in items.indices) {
+            pendingFocusedPosition = position
+            pendingFocusedItem = items[position]
+        }
     }
 
     fun flushPendingFocusedItem() {
@@ -1610,7 +1785,8 @@ class LeanbackRowAdapter(
         }
 
         val rv = attachedRecyclerView
-        if (rv != null && (rv.isComputingLayout || rv.isInLayout || rv.scrollState != RecyclerView.SCROLL_STATE_IDLE)) {
+        val isHoldingHorizontal = (rv as? ModernInteropHorizontalGridView)?.isHoldingHorizontalKey == true
+        if (rv != null && (rv.isComputingLayout || rv.isInLayout || rv.scrollState != RecyclerView.SCROLL_STATE_IDLE || isHoldingHorizontal)) {
             pendingItems = newItems
             return
         }
@@ -1846,87 +2022,6 @@ class LeanbackRowAdapter(
         }
         mediaClipContainer.addView(posterImage)
 
-        val backdropImage = FixedSizePosterImageView(context).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            visibility = View.GONE
-        }
-        mediaClipContainer.addView(backdropImage)
-
-        val trailerContainer = FrameLayout(context).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            setBackgroundColor(Color.BLACK)
-            visibility = View.GONE
-        }
-        mediaClipContainer.addView(trailerContainer)
-
-        val trailerCoverImage = FixedSizePosterImageView(context).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            visibility = View.GONE
-        }
-        mediaClipContainer.addView(trailerCoverImage)
-
-        val expandedGradientView = View(context).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            background = GradientDrawable(
-                GradientDrawable.Orientation.BOTTOM_TOP,
-                intArrayOf(Color.argb(194, 0, 0, 0), Color.argb(60, 0, 0, 0), Color.TRANSPARENT)
-            )
-            visibility = View.GONE
-        }
-        mediaClipContainer.addView(expandedGradientView)
-
-        val overlayHorizPadPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 10f, metrics).toInt()
-        val overlayBottomPadPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 8f, metrics).toInt()
-        val expandedLogoImage = ImageView(context).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.START
-            ).apply {
-                marginStart = overlayHorizPadPx
-                marginEnd = overlayHorizPadPx
-                bottomMargin = overlayBottomPadPx
-            }
-            scaleType = ImageView.ScaleType.FIT_START
-            visibility = View.GONE
-        }
-        mediaClipContainer.addView(expandedLogoImage)
-
-        val expandedTitleFallback = TextView(context).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.START
-            ).apply {
-                marginStart = overlayHorizPadPx
-                marginEnd = overlayHorizPadPx
-                bottomMargin = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 10f, metrics).toInt()
-            }
-            setTextColor(Color.WHITE)
-            themeStyle.typeface?.let { typeface = it }
-            setTypeface(typeface, Typeface.BOLD)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
-            setShadowLayer(4f, 0f, 1f, Color.argb(180, 0, 0, 0))
-            visibility = View.GONE
-        }
-        mediaClipContainer.addView(expandedTitleFallback)
-
         val emojiCoverView = TextView(context).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -2034,13 +2129,7 @@ class LeanbackRowAdapter(
             emojiCoverView = emojiCoverView,
             fallbackTitleText = fallbackTitleText,
             progressBarHeightPx = pbHeightPx,
-            mediaClipContainer = mediaClipContainer,
-            backdropImage = backdropImage,
-            trailerContainer = trailerContainer,
-            trailerCoverImage = trailerCoverImage,
-            expandedGradientView = expandedGradientView,
-            expandedLogoImage = expandedLogoImage,
-            expandedTitleFallback = expandedTitleFallback
+            mediaClipContainer = mediaClipContainer
         ).also {
             it.lastProgressAccentColor = themeStyle.accentColor
         }

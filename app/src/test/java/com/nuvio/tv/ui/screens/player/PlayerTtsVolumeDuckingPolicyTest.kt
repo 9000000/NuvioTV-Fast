@@ -85,4 +85,24 @@ class PlayerTtsVolumeDuckingPolicyTest {
 
         assertEquals(listOf(true to 0.25f, true to 0.5f), received)
     }
+
+    @Test
+    fun `resolveExoPlayerVolumeScale prevents double ducking when pcm processor handles ducking`() {
+        assertEquals(
+            1.0f,
+            PlayerTtsVolumeDuckingPolicy.resolveExoPlayerVolumeScale(
+                duckingScale = 0.25f,
+                isPcmProcessorDuckingActive = true
+            ),
+            0.001f
+        )
+        assertEquals(
+            0.25f,
+            PlayerTtsVolumeDuckingPolicy.resolveExoPlayerVolumeScale(
+                duckingScale = 0.25f,
+                isPcmProcessorDuckingActive = false
+            ),
+            0.001f
+        )
+    }
 }
