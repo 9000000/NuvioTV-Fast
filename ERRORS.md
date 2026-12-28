@@ -377,3 +377,62 @@
 - **Status**: Deferred
 
 ---
+
+
+## [2026-12-28 14:43] - Missing `kotlinx.coroutines.cancel` import in `PlayerRuntimeControllerTorrServerStreams.kt`
+
+- **Type**: Syntax
+- **Severity**: Low
+- **File**: `app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerRuntimeControllerTorrServerStreams.kt:545`
+- **Agent**: Antigravity
+- **Root Cause**: Called `sourceStreamsScope?.cancel()` and `episodeStreamsScope?.cancel()` (which resolve via `kotlinx.coroutines.cancel` extension on `CoroutineScope`) without importing `kotlinx.coroutines.cancel`.
+- **Error Message**:
+  ```
+  e: PlayerRuntimeControllerTorrServerStreams.kt:545:25 Unresolved reference 'cancel'.
+  e: PlayerRuntimeControllerTorrServerStreams.kt:548:26 Unresolved reference 'cancel'.
+  ```
+- **Fix Applied**: Added `import kotlinx.coroutines.cancel` to `PlayerRuntimeControllerTorrServerStreams.kt`.
+- **Prevention**: Always import `kotlinx.coroutines.cancel` explicitly when calling `.cancel()` on `CoroutineScope` (unlike `Job.cancel()` which is a member method).
+- **Status**: Fixed
+
+---
+
+
+## [2026-12-28 14:46] - Missing non-default constructor parameters in `TorrServerNextEpisodeAndSubtitleTest.kt`
+
+- **Type**: Syntax
+- **Severity**: Low
+- **File**: `app/src/test/java/com/nuvio/tv/ui/screens/player/TorrServerNextEpisodeAndSubtitleTest.kt:111`
+- **Agent**: Antigravity
+- **Root Cause**: Constructed `Subtitle(...)` without `addonLogo = null` and `Video(...)` without `thumbnail = null, overview = null`, which do not have default values in the domain models.
+- **Error Message**:
+  ```
+  e: TorrServerNextEpisodeAndSubtitleTest.kt:111:17 No value passed for parameter 'addonLogo'.
+  e: TorrServerNextEpisodeAndSubtitleTest.kt:146:17 No value passed for parameter 'thumbnail'.
+  e: TorrServerNextEpisodeAndSubtitleTest.kt:146:17 No value passed for parameter 'overview'.
+  ```
+- **Fix Applied**: Added explicit `addonLogo = null` on `Subtitle(...)` calls and `thumbnail = null, overview = null` on `Video(...)` calls.
+- **Prevention**: Check domain data class constructor signatures (`Subtitle`, `Video`) for non-default nullable properties before constructing test fixtures.
+- **Status**: Fixed
+
+---
+
+
+## [2026-12-28 14:48] - Relaxed MockK `CoroutineScope` `ClassCastException` in `TorrServerNextEpisodeAndSubtitleTest`
+
+- **Type**: Process
+- **Severity**: Low
+- **File**: `app/src/test/java/com/nuvio/tv/ui/screens/player/TorrServerNextEpisodeAndSubtitleTest.kt:174`
+- **Agent**: Antigravity
+- **Root Cause**: `mockk<PlayerRuntimeController>(relaxed = true)` returned non-null relaxed mock `CoroutineScope` instances for nullable fields `sourceStreamsScope` and `episodeStreamsScope`, so `CoroutineScope.cancel()` cast a mocked `CoroutineContext.Element` to `Job` and threw `ClassCastException`.
+- **Error Message**:
+  ```
+  java.lang.ClassCastException: class kotlin.coroutines.CoroutineContext$Element$Subclass9 cannot be cast to class kotlinx.coroutines.Job
+      at kotlinx.coroutines.CoroutineScopeKt.cancel(CoroutineScope.kt:308)
+      at PlayerRuntimeControllerTorrServerStreamsKt.switchToTorrServerStream(PlayerRuntimeControllerTorrServerStreams.kt:546)
+  ```
+- **Fix Applied**: Explicitly stubbed all nullable `CoroutineScope`, `Job`, and metadata properties to `null` (or concrete values) on the relaxed `PlayerRuntimeController` mock in `createControllerHarness`, and separated `UnconfinedTestDispatcher` for `Dispatchers.Main` from `StandardTestDispatcher` for `testScope`.
+- **Prevention**: Always explicitly stub nullable `CoroutineScope` properties to `null` (or real `CoroutineScope` instances) when using `mockk(relaxed = true)` on classes whose methods invoke `CoroutineScope.cancel()`.
+- **Status**: Fixed
+
+---

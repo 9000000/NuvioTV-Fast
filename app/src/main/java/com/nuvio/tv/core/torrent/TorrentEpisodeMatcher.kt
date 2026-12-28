@@ -71,17 +71,17 @@ object TorrentEpisodeMatcher {
 
     // Multi-season range in folder name (e.g., S01-S05, Seasons 1-5, Season 1 to 5, S1~S8)
     private val seasonRangeFolderRegex = Regex(
-        """(?i)(?:season|seasons|saison|temporada|staffel|series|mùa|s)s?\s*0*(\d+)\s*(?:-|–|—|~|to)\s*(?:season|seasons|saison|temporada|staffel|series|mùa|s)?\s*0*(\d+)"""
+        """(?iu)(?:season|seasons|saison|temporada|staffel|series|mùa|mua|phần|phan|s)s?\s*0*(\d+)\s*(?:-|–|—|~|to)\s*(?:season|seasons|saison|temporada|staffel|series|mùa|mua|phần|phan|s)?\s*0*(\d+)"""
     )
 
-    // Standalone single season folder: "Season 2", "Season 02", "S2", "S02", "Series 2", "Mùa 2"
+    // Standalone single season folder: "Season 2", "Season 02", "S2", "S02", "Series 2", "Mùa 2", "Phần 2"
     private val standaloneSeasonFolderRegex = Regex(
-        """(?i)^(?:season|saison|temporada|staffel|series|mùa|s)\s*[._-]?\s*0*(\d+)$"""
+        """(?iu)^(?:season|saison|temporada|staffel|series|mùa|mua|phần|phan|s)\s*[._-]?\s*0*(\d+)$"""
     )
 
     // Embedded single season in folder name: "Game of Thrones Season 2", "Friends Season 05 [1080p]", "Show S02"
     private val embeddedSeasonFolderRegex = Regex(
-        """(?i)(?<![a-z0-9])(?:season|saison|temporada|staffel|series|mùa)\s*[._-]?\s*0*(\d+)(?![0-9])"""
+        """(?iu)(?<![a-z0-9])(?:season|saison|temporada|staffel|series|mùa|mua|phần|phan)\s*[._-]?\s*0*(\d+)(?![0-9])"""
     )
     private val embeddedShortSeasonFolderRegex = Regex(
         """(?i)(?<![a-z0-9])s\s*0*(\d+)(?![a-z0-9])"""
@@ -149,19 +149,19 @@ object TorrentEpisodeMatcher {
         """(?i)(?<![a-z0-9])0*(\d+)[xX]0*(\d+)\s*(?:-|–|—|~|&)\s*(?:0*\d+[xX])?0*(\d+)(?![0-9])"""
     )
 
-    // Season 2 Episode 5, Season.02.Episode.05
+    // Season 2 Episode 5, Season.02.Episode.05, Mùa 2 Tập 5, Phan 2 Tap 05
     private val filenameWordsSeasonEpRegex = Regex(
-        """(?i)(?<![a-z0-9])(?:season|saison|temporada|staffel|series|mùa)\s*0*(\d+)[._\s-]+(?:episode|ep|e)\s*0*(\d+)(?![0-9])"""
+        """(?iu)(?<![a-z0-9])(?:season|saison|temporada|staffel|series|mùa|mua|phần|phan)\s*0*(\d+)[._\s-]+(?:episode|ep|tập|tap|e)\s*0*(\d+)(?![0-9])"""
     )
 
-    // Episode prefixed: E05, Ep 05, Ep.05, Episode 05, Episode 5
+    // Episode prefixed: E05, Ep 05, Ep.05, Episode 05, Episode 5, Tập 05, Tap 5
     private val filenameEpPrefixedRegex = Regex(
-        """(?i)(?<![a-z0-9])(?:episode|ep|e)[._\s-]*0*(\d+)(?![0-9])"""
+        """(?iu)(?<![a-z0-9])(?:episode|ep|tập|tap|e)[._\s-]*0*(\d+)(?![0-9])"""
     )
 
-    // Episode prefixed range: E01-E02, Ep.01-02, Episode 01-03
+    // Episode prefixed range: E01-E02, Ep.01-02, Episode 01-03, Tập 01-02, Tap 01-Tap 02
     private val filenameEpPrefixedRangeRegex = Regex(
-        """(?i)(?<![a-z0-9])(?:episode|ep|e)[._\s-]*0*(\d+)\s*(?:-|–|—|~|&|e)\s*(?:episode|ep|e)?\s*0*(\d+)(?![0-9])"""
+        """(?iu)(?<![a-z0-9])(?:episode|ep|tập|tap|e)[._\s-]*0*(\d+)\s*(?:-|–|—|~|&|e)\s*(?:episode|ep|tập|tap|e)?\s*0*(\d+)(?![0-9])"""
     )
 
     // Anime / standalone episode regex: e.g. One Piece - 1050, 0500, 24
@@ -495,5 +495,110 @@ object TorrentEpisodeMatcher {
             getId = { it.id },
             getLength = { it.length }
         )?.id
+    }
+
+    /**
+     * Selects the highest-confidence file that strictly matches [targetSeason] and [targetEpisode]
+     * (score > 0), without falling back to the largest file or an unverified requested index.
+     *
+     * Returns null when the torrent does not contain a matching episode (for example, switching
+     * from Season 1 finale to Season 2 while watching a Season 1 pack), allowing callers to fall
+     * back cleanly to addon stream search or a manual file picker.
+     */
+    fun <T> selectStrictMatchingFile(
+        files: List<T>,
+        targetSeason: Int?,
+        targetEpisode: Int?,
+        getPath: (T) -> String,
+        getId: (T) -> Int,
+        getLength: (T) -> Long,
+        excludeFileId: Int? = null
+    ): T? {
+        if (files.isEmpty() || (targetSeason == null && targetEpisode == null)) return null
+
+        val videoFiles = files.filter { isVideoFile(getPath(it)) }
+        if (videoFiles.isEmpty()) return null
+        val nonJunk = videoFiles.filterNot { isJunkOrExtra(getPath(it), targetSeason) }
+        val pool = nonJunk.ifEmpty { videoFiles }
+
+        val matched = pool.mapNotNull { file ->
+            val score = calculateMatchScore(
+                path = getPath(file),
+                targetSeason = targetSeason,
+                targetEpisode = targetEpisode
+            )
+            if (score > 0) ScoredFile(file = file, score = score) else null
+        }
+        if (matched.isEmpty()) return null
+
+        val candidates = if (excludeFileId != null) {
+            matched.filterNot { getId(it.file) == excludeFileId }
+        } else {
+            matched
+        }
+        if (candidates.isEmpty()) return null
+
+        return candidates.sortedWith(
+            compareByDescending<ScoredFile<T>> { it.score }
+                .thenByDescending { getLength(it.file) }
+                .thenBy { getPath(it.file).length }
+        ).first().file
+    }
+
+    fun selectStrictMatchingFile(
+        files: List<TorrServerRemoteFile>,
+        targetSeason: Int?,
+        targetEpisode: Int?,
+        excludeFileId: Int? = null
+    ): TorrServerRemoteFile? = selectStrictMatchingFile(
+        files = files,
+        targetSeason = targetSeason,
+        targetEpisode = targetEpisode,
+        getPath = { it.path },
+        getId = { it.id },
+        getLength = { it.length },
+        excludeFileId = excludeFileId
+    )
+
+    /**
+     * Resolves a torrent file for auto-play of an addon-returned torrent stream:
+     * - For movies (no season/episode target): delegates to [selectBestMatchingFile].
+     * - For series episodes: prefers a strict S/E match; if the torrent contains exactly one
+     *   non-junk video file (single-episode torrent whose filename omits SxxExx), selects it;
+     *   otherwise returns null so the caller can open the manual file picker safely.
+     */
+    fun selectFileForAutoPlay(
+        files: List<TorrServerRemoteFile>,
+        requestedIdx: Int?,
+        targetSeason: Int?,
+        targetEpisode: Int?,
+        excludeFileId: Int? = null
+    ): TorrServerRemoteFile? {
+        if (files.isEmpty()) return null
+        if (targetSeason == null && targetEpisode == null) {
+            return selectBestMatchingFile(
+                files = files,
+                requestedIdx = requestedIdx,
+                targetSeason = null,
+                targetEpisode = null,
+                getPath = { it.path },
+                getId = { it.id },
+                getLength = { it.length }
+            )
+        }
+        selectStrictMatchingFile(
+            files = files,
+            targetSeason = targetSeason,
+            targetEpisode = targetEpisode,
+            excludeFileId = excludeFileId
+        )?.let { return it }
+
+        val videoFiles = files.filter { isVideoFile(it.path) }
+        val nonJunkVideos = videoFiles.filterNot { isJunkOrExtra(it.path, targetSeason) }
+        val singleCandidate = (nonJunkVideos.ifEmpty { videoFiles }).singleOrNull()
+        if (singleCandidate != null && singleCandidate.id != excludeFileId) {
+            return singleCandidate
+        }
+        return null
     }
 }

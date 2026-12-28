@@ -49,13 +49,24 @@ internal fun PlayerRuntimeController.preparePlaybackBeforeStart(
             message = context.getString(com.nuvio.tv.R.string.player_loading_preparing)
         )
         refreshScrobbleItem()
+        val skipAddonSubtitle = skipPersistedAddonSubtitleOnNextLoad
+        skipPersistedAddonSubtitleOnNextLoad = false
         if (persistedTrackPreference == null) {
             contentId?.let { id ->
-                val loaded = trackPreferenceDataStore.load(id)?.toTrackPreference()
+                val rawLoaded = trackPreferenceDataStore.load(id)?.toTrackPreference()
+                val loaded = if (
+                    skipAddonSubtitle &&
+                    rawLoaded?.subtitle is PlayerRuntimeController.RememberedSubtitleSelection.Addon
+                ) {
+                    rawLoaded.copy(subtitle = null)
+                        .takeUnless { it.audio == null && it.subtitle == null }
+                } else {
+                    rawLoaded
+                }
                 logSwitchTrace(
                     stage = "track-pref-load",
                     message = "contentId=$id loadedAudio=${loaded?.audio?.language}/${loaded?.audio?.name} " +
-                        "loadedSubtitle=${loaded?.subtitle?.javaClass?.simpleName ?: "none"}"
+                        "loadedSubtitle=${loaded?.subtitle?.javaClass?.simpleName ?: "none"} skipAddonSubtitle=$skipAddonSubtitle"
                 )
                 Log.d(
                     PlayerRuntimeController.TAG,
@@ -78,6 +89,9 @@ internal fun PlayerRuntimeController.preparePlaybackBeforeStart(
                         PlayerRuntimeController.TAG,
                         "TRACK_PREF load: restored subtitleDelayMs=$savedDelayMs for videoId=$vid"
                     )
+                } else if (skipAddonSubtitle) {
+                    subtitleDelayUs.set(0L)
+                    _uiState.update { it.copy(subtitleDelayMs = 0) }
                 }
             }
         } else {

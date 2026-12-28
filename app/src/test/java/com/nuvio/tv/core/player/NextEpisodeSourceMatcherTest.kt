@@ -382,6 +382,55 @@ class NextEpisodeSourceMatcherTest {
         assertEquals(bestSecondTie, ranked[1])
     }
 
+    @Test
+    fun `allows same infoHash magnet season pack candidate while still blocking wrong-episode HTTP link`() {
+        val packHash = "1234567890abcdef1234567890abcdef12345678"
+        val previous = stream(
+            addonName = "Torrentio",
+            name = "Torrentio 1080p",
+            description = "Show.S01.COMPLETE.1080p",
+            url = null,
+            filename = "Show.S01E01.1080p.mkv",
+            infoHash = packHash
+        )
+        val reference = NextEpisodeSourceReference(
+            addonName = "Torrentio",
+            stream = previous,
+            sourceFilename = "Show.S01E01.1080p.mkv",
+            infoHash = packHash,
+            currentSeason = 1,
+            currentEpisode = 1,
+            nextSeason = 1,
+            nextEpisode = 2
+        )
+        val refFp = NextEpisodeSourceMatcher.referenceFingerprint(reference)
+
+        val rawMagnetPackNoFilename = stream(
+            addonName = "Torrentio",
+            name = "Torrentio 1080p",
+            description = "Show.S01.COMPLETE.1080p",
+            url = null,
+            filename = null,
+            infoHash = packHash
+        )
+        val wrongEpisodeHttpUrl = stream(
+            addonName = "Torrentio",
+            name = "Torrentio 1080p",
+            description = "Show.S01E01.1080p.mkv",
+            url = "https://debrid.example.com/same-ep1.mkv",
+            filename = "Show.S01E01.1080p.mkv",
+            infoHash = packHash
+        )
+
+        val ranked = NextEpisodeSourceMatcher.rankSameAddonCandidates(
+            streams = listOf(wrongEpisodeHttpUrl, rawMagnetPackNoFilename),
+            reference = reference,
+            referenceFingerprint = refFp
+        )
+
+        assertEquals(listOf(rawMagnetPackNoFilename), ranked)
+    }
+
     private fun stream(
         addonName: String,
         name: String? = null,

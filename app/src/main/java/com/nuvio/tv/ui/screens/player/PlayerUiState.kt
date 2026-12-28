@@ -212,6 +212,7 @@ data class PlayerUiState(
     val torrentFilePickerPendingHash: String? = null,
     val torrentFilePickerTargetSeason: Int? = null,
     val torrentFilePickerTargetEpisode: Int? = null,
+    val torrentFilePickerTargetVideo: Video? = null,
     val showFileSizeBadges: Boolean = true,
     val showAddonLogo: Boolean = true,
     val streamBadgePlacement: StreamBadgePlacement = StreamBadgePlacement.BOTTOM,

@@ -70,7 +70,7 @@ internal fun PlayerRuntimeController.startInitialPlaybackIfNeeded() {
             )
         }
         startRemoteTorrServerStatsPolling(effectiveInfoHash, currentStreamUrl)
-        scope.launch {
+        torrentStreamJob = scope.launch {
             val finalUrl = awaitRemoteTorrServerPreload(
                 hash = effectiveInfoHash,
                 streamUrl = currentStreamUrl

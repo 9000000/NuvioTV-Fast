@@ -166,7 +166,7 @@ internal class AudioSyncFallback private constructor(
             // Defer title lookup until an AutoSync run actually starts, instead of stream setup.
             armed = true
             val type = runtime.contentType
-            val videoId = runtime.videoId
+            val videoId = runtime.currentVideoId ?: runtime.videoId
             if (!type.isNullOrBlank() && !videoId.isNullOrBlank()) controller.setContent(type, videoId, runtime.playingSubtitleEpisode())
         }
         // As on the phone, subtitles listed after AutoSync started join the search too.

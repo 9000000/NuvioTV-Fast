@@ -141,4 +141,94 @@ class TorrentEpisodeMatcherTest {
         assertTrue(TorrentEpisodeMatcher.matchesEpisode("Show/Season 1/Episode 05.mkv", 1, 5))
         assertFalse(TorrentEpisodeMatcher.matchesEpisode("Show/Season 2/Episode 05.mkv", 1, 5))
     }
+
+    @Test
+    fun selectStrictMatchingFileReturnsNullWhenTargetEpisodeMissingFromPack() {
+        val season1Pack = listOf(
+            TorrServerRemoteFile(id = 1, path = "Show/Season 01/Show.S01E01.1080p.mkv", length = 1_200_000_000L),
+            TorrServerRemoteFile(id = 2, path = "Show/Season 01/Show.S01E02.1080p.mkv", length = 1_300_000_000L)
+        )
+
+        // Next episode S01E02 is present in the same pack -> strict match succeeds
+        val ep2 = TorrentEpisodeMatcher.selectStrictMatchingFile(
+            files = season1Pack,
+            targetSeason = 1,
+            targetEpisode = 2,
+            excludeFileId = 1
+        )
+        assertEquals(2, ep2?.id)
+
+        // Moving to S02E01 which is NOT in the S01 pack -> strict match MUST return null (not largest S01 file)
+        val s2ep1 = TorrentEpisodeMatcher.selectStrictMatchingFile(
+            files = season1Pack,
+            targetSeason = 2,
+            targetEpisode = 1,
+            excludeFileId = 2
+        )
+        assertEquals(null, s2ep1)
+    }
+
+    @Test
+    fun selectStrictMatchingFileExcludesCurrentlyPlayingFile() {
+        val files = listOf(
+            TorrServerRemoteFile(id = 1, path = "Show.S01E01-E02.mkv", length = 2_000_000_000L)
+        )
+
+        val matched = TorrentEpisodeMatcher.selectStrictMatchingFile(
+            files = files,
+            targetSeason = 1,
+            targetEpisode = 2,
+            excludeFileId = 1
+        )
+        assertEquals(null, matched)
+    }
+
+    @Test
+    fun matchesVietnameseSeasonAndEpisodeNaming() {
+        val files = listOf(
+            TorrServerRemoteFile(id = 1, path = "Phim Bo/Phần 1/Tập 01.mkv", length = 900_000_000L),
+            TorrServerRemoteFile(id = 2, path = "Phim Bo/Phần 1/Tập 02.mkv", length = 950_000_000L),
+            TorrServerRemoteFile(id = 3, path = "Phim Bo/Phan 2/Tap 01.mp4", length = 980_000_000L)
+        )
+
+        assertEquals(
+            2,
+            TorrentEpisodeMatcher.selectStrictMatchingFile(files, targetSeason = 1, targetEpisode = 2)?.id
+        )
+        assertEquals(
+            3,
+            TorrentEpisodeMatcher.selectStrictMatchingFile(files, targetSeason = 2, targetEpisode = 1)?.id
+        )
+    }
+
+    @Test
+    fun selectFileForAutoPlayHandlesSingleVideoAndAmbiguousMultiFilePacks() {
+        val singleVideo = listOf(
+            TorrServerRemoteFile(id = 1, path = "Release.Group.1080p.WEBRip.mkv", length = 1_500_000_000L),
+            TorrServerRemoteFile(id = 2, path = "Sample/sample.mkv", length = 20_000_000L)
+        )
+        assertEquals(
+            1,
+            TorrentEpisodeMatcher.selectFileForAutoPlay(
+                files = singleVideo,
+                requestedIdx = null,
+                targetSeason = 1,
+                targetEpisode = 2
+            )?.id
+        )
+
+        val ambiguousMulti = listOf(
+            TorrServerRemoteFile(id = 1, path = "video_a.mkv", length = 1_000_000_000L),
+            TorrServerRemoteFile(id = 2, path = "video_b.mkv", length = 1_100_000_000L)
+        )
+        assertEquals(
+            null,
+            TorrentEpisodeMatcher.selectFileForAutoPlay(
+                files = ambiguousMulti,
+                requestedIdx = null,
+                targetSeason = 1,
+                targetEpisode = 2
+            )
+        )
+    }
 }

@@ -39,11 +39,23 @@ internal fun PlayerRuntimeController.buildSubtitleFetchRequest(): SubtitleFetchR
     )
 }
 
+internal fun PlayerRuntimeController.cancelPendingAddonSubtitleFetch() {
+    subtitleFetchGeneration.incrementAndGet()
+    subtitleFetchJob?.cancel()
+    subtitleFetchJob = null
+}
+
 internal suspend fun PlayerRuntimeController.fetchAddonSubtitlesNow(
     onProgress: ((completed: Int, total: Int, addonName: String?) -> Unit)? = null,
     onSubtitlesEmitted: ((List<Subtitle>) -> Unit)? = null
 ): List<Subtitle> {
     val request = buildSubtitleFetchRequest() ?: return withStreamSidecarSubtitles(emptyList())
+    val expectedVideoId = request.videoId
+    val expectedStreamUrl = currentStreamUrl
+    val expectedHeaders = currentHeaders
+    val expectedFilename = currentFilename
+    var effectiveVideoHash = currentVideoHash
+    var effectiveVideoSize = currentVideoSize
     val installedAddonOrder = addonRepository.getInstalledAddons().firstOrNull()
         ?.enabledAddons()
         ?.map { it.displayName }
@@ -51,53 +63,58 @@ internal suspend fun PlayerRuntimeController.fetchAddonSubtitlesNow(
     _uiState.update { it.copy(installedSubtitleAddonOrder = installedAddonOrder) }
 
     // Compute hash lazily for providers that support OpenSubtitles-style matching.
-    if (currentVideoHash == null && currentStreamUrl.isNotBlank()) {
-        val result = OpenSubtitlesHasher.compute(currentStreamUrl, currentHeaders)
+    if (effectiveVideoHash == null && expectedStreamUrl.isNotBlank()) {
+        val result = OpenSubtitlesHasher.compute(expectedStreamUrl, expectedHeaders)
         if (result != null) {
-            currentVideoHash = result.hash
-            if (currentVideoSize == null) currentVideoSize = result.fileSize
-            val key = streamCacheKey
-            if (key != null) {
-                val state = _uiState.value
-                val torrentInfoHash = currentInfoHash
-                if (isTorrentStream && torrentInfoHash != null) {
-                    streamLinkCacheDataStore.save(
-                        contentKey = key,
-                        url = "",
-                        streamName = state.currentStreamName ?: title,
-                        headers = emptyMap(),
-                        filename = currentFilename,
-                        videoHash = currentVideoHash,
-                        videoSize = currentVideoSize,
-                        infoHash = torrentInfoHash,
-                        fileIdx = currentFileIdx,
-                        sources = currentTorrentSources,
-                        bingeGroup = currentStreamBingeGroup,
-                        contentLanguage = contentLanguage,
-                        year = year,
-                        addonName = currentAddonName,
-                        addonLogo = currentAddonLogo,
-                        streamDescription = currentStreamDescription
-                    )
-                } else if (currentStreamUrl.isNotBlank() && !isServerStream) {
-                    streamLinkCacheDataStore.save(
-                        contentKey = key,
-                        url = currentStreamUrl,
-                        streamName = state.currentStreamName ?: title,
-                        headers = currentHeaders,
-                        filename = currentFilename,
-                        videoHash = currentVideoHash,
-                        videoSize = currentVideoSize,
-                        infoHash = state.currentStreamInfoHash,
-                        fileIdx = state.currentStreamFileIdx,
-                        bingeGroup = currentStreamBingeGroup,
-                        contentLanguage = contentLanguage,
-                        year = year,
-                        clearKeys = currentClearKeys,
-                        addonName = currentAddonName,
-                        addonLogo = currentAddonLogo,
-                        streamDescription = currentStreamDescription
-                    )
+            effectiveVideoHash = result.hash
+            if (effectiveVideoSize == null) effectiveVideoSize = result.fileSize
+            val stillSamePlayback = currentStreamUrl == expectedStreamUrl && currentVideoId == expectedVideoId
+            if (stillSamePlayback) {
+                currentVideoHash = effectiveVideoHash
+                if (currentVideoSize == null) currentVideoSize = effectiveVideoSize
+                val key = streamCacheKey
+                if (key != null) {
+                    val state = _uiState.value
+                    val torrentInfoHash = currentInfoHash
+                    if (isTorrentStream && !isTorrServerStream && torrentInfoHash != null) {
+                        streamLinkCacheDataStore.save(
+                            contentKey = key,
+                            url = "",
+                            streamName = state.currentStreamName ?: title,
+                            headers = emptyMap(),
+                            filename = expectedFilename,
+                            videoHash = effectiveVideoHash,
+                            videoSize = effectiveVideoSize,
+                            infoHash = torrentInfoHash,
+                            fileIdx = currentFileIdx,
+                            sources = currentTorrentSources,
+                            bingeGroup = currentStreamBingeGroup,
+                            contentLanguage = contentLanguage,
+                            year = year,
+                            addonName = currentAddonName,
+                            addonLogo = currentAddonLogo,
+                            streamDescription = currentStreamDescription
+                        )
+                    } else if (expectedStreamUrl.isNotBlank() && !isServerStream) {
+                        streamLinkCacheDataStore.save(
+                            contentKey = key,
+                            url = expectedStreamUrl,
+                            streamName = state.currentStreamName ?: title,
+                            headers = expectedHeaders,
+                            filename = expectedFilename,
+                            videoHash = effectiveVideoHash,
+                            videoSize = effectiveVideoSize,
+                            infoHash = state.currentStreamInfoHash,
+                            fileIdx = state.currentStreamFileIdx,
+                            bingeGroup = currentStreamBingeGroup,
+                            contentLanguage = contentLanguage,
+                            year = year,
+                            clearKeys = currentClearKeys,
+                            addonName = currentAddonName,
+                            addonLogo = currentAddonLogo,
+                            streamDescription = currentStreamDescription
+                        )
+                    }
                 }
             }
         }
@@ -108,9 +125,9 @@ internal suspend fun PlayerRuntimeController.fetchAddonSubtitlesNow(
             type = request.type,
             id = request.id,
             videoId = request.videoId,
-            videoHash = currentVideoHash,
-            videoSize = currentVideoSize,
-            filename = currentFilename,
+            videoHash = effectiveVideoHash,
+            videoSize = effectiveVideoSize,
+            filename = expectedFilename,
             onProgress = onProgress,
             onSubtitlesEmitted = { currentList ->
                 onSubtitlesEmitted?.invoke(withStreamSidecarSubtitles(currentList))
@@ -121,11 +138,14 @@ internal suspend fun PlayerRuntimeController.fetchAddonSubtitlesNow(
 
 internal fun PlayerRuntimeController.fetchAddonSubtitles() {
     if (buildSubtitleFetchRequest() == null) {
+        cancelPendingAddonSubtitleFetch()
         publishStreamSidecarSubtitlesWithoutAddonFetch()
         return
     }
 
-    scope.launch {
+    subtitleFetchJob?.cancel()
+    val fetchGeneration = subtitleFetchGeneration.incrementAndGet()
+    subtitleFetchJob = scope.launch {
         _uiState.update {
             it.copy(
                 isLoadingAddonSubtitles = true,
@@ -141,10 +161,12 @@ internal fun PlayerRuntimeController.fetchAddonSubtitles() {
         try {
             val subtitles = fetchAddonSubtitlesNow(
                 onSubtitlesEmitted = { currentList ->
+                    if (subtitleFetchGeneration.get() != fetchGeneration) return@fetchAddonSubtitlesNow
                     com.nuvio.tv.ui.screens.player.audiosync.AudioSyncFallback.offerSubtitles(this@fetchAddonSubtitles, currentList)
                     _uiState.update { it.copy(addonSubtitles = currentList) }
                 }
             )
+            if (subtitleFetchGeneration.get() != fetchGeneration) return@launch
             com.nuvio.tv.ui.screens.player.audiosync.AudioSyncFallback.offerSubtitles(this@fetchAddonSubtitles, subtitles)
             val visibleSubtitles = filterToVisibleAddonSubtitles(subtitles)
             Log.d(PlayerRuntimeController.TAG, "fetchAddonSubtitles done: ${subtitles.size} subs, visible=${visibleSubtitles.size}, persistedPref=${persistedTrackPreference?.subtitle?.javaClass?.simpleName}")
@@ -172,7 +194,10 @@ internal fun PlayerRuntimeController.fetchAddonSubtitles() {
                 subtitleTracks = _uiState.value.subtitleTracks
             )
             tryAutoSelectPreferredSubtitleFromAvailableTracks()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
+            if (subtitleFetchGeneration.get() != fetchGeneration) return@launch
             _uiState.update {
                 it.copy(
                     isLoadingAddonSubtitles = false,
@@ -201,6 +226,7 @@ private fun PlayerRuntimeController.publishStreamSidecarSubtitlesWithoutAddonFet
 }
 
 internal fun PlayerRuntimeController.refreshSubtitlesForCurrentEpisode() {
+    cancelPendingAddonSubtitleFetch()
     val keepDisabled = subtitleDisabledByPersistedPreference ||
         (rememberedTrackPreference?.subtitle == PlayerRuntimeController.RememberedSubtitleSelection.Disabled)
     if (!isUserExplicitSubtitleSelection && !keepDisabled) {

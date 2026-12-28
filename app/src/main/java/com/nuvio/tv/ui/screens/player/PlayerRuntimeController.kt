@@ -953,6 +953,9 @@ class PlayerRuntimeController(
 
     internal var episodeStreamsJob: Job? = null
     internal var episodeStreamsCacheRequestKey: String? = null
+    internal var subtitleFetchJob: Job? = null
+    internal val subtitleFetchGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+    internal var skipPersistedAddonSubtitleOnNextLoad: Boolean = false
     internal val streamCacheKey: String?
         get() {
             val type = contentType?.lowercase()
@@ -1049,6 +1052,8 @@ class PlayerRuntimeController(
         vodTelemetryJob?.cancel()
         mediaSourceFactory.shutdown()
         sourceChipErrorDismissJob?.cancel()
+        subtitleFetchJob?.cancel()
+        subtitleFetchJob = null
         sourceStreamsScope?.cancel()
         sourceStreamsScope = null
         episodeStreamsScope?.cancel()

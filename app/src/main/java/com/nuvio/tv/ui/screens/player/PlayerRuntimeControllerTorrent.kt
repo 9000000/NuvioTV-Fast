@@ -48,7 +48,7 @@ internal suspend fun PlayerRuntimeController.startTorrentStream(
     return torrentService.startStream(infoHash, fileIdx, effectiveFilename, trackers)
 }
 
-internal fun PlayerRuntimeController.stopTorrentStream() {
+internal fun PlayerRuntimeController.stopTorrentStream(keepTorrServerHash: String? = null) {
     torrentStreamJob?.cancel()
     torrentStreamJob = null
     torrentStateObserverJob?.cancel()
@@ -58,8 +58,12 @@ internal fun PlayerRuntimeController.stopTorrentStream() {
         torrentService.stopStream()
         // [CUSTOM-HOOK: M04-TorrServer]
         currentInfoHash?.let { hash ->
-            scope.launch(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
-                torrServerRemoteApi.dropTorrent(hash)
+            val keepSameTorrent = !keepTorrServerHash.isNullOrBlank() &&
+                hash.equals(keepTorrServerHash, ignoreCase = true)
+            if (!keepSameTorrent) {
+                scope.launch(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
+                    torrServerRemoteApi.dropTorrent(hash)
+                }
             }
         }
     }

@@ -512,12 +512,29 @@ object NextEpisodeSourceMatcher {
         val candidateHash = stream.getEffectiveInfoHash()?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         if (candidateHash != referenceHash) return true
 
+        val candidateFilename = resolveEffectiveFilename(stream)
         val expectedNextFilename = referenceFingerprint.expectedNextFilename
-            ?: return !stream.url.isNullOrBlank()
-        return FilenameEpisodeMatcher.matches(
-            candidateFilename = resolveEffectiveFilename(stream),
-            expectedFilename = expectedNextFilename
-        )
+        if (expectedNextFilename != null &&
+            FilenameEpisodeMatcher.matches(
+                candidateFilename = candidateFilename,
+                expectedFilename = expectedNextFilename
+            )
+        ) {
+            return true
+        }
+        // Raw torrent/magnet season packs share one infoHash across every episode; TorrServer
+        // or the torrent engine picks the exact target episode file from torrent metadata.
+        if (stream.isTorrent() && stream.url.isNullOrBlank()) {
+            if (candidateFilename.isNullOrBlank()) return true
+            val referenceFilename = referenceFingerprint.filename
+            if (referenceFilename != null &&
+                FilenameEpisodeMatcher.matches(candidateFilename, referenceFilename)
+            ) {
+                return false
+            }
+            return true
+        }
+        return expectedNextFilename == null && !stream.url.isNullOrBlank()
     }
 
     private fun extractSourceName(stream: Stream): String {

@@ -1628,7 +1628,8 @@ internal fun PlayerRuntimeController.switchToEpisodeStream(
     isAutoPlay: Boolean = false,
     continuingSelection: Boolean = false,
     fallbackStreams: List<Stream>? = null,
-    autoSelection: SourceFallbackHandoff.TriedSources? = null
+    autoSelection: SourceFallbackHandoff.TriedSources? = null,
+    autoSelectTorrServerFile: Boolean = true
 ) {
     if (!continuingSelection) {
         beginStreamFallbackSession(stream, fallbackStreams ?: _uiState.value.episodeFilteredStreams.ifEmpty { _uiState.value.episodeAllStreams })
@@ -1638,15 +1639,19 @@ internal fun PlayerRuntimeController.switchToEpisodeStream(
         return
     }
 
-    val resolveSeason = forcedTargetVideo?.season ?: _uiState.value.episodeStreamsSeason ?: currentSeason
-    val resolveEpisode = forcedTargetVideo?.episode ?: _uiState.value.episodeStreamsEpisode ?: currentEpisode
+    val resolvedTargetVideo = forcedTargetVideo
+        ?: _uiState.value.episodes.firstOrNull { it.id == _uiState.value.episodeStreamsForVideoId }
+        ?: _uiState.value.episodesAll.firstOrNull { it.id == _uiState.value.episodeStreamsForVideoId }
+    val resolveSeason = resolvedTargetVideo?.season ?: _uiState.value.episodeStreamsSeason ?: currentSeason
+    val resolveEpisode = resolvedTargetVideo?.episode ?: _uiState.value.episodeStreamsEpisode ?: currentEpisode
 
-    // [CUSTOM-HOOK: M04-TorrServer]
+    // [CUSTOM-HOOK: M04-TorrServer] Option 2A: auto-match & play TorrServer episode streams;
+    // falls back to file picker only when no strict match exists in a multi-file pack.
     if (isTorrServerStream(stream)) {
-        if (isAutoPlay) {
-            autoPlayTorrServerEpisode(stream, resolveSeason, resolveEpisode, forcedTargetVideo)
+        if (autoSelectTorrServerFile) {
+            autoPlayTorrServerEpisode(stream, resolveSeason, resolveEpisode, resolvedTargetVideo, isAutoPlay = isAutoPlay)
         } else {
-            prepareTorrServerFilePicker(stream, resolveSeason, resolveEpisode)
+            prepareTorrServerFilePicker(stream, resolveSeason, resolveEpisode, resolvedTargetVideo)
         }
         return
     }
@@ -1698,13 +1703,13 @@ internal fun PlayerRuntimeController.switchToEpisodeStream(
                 switchToEpisodeStream(resolved, forcedTargetVideo, isAutoPlay, continuingSelection = true, autoSelection = autoSelection)
             } else if (resolved != null) {
                 if (isTorrServerStream(resolved)) {
-                    if (isAutoPlay) {
-                        autoPlayTorrServerEpisode(resolved, resolveSeason, resolveEpisode, forcedTargetVideo)
+                    if (autoSelectTorrServerFile) {
+                        autoPlayTorrServerEpisode(resolved, resolveSeason, resolveEpisode, resolvedTargetVideo, isAutoPlay = isAutoPlay)
                     } else {
-                        prepareTorrServerFilePicker(resolved, resolveSeason, resolveEpisode)
+                        prepareTorrServerFilePicker(resolved, resolveSeason, resolveEpisode, resolvedTargetVideo)
                     }
                 } else {
-                    switchToTorrentEpisodeStream(resolved, forcedTargetVideo, isAutoPlay)
+                    switchToTorrentEpisodeStream(resolved, resolvedTargetVideo, isAutoPlay)
                 }
             } else {
                 _uiState.update {
@@ -1798,6 +1803,8 @@ internal fun PlayerRuntimeController.switchToEpisodeStream(
     if (targetVideoId == currentVideoId) {
         persistSelectedStreamForReuse(stream = stream, url = playbackUrl, headers = playbackHeaders)
     }
+    cancelPendingAddonSubtitleFetch()
+    skipPersistedAddonSubtitleOnNextLoad = true
     persistedTrackPreference = null
     subtitleDisabledByPersistedPreference = false
     subtitleAddonRestoredByPersistedPreference = false
@@ -1905,6 +1912,7 @@ internal fun PlayerRuntimeController.switchToEpisodeStreamCommon(
     forcedTargetVideo: Video? = null,
     showSourceIndicator: Boolean = true
 ) {
+    cancelPendingAddonSubtitleFetch()
     episodeStreamsScope?.cancel()
     episodeStreamsScope = null
     episodeStreamsJob = null
@@ -1924,6 +1932,7 @@ internal fun PlayerRuntimeController.switchToEpisodeStreamCommon(
     applyStreamMetadata(stream)
     currentFilename = stream.behaviorHints?.filename
 
+    skipPersistedAddonSubtitleOnNextLoad = true
     persistedTrackPreference = null
     subtitleDisabledByPersistedPreference = false
     subtitleAddonRestoredByPersistedPreference = false

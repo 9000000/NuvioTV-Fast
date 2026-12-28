@@ -152,7 +152,7 @@ internal fun PlayerRuntimeController.warmPrepareNextEpisodeStreamIfEligible() {
 
     val capturedAddonName = currentPlayingStream?.addonName ?: currentAddonName
     val capturedBingeGroup = currentStreamBingeGroup
-    val reference = buildCurrentNextEpisodeSourceReference(
+    val rawReference = buildCurrentNextEpisodeSourceReference(
         playing = currentPlayingStream,
         addonName = currentAddonName,
         streamName = _uiState.value.currentStreamName,
@@ -170,6 +170,18 @@ internal fun PlayerRuntimeController.warmPrepareNextEpisodeStreamIfEligible() {
             playbackMatchText(playerMediaInfo(), emptyList())
         }.getOrNull()?.takeIf { it.isNotBlank() }
     ) ?: return
+    val hasTorrServerAddonProvider =
+        torrServerConfigData.enabled && torrServerConfigData.addonUrl.isNotBlank()
+    val reference = if (
+        rawReference.addonName.equals(
+            com.nuvio.tv.core.torrent.TorrServerStreamProvider.PROVIDER_NAME,
+            ignoreCase = true
+        ) && !hasTorrServerAddonProvider
+    ) {
+        rawReference.copy(addonName = "")
+    } else {
+        rawReference
+    }
 
     nextEpisodeWarmPrepareJob = scope.launch {
         try {
@@ -308,6 +320,23 @@ internal fun PlayerRuntimeController.fastPlayNextEpisode(userInitiated: Boolean 
                 shouldAutoSelectInManualMode &&
                     !playerSettings.streamAutoPlayNextEpisodeEnabled &&
                     playerSettings.streamAutoPlayPreferBingeGroupForNextEpisode
+
+            // [CUSTOM-HOOK: M04-TorrServer] Fast-path: switch directly to the next episode file inside
+            // the currently active TorrServer magnet/pack without re-searching external addons.
+            val allowSamePackTorrServerShortcut =
+                userInitiated ||
+                    playerSettings.streamAutoPlayMode != StreamAutoPlayMode.MANUAL ||
+                    shouldAutoSelectInManualMode
+            if (allowSamePackTorrServerShortcut &&
+                tryPlayNextEpisodeInCurrentTorrServerPack(
+                    nextVideo = nextVideo,
+                    nextInfo = episodeForMode,
+                    userInitiated = userInitiated
+                )
+            ) {
+                return@launch
+            }
+
             if (playerSettings.streamAutoPlayMode == StreamAutoPlayMode.MANUAL && !shouldAutoSelectInManualMode) {
                 _uiState.update {
                     it.copy(
@@ -399,7 +428,7 @@ internal fun PlayerRuntimeController.fastPlayNextEpisode(userInitiated: Boolean 
                 // The add-on and stream profile the viewer is on: the next episode should stay there.
                 // Build from currentPlayingStream when available, or fall back to PlayerNavigationArgs
                 // metadata for the initial episode launched from StreamScreen (where currentPlayingStream is null).
-                reference = buildCurrentNextEpisodeSourceReference(
+                val rawReference = buildCurrentNextEpisodeSourceReference(
                     playing = currentPlayingStream,
                     addonName = currentAddonName,
                     streamName = _uiState.value.currentStreamName,
@@ -417,6 +446,19 @@ internal fun PlayerRuntimeController.fastPlayNextEpisode(userInitiated: Boolean 
                         playbackMatchText(playerMediaInfo(), emptyList())
                     }.getOrNull()?.takeIf { it.isNotBlank() }
                 )
+                val hasTorrServerAddonProvider =
+                    torrServerConfigData.enabled && torrServerConfigData.addonUrl.isNotBlank()
+                reference = if (
+                    rawReference != null &&
+                    rawReference.addonName.equals(
+                        com.nuvio.tv.core.torrent.TorrServerStreamProvider.PROVIDER_NAME,
+                        ignoreCase = true
+                    ) && !hasTorrServerAddonProvider
+                ) {
+                    rawReference.copy(addonName = "")
+                } else {
+                    rawReference
+                }
                 referenceFingerprint = reference?.let { ref ->
                     withContext(Dispatchers.Default) {
                         NextEpisodeSourceMatcher.referenceFingerprint(ref)
@@ -800,28 +842,31 @@ internal fun PlayerRuntimeController.fastPlayNextEpisode(userInitiated: Boolean 
 
                 var displayedSourceName = (candidateToResolve.name?.takeIf { it.isNotBlank() } ?: candidateToResolve.addonName).trim()
                 var resolveFailedEarly = false
-                for (remaining in 3 downTo 1) {
-                    if (resolveDeferred.isCompleted) {
-                        val completedRun = resolveDeferred.await()
-                        val resolvedEarly = completedRun.resolved
-                        if (resolvedEarly == null) {
-                            resolveFailedEarly = true
-                            break
+                val skipCountdownForUserTorrServer = userInitiated && isTorrServerStream(candidateToResolve)
+                if (!skipCountdownForUserTorrServer) {
+                    for (remaining in 3 downTo 1) {
+                        if (resolveDeferred.isCompleted) {
+                            val completedRun = resolveDeferred.await()
+                            val resolvedEarly = completedRun.resolved
+                            if (resolvedEarly == null) {
+                                resolveFailedEarly = true
+                                break
+                            }
+                            displayedSourceName = (resolvedEarly.name?.takeIf { it.isNotBlank() } ?: resolvedEarly.addonName).trim()
                         }
-                        displayedSourceName = (resolvedEarly.name?.takeIf { it.isNotBlank() } ?: resolvedEarly.addonName).trim()
+                        _uiState.update { current ->
+                            val episodeForMode = current.nextEpisode ?: nextInfo
+                            current.copy(
+                                postPlayMode = PostPlayMode.AutoPlay(
+                                    nextEpisode = episodeForMode,
+                                    searching = false,
+                                    sourceName = displayedSourceName,
+                                    countdownSec = remaining,
+                                ),
+                            )
+                        }
+                        delay(1000)
                     }
-                    _uiState.update { current ->
-                        val episodeForMode = current.nextEpisode ?: nextInfo
-                        current.copy(
-                            postPlayMode = PostPlayMode.AutoPlay(
-                                nextEpisode = episodeForMode,
-                                searching = false,
-                                sourceName = displayedSourceName,
-                                countdownSec = remaining,
-                            ),
-                        )
-                    }
-                    delay(1000)
                 }
 
                 val resolveRun = if (resolveFailedEarly) {
@@ -877,7 +922,8 @@ internal fun PlayerRuntimeController.fastPlayNextEpisode(userInitiated: Boolean 
                             attempts = resolveRun.attempts,
                             sourceReference = reference,
                             allowCrossAddonFallback = allowCrossAddonFallback
-                        )
+                        ),
+                        autoSelectTorrServerFile = true
                     )
                 } else {
                     _uiState.update {
@@ -932,6 +978,7 @@ private suspend fun PlayerRuntimeController.resolveSingleNextEpisodeCandidate(
 ): Stream? {
     return when {
         candidate.isUsenet() -> candidate
+        isTorrServerStream(candidate) && candidate.getStreamUrl().isNullOrBlank() -> candidate
         candidate.serverTarget != null && candidate.getStreamUrl().isNullOrBlank() ->
             prepareServerStream(candidate)
         candidate.youTubeIdToResolve() != null ->
