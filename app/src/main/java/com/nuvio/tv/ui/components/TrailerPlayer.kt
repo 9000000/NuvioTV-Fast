@@ -106,6 +106,7 @@ fun TrailerPlayer(
     showSubtitles: Boolean = true,
     useSurfaceView: Boolean = false,
     trackProgress: Boolean = true,
+    showHandoffAtOnce: Boolean = false,
     modifier: Modifier = Modifier,
     enter: EnterTransition = fadeIn(animationSpec = tween(800)),
     exit: ExitTransition = fadeOut(animationSpec = tween(500)),
@@ -128,7 +129,8 @@ fun TrailerPlayer(
     val rootView = LocalView.current
     val incomingHandoff = remember(trailerUrl, resolvedPool) { resolvedPool?.pendingHandoffFor(trailerUrl) }
     val seamlessHandoff = remember(incomingHandoff, rootView) {
-        incomingHandoff?.sourceBounds?.coversView(rootView.width, rootView.height) == true
+        incomingHandoff != null &&
+            (showHandoffAtOnce || incomingHandoff.sourceBounds?.coversView(rootView.width, rootView.height) == true)
     }
     val hasRenderedFirstFrameState = remember(trailerUrl) { mutableStateOf(seamlessHandoff) }
     var hasRenderedFirstFrame by hasRenderedFirstFrameState
@@ -203,7 +205,7 @@ fun TrailerPlayer(
             }
             player.prepare()
             resolvedPool?.onMediaLoaded(ownerToken, trailerUrl)
-            lastBounds[0]?.let { resolvedPool?.onOwnerBounds(ownerToken, it) }
+            lastBounds[0]?.let { resolvedPool?.onOwnerBounds(ownerToken, it, zoomScale) }
             player.playWhenReady = true
         } else {
             hasRenderedFirstFrame = false
@@ -412,7 +414,7 @@ fun TrailerPlayer(
                 .onGloballyPositioned { coordinates ->
                     val bounds = coordinates.boundsInWindow()
                     lastBounds[0] = bounds
-                    resolvedPool?.onOwnerBounds(ownerToken, bounds)
+                    resolvedPool?.onOwnerBounds(ownerToken, bounds, zoomScale)
                 }
                 .clipToBounds()
                 .then(

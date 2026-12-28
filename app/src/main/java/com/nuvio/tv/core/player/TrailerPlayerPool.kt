@@ -83,6 +83,7 @@ class TrailerPlayerPool @Inject constructor(
     private var loadedVideoUrl: String? = null
     private var ownerLetterboxZoom: Float? = null
     private var ownerBounds: Rect? = null
+    private var ownerZoom = 1f
     private var pendingHandoff: TrailerHandoff? = null
     private var handoffTimeoutJob: Job? = null
     private var idleReleaseJob: Job? = null
@@ -267,8 +268,10 @@ class TrailerPlayerPool @Inject constructor(
         ownerLetterboxZoom = null
     }
 
-    fun onOwnerBounds(token: Any, bounds: Rect) {
-        if (owner === token) ownerBounds = bounds
+    fun onOwnerBounds(token: Any, bounds: Rect, zoom: Float) {
+        if (owner !== token) return
+        ownerBounds = bounds
+        ownerZoom = zoom
     }
 
     fun onLetterboxZoomChanged(token: Any, zoom: Float) {
@@ -293,7 +296,8 @@ class TrailerPlayerPool @Inject constructor(
             youtubeKey = youtubeKey,
             playInBackground = cachedPlayInBackground,
             letterboxZoom = ownerLetterboxZoom,
-            sourceBounds = ownerBounds
+            sourceBounds = ownerBounds,
+            sourceZoom = ownerZoom
         )
         handoffTimeoutJob?.cancel()
         handoffTimeoutJob = mainScope.launch {
@@ -549,5 +553,6 @@ data class TrailerHandoff(
     val youtubeKey: String?,
     val playInBackground: Boolean,
     val letterboxZoom: Float?,
-    val sourceBounds: Rect?
+    val sourceBounds: Rect?,
+    val sourceZoom: Float
 )

@@ -290,7 +290,8 @@ class LeanbackExpandedTrailerHost(
         val top = locationBuffer[1].toFloat()
         trailerPlayerPool.onOwnerBounds(
             ownerToken,
-            Rect(left, top, left + view.width, top + view.height)
+            Rect(left, top, left + view.width, top + view.height),
+            zoom = view.scaleX.coerceAtLeast(1f)
         )
     }
 

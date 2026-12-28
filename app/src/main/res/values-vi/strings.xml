@@ -1140,6 +1140,14 @@
     <string name="layout_modern_sidebar_blur_sub">Bật/tắt hiệu ứng làm mờ thanh bên trong giao diện Hiện đại.</string>
     <string name="layout_fullscreen_hero_backdrop">Phông nền Khu vực Nổi bật toàn màn hình</string>
     <string name="layout_fullscreen_hero_backdrop_sub">Mở rộng phông nền Khu vực Nổi bật để lấp đầy toàn bộ màn hình.</string>
+    <string name="layout_background_mode">Chế độ nền</string>
+    <string name="layout_background_mode_sub">Chọn cách ảnh nền hiển thị phía sau trang.</string>
+    <string name="layout_background_mode_normal">Bình thường</string>
+    <string name="layout_background_mode_normal_desc">Dùng màu nền mặc định của ứng dụng.</string>
+    <string name="layout_background_mode_cinematic">Điện ảnh</string>
+    <string name="layout_background_mode_cinematic_desc">Hiển thị ảnh nền làm mờ dịu phía sau trang.</string>
+    <string name="layout_background_mode_dominant_color">Màu chủ đạo</string>
+    <string name="layout_background_mode_dominant_color_desc">Đồng bộ màu nền trang theo tông màu chính của ảnh nền.</string>
     <string name="layout_classic_focus_gradient">Dải màu chuyển tiếp mục đang chọn</string>
     <string name="layout_classic_focus_gradient_sub">Hoà trộn màu ảnh hiển thị vào phần bên phải của Trang chủ Cổ điển.</string>
     <string name="layout_show_hero">Hiển thị Khu vực Nổi bật</string>

@@ -62,6 +62,8 @@ import com.nuvio.tv.ui.components.LoadingIndicator
 import com.nuvio.tv.ui.components.LocalLandscapePosterMode
 import com.nuvio.tv.ui.components.LocalStartupSplashEnabled
 import com.nuvio.tv.ui.components.PosterCardStyle
+import com.nuvio.tv.ui.components.continueWatchingImageModel
+import com.nuvio.tv.ui.components.continueWatchingUsesEpisodeThumbnails
 import com.nuvio.tv.ui.leanback.core.LeanbackArtworkLoader
 import com.nuvio.tv.ui.leanback.core.LeanbackCardExpandSpec
 import com.nuvio.tv.ui.leanback.core.rememberLeanbackExpandedTrailerHost
@@ -228,10 +230,10 @@ fun ClassicHomeContent(
     val stableTrailerPreviewUrls = remember { mutableStateOf(trailerPreviewUrls) }.apply { value = trailerPreviewUrls }
     val stableTrailerPreviewAudioUrls = remember { mutableStateOf(trailerPreviewAudioUrls) }.apply { value = trailerPreviewAudioUrls }
     var focusedArtwork by remember { mutableStateOf<ClassicFocusArtwork?>(null) }
-    var activeHeroItem by remember(uiState.heroItems.firstOrNull()?.id) {
-        mutableStateOf(uiState.heroItems.firstOrNull())
-    }
     val savedHeroIndex = rememberSaveable { mutableIntStateOf(0) }
+    var activeHeroItem by remember(uiState.heroItems.firstOrNull()?.id) {
+        mutableStateOf(uiState.heroItems.getOrNull(savedHeroIndex.intValue) ?: uiState.heroItems.firstOrNull())
+    }
     val heroFocusRequester = remember { FocusRequester() }
     val contentFocusRequester = LocalContentFocusRequester.current
     val isSidebarExpanded = LocalSidebarExpanded.current
@@ -240,7 +242,6 @@ fun ClassicHomeContent(
     val latestOpenSidebar = rememberUpdatedState(openSidebar)
     val requestUpdateBannerFocus = LocalRequestUpdateBannerFocus.current
     val latestRequestUpdateBannerFocus = rememberUpdatedState(requestUpdateBannerFocus)
-
     val latestOnItemFocus by rememberUpdatedState(onItemFocus)
     val latestOnRequestTrailerPreview by rememberUpdatedState(onRequestTrailerPreview)
     val latestOnNavigateToDetail = rememberUpdatedState(onNavigateToDetail)
@@ -679,8 +680,8 @@ fun ClassicHomeContent(
                 val cwItem = cardItem.payload as? ContinueWatchingItem
                 if (uiState.classicFocusGradientEnabled && cwItem != null) {
                     focusedArtwork = cwItem.toClassicFocusArtwork(
-                        useBackdrop = true,
-                        alwaysShowLandscapeClearlogo = uiState.alwaysShowLandscapeClearlogo
+                        cardStyle = uiState.continueWatchingCardStyle,
+                        useEpisodeThumbnails = uiState.useEpisodeThumbnailsInCw
                     )
                 }
             }
@@ -1155,7 +1156,7 @@ fun ClassicHomeContent(
                 artworkProvider = { focusedArtwork },
                 enabled = uiState.classicFocusGradientEnabled,
                 visibleProvider = { catalogFocusBackdropVisible.value },
-                updatesPausedProvider = { isVerticalScrollingState.value || isHorizontalHoldScrolling.value },
+                updatesPausedProvider = { isFastScrollingState.value || isHorizontalHoldScrolling.value },
                 debounceMs = 1_000L,
                 modifier = Modifier.fillMaxSize()
             )
@@ -1320,31 +1321,30 @@ internal fun MetaPreview.toClassicFocusArtwork(useBackdrop: Boolean, useLandscap
         } else {
             poster ?: landscapePoster ?: background
         },
-        seed = "$id|$name|$apiType"
+        seed = "$id|$name|$apiType",
+        fallbackImageUrl = poster
     )
 }
 
 private fun ContinueWatchingItem.toClassicFocusArtwork(
-    useBackdrop: Boolean,
-    alwaysShowLandscapeClearlogo: Boolean = false
+    cardStyle: ContinueWatchingCardStyle,
+    useEpisodeThumbnails: Boolean
 ): ClassicFocusArtwork {
-    val expandedUrl = resolveExpandedBackdropArtwork(alwaysShowLandscapeClearlogo).imageUrl
+    val cardImageUrl = continueWatchingImageModel(
+        item = this,
+        useEpisodeThumbnails = continueWatchingUsesEpisodeThumbnails(cardStyle, useEpisodeThumbnails),
+        preferPosterArtwork = cardStyle != ContinueWatchingCardStyle.CARD
+    )
     return when (this) {
         is ContinueWatchingItem.InProgress -> ClassicFocusArtwork(
-            imageUrl = if (useBackdrop) {
-                expandedUrl ?: progress.backdrop ?: progress.poster
-            } else {
-                progress.poster ?: expandedUrl ?: progress.backdrop
-            },
-            seed = "${progress.contentId}|${progress.name}|${progress.contentType}"
+            imageUrl = cardImageUrl,
+            seed = "${progress.contentId}|${progress.name}|${progress.contentType}",
+            fallbackImageUrl = originalPoster ?: progress.backdrop ?: progress.poster
         )
         is ContinueWatchingItem.NextUp -> ClassicFocusArtwork(
-            imageUrl = if (useBackdrop) {
-                expandedUrl ?: info.backdrop ?: info.poster
-            } else {
-                info.poster ?: expandedUrl ?: info.backdrop
-            },
-            seed = "${info.contentId}|${info.name}|${info.contentType}"
+            imageUrl = cardImageUrl,
+            seed = "${info.contentId}|${info.name}|${info.contentType}",
+            fallbackImageUrl = originalPoster ?: info.backdrop ?: info.poster
         )
     }
 }
@@ -1356,7 +1356,8 @@ private fun CollectionFolder.toClassicFocusArtwork(useBackdrop: Boolean): Classi
         } else {
             coverImageUrl ?: heroBackdropUrl
         },
-        seed = "$id|$title"
+        seed = "$id|$title",
+        fallbackImageUrl = coverImageUrl
     )
 }
 

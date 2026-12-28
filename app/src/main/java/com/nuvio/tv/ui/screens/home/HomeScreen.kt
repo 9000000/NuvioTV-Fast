@@ -38,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.nuvio.tv.domain.model.BackgroundMode
 import com.nuvio.tv.domain.model.HomeLayout
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.isSeriesLikeType
@@ -49,6 +50,7 @@ import com.nuvio.tv.ui.components.shouldShowHomeStartupLoader
 import com.nuvio.tv.ui.components.PosterCardDefaults
 import com.nuvio.tv.ui.components.PosterCardStyle
 import androidx.compose.ui.res.stringResource
+import com.nuvio.tv.LocalRootContentInset
 import com.nuvio.tv.R
 import com.nuvio.tv.ui.components.posteroptions.PosterListPickerDialog
 import com.nuvio.tv.ui.components.posteroptions.PosterOptionsDialog
@@ -122,6 +124,11 @@ fun HomeScreen(
         if (uiState.homeLayout != HomeLayout.MODERN) {
             HeroBackdropState.update(null)
         }
+    }
+
+    SideEffect {
+        HeroArtworkState.reachesUnderSidebar =
+            uiState.homeLayout == HomeLayout.MODERN && uiState.homeBackgroundMode != BackgroundMode.NORMAL
     }
 
     // Notify ViewModel of locale changes after activity recreation
@@ -704,6 +711,7 @@ private fun ModernHomeRoute(
         uiState.alwaysShowLandscapeClearlogo,
         uiState.modernHeroFullScreenBackdropEnabled,
         uiState.modernSingleRowEnabled,
+        uiState.homeBackgroundMode,
         uiState.focusedPosterBackdropTrailerPlaybackTarget,
         uiState.focusedPosterBackdropTrailerEnabled,
         uiState.focusedPosterBackdropExpandEnabled,
@@ -735,6 +743,7 @@ private fun ModernHomeRoute(
             alwaysShowLandscapeClearlogo = uiState.alwaysShowLandscapeClearlogo,
             modernHeroFullScreenBackdropEnabled = uiState.modernHeroFullScreenBackdropEnabled,
             modernSingleRowEnabled = uiState.modernSingleRowEnabled,
+            homeBackgroundMode = uiState.homeBackgroundMode,
             focusedPosterBackdropTrailerPlaybackTarget = uiState.focusedPosterBackdropTrailerPlaybackTarget,
             focusedPosterBackdropTrailerEnabled = uiState.focusedPosterBackdropTrailerEnabled,
             focusedPosterBackdropExpandEnabled = uiState.focusedPosterBackdropExpandEnabled,
@@ -803,6 +812,7 @@ private fun ModernHomeRoute(
         },
         onRequestLazyCatalogLoad = remember(viewModel) {
             { catalogKey: String -> viewModel.requestLazyCatalogLoad(catalogKey) }
-        }
+        },
+        artworkStartInset = LocalRootContentInset.current
     )
 }
