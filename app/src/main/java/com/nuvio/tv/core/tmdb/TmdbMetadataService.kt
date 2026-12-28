@@ -44,6 +44,7 @@ private val TMDB_API_KEY = BuildConfig.TMDB_API_KEY
 private const val TMDB_TRAILER_FALLBACK_LANGUAGE = "en-US"
 private const val TMDB_SEASON_REQUEST_CONCURRENCY = 4
 private const val TMDB_MORE_LIKE_THIS_CONCURRENCY = 4
+private const val TMDB_MAX_CAST_MEMBERS = 100
 private const val TMDB_MOVIE_APPEND_TO_RESPONSE = "credits,images,release_dates,alternative_titles,videos,external_ids"
 private const val TMDB_TV_APPEND_TO_RESPONSE = "aggregate_credits,images,content_ratings,alternative_titles,videos,external_ids"
 private val YOUTUBE_VIDEO_ID_REGEX = Regex("^[a-zA-Z0-9_-]{11}$")
@@ -166,7 +167,7 @@ class TmdbMetadataService(
                     val resolvedCredits = when (tmdbType) {
                         "tv" -> enrichedBody?.aggregateCredits?.let { mapAggregateCreditsToStandard(it) }
                         else -> enrichedBody?.credits
-                    }
+                    }?.let { it.copy(cast = it.cast?.take(TMDB_MAX_CAST_MEMBERS)) }
                     val resolvedAgeRating = when (tmdbType) {
                         "tv" -> selectTvAgeRating(enrichedBody?.contentRatings?.results.orEmpty(), normalizedLanguage)
                         else -> selectMovieAgeRating(enrichedBody?.releaseDates?.results.orEmpty(), normalizedLanguage)
@@ -206,7 +207,7 @@ class TmdbMetadataService(
                                     aggregate?.let { mapAggregateCreditsToStandard(it) }
                                 }
                                 else -> tmdbApi.getMovieCredits(numericId, TMDB_API_KEY, normalizedLanguage).body()
-                            }
+                            }?.let { it.copy(cast = it.cast?.take(TMDB_MAX_CAST_MEMBERS)) }
                         }
                         val imagesDeferred = async {
                             when (tmdbType) {

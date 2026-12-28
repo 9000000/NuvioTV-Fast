@@ -16,7 +16,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
 import com.nuvio.tv.R
 import com.nuvio.tv.core.player.SubtitleFontStore
@@ -37,6 +36,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal data class SubtitleTypographyConfig(
     val size: Int,
+    val textSizePx: Float,
     val fontId: String,
     val bold: Boolean,
     val textColor: Int,
@@ -247,19 +247,16 @@ internal fun SubtitleLiftStateCoordinator(
 internal fun StyledSubtitleLayer(
     styledSubtitles: StyledSubtitlePresenter,
     style: SubtitleStyleSettings,
-    subtitleTextMetrics: SubtitleTextMetrics?,
+    textSizePx: Float,
     liftPx: Float,
     modifier: Modifier = Modifier
 ) {
     val styledSubtitleCues by styledSubtitles.cues.collectAsState()
     if (styledSubtitleCues.isEmpty) return
-    val fallbackSubtitleTextSizePx = with(LocalDensity.current) {
-        (SUBTITLE_BASE_TEXT_SP * style.size / 100f).sp.toPx()
-    }
     StyledSubtitleOverlay(
         cues = styledSubtitleCues,
         style = style,
-        textSizePx = subtitleTextMetrics?.textSizePx ?: fallbackSubtitleTextSizePx,
+        textSizePx = textSizePx,
         liftPx = liftPx,
         modifier = modifier
     )

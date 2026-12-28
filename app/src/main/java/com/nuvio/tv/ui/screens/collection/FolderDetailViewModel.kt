@@ -105,7 +105,8 @@ data class FolderTab(
     val catalogRow: CatalogRow? = null,
     val isLoading: Boolean = true,
     val error: String? = null,
-    val isAllTab: Boolean = false
+    val isAllTab: Boolean = false,
+    val nextPageFailed: Boolean = false
 )
 
 data class FolderDetailGridFocusState(
@@ -446,7 +447,7 @@ class FolderDetailViewModel @Inject constructor(
         val finalItems = existingItems + newItems
 
         val templateRow = loadedRows.first()
-        val hasMore = sourceTabs.any { tab -> tab.catalogRow?.hasMore == true }
+        val hasMore = sourceTabs.any { tab -> tab.catalogRow?.hasMore == true && !tab.nextPageFailed }
         val mergedRow = templateRow.copy(
             catalogName = "All",
             items = finalItems,
@@ -863,7 +864,7 @@ class FolderDetailViewModel @Inject constructor(
         }
     }
 
-    fun loadMoreItems(tabIndex: Int) {
+    fun loadMoreItems(tabIndex: Int, retryFailed: Boolean = false) {
         val state = _uiState.value
         val tab = state.tabs.getOrNull(tabIndex) ?: return
 
@@ -873,14 +874,14 @@ class FolderDetailViewModel @Inject constructor(
             state.tabs.drop(tabOffset).forEachIndexed { index, sourceTab ->
                 val sourceRow = sourceTab.catalogRow ?: return@forEachIndexed
                 if (sourceRow.hasMore && !sourceRow.isLoading) {
-                    loadMoreItems(index + tabOffset)
+                    loadMoreItems(index + tabOffset, retryFailed)
                 }
             }
             return
         }
 
         val row = tab.catalogRow ?: return
-        if (!row.hasMore || row.isLoading) return
+        if (!row.hasMore || row.isLoading || (tab.nextPageFailed && !retryFailed)) return
 
         if (tab.source is TmdbCollectionSource) {
             loadTmdbSourceForTab(tabIndex, tab.source, page = row.currentPage + 1, append = true)
@@ -897,7 +898,8 @@ class FolderDetailViewModel @Inject constructor(
             val tabs = s.tabs.toMutableList()
             if (tabIndex < tabs.size) {
                 tabs[tabIndex] = tabs[tabIndex].copy(
-                    catalogRow = row.copy(isLoading = true)
+                    catalogRow = row.copy(isLoading = true),
+                    nextPageFailed = false
                 )
             }
             s.copy(tabs = tabs)
@@ -948,10 +950,13 @@ class FolderDetailViewModel @Inject constructor(
                             val currentRow = s.tabs.getOrNull(tabIndex)?.catalogRow ?: return@update s
                             val tabs = s.tabs.toMutableList()
                             tabs[tabIndex] = tabs[tabIndex].copy(
-                                catalogRow = currentRow.copy(isLoading = false)
+                                catalogRow = currentRow.copy(isLoading = false),
+                                nextPageFailed = true
                             )
                             s.copy(tabs = tabs)
                         }
+                        rebuildAllTab()
+                        rebuildFollowLayoutState()
                     }
                     NetworkResult.Loading -> {}
                 }
@@ -965,7 +970,7 @@ class FolderDetailViewModel @Inject constructor(
             val row = tab.catalogRow ?: return@indexOfFirst false
             row.catalogId == catalogId && row.addonId == addonId && row.apiType == type
         }
-        if (tabIndex >= 0) loadMoreItems(tabIndex)
+        if (tabIndex >= 0) loadMoreItems(tabIndex, retryFailed = true)
     }
 
     fun selectTab(index: Int) {
@@ -1062,7 +1067,7 @@ class FolderDetailViewModel @Inject constructor(
             _uiState.update { s ->
                 val tabs = s.tabs.toMutableList()
                 val row = tabs.getOrNull(tabIndex)?.catalogRow
-                if (row != null) tabs[tabIndex] = tabs[tabIndex].copy(catalogRow = row.copy(isLoading = true))
+                if (row != null) tabs[tabIndex] = tabs[tabIndex].copy(catalogRow = row.copy(isLoading = true), nextPageFailed = false)
                 s.copy(tabs = tabs)
             }
             rebuildAllTab()
@@ -1105,8 +1110,9 @@ class FolderDetailViewModel @Inject constructor(
                             if (current != null) {
                                 tabs[tabIndex] = current.copy(
                                     isLoading = false,
-                                    error = result.message,
-                                    catalogRow = current.catalogRow?.copy(isLoading = false)
+                                    error = result.message.takeUnless { append },
+                                    catalogRow = current.catalogRow?.copy(isLoading = false),
+                                    nextPageFailed = append
                                 )
                             }
                             s.copy(tabs = tabs)
@@ -1125,7 +1131,7 @@ class FolderDetailViewModel @Inject constructor(
             _uiState.update { s ->
                 val tabs = s.tabs.toMutableList()
                 val row = tabs.getOrNull(tabIndex)?.catalogRow
-                if (row != null) tabs[tabIndex] = tabs[tabIndex].copy(catalogRow = row.copy(isLoading = true))
+                if (row != null) tabs[tabIndex] = tabs[tabIndex].copy(catalogRow = row.copy(isLoading = true), nextPageFailed = false)
                 s.copy(tabs = tabs)
             }
             rebuildAllTab()
@@ -1168,8 +1174,9 @@ class FolderDetailViewModel @Inject constructor(
                             if (current != null) {
                                 tabs[tabIndex] = current.copy(
                                     isLoading = false,
-                                    error = result.message,
-                                    catalogRow = current.catalogRow?.copy(isLoading = false)
+                                    error = result.message.takeUnless { append },
+                                    catalogRow = current.catalogRow?.copy(isLoading = false),
+                                    nextPageFailed = append
                                 )
                             }
                             s.copy(tabs = tabs)

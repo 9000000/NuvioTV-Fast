@@ -1154,6 +1154,7 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
             if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
                 return@withContext null
             }
+            HlsParameterSetInitDataSource.videoFiles[url]?.let { return@withContext it }
             val sanitizedHeaders = sanitizeHeaders(headers)
             val isPresignedUrl = isPresignedOrR2Url(url)
             val methods = if (isPresignedUrl) listOf("GET") else listOf("HEAD", "GET")

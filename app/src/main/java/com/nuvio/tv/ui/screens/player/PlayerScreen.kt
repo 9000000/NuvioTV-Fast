@@ -1182,6 +1182,7 @@ fun PlayerScreen(
             Box(modifier = playerSurfaceModifier) {
                 val previewConfiguredSubtitlePosition = uiState.showSubtitleOverlay || uiState.showSubtitleStylePanel
                 val renderedSubtitleStyle = uiState.effectiveSubtitleStyle
+                val subtitleTextSizePx = subtitleTextSizePx(renderedSubtitleStyle.size)
                 var subtitleLiftPx by remember { mutableFloatStateOf(0f) }
 
                 SubtitleLiftStateCoordinator(
@@ -1219,7 +1220,8 @@ fun PlayerScreen(
                         isPlaying = uiState.isPlaying,
                         isBuffering = uiState.isBuffering,
                         aspectMode = uiState.aspectMode,
-                        subtitleStyle = uiState.effectiveSubtitleStyle,
+                        subtitleStyle = renderedSubtitleStyle,
+                        subtitleTextSizePx = subtitleTextSizePx,
                         assSubtitleStyle = uiState.effectiveAssSubtitleStyle,
                         subtitleLiftPx = subtitleLiftPx,
                         subtitleTrackKey = subtitleTrackKey,
@@ -1240,7 +1242,8 @@ fun PlayerScreen(
                             useLibass = uiState.useLibass,
                             libassRenderMode = uiState.libassRenderMode,
                             letterboxMaskEnabled = !(transparentLetterbox && playerSurfaceIsFullscreen),
-                            subtitleStyle = uiState.effectiveSubtitleStyle,
+                            subtitleStyle = renderedSubtitleStyle,
+                            subtitleTextSizePx = subtitleTextSizePx,
                             assSubtitleStyle = uiState.effectiveAssSubtitleStyle,
                             subtitleLiftPx = subtitleLiftPx,
                             hideVisualSubtitles = hideVisualSubtitles,
@@ -1255,7 +1258,7 @@ fun PlayerScreen(
                     StyledSubtitleLayer(
                         styledSubtitles = viewModel.controller.styledSubtitles,
                         style = renderedSubtitleStyle,
-                        subtitleTextMetrics = subtitleTextMetrics,
+                        textSizePx = subtitleTextSizePx,
                         liftPx = subtitleLiftPx,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -2221,6 +2224,7 @@ private fun MpvPlayerSurface(
     isBuffering: Boolean,
     aspectMode: AspectMode,
     subtitleStyle: SubtitleStyleSettings,
+    subtitleTextSizePx: Float,
     assSubtitleStyle: SubtitleStyleSettings,
     subtitleLiftPx: Float,
     subtitleTrackKey: Any?,
@@ -2231,6 +2235,7 @@ private fun MpvPlayerSurface(
     val context = LocalContext.current
     val latestAspectMode by rememberUpdatedState(aspectMode)
     val latestSubtitleStyle by rememberUpdatedState(subtitleStyle)
+    val latestTextSizePx by rememberUpdatedState(subtitleTextSizePx)
     val latestHideVisualSubtitles by rememberUpdatedState(hideVisualSubtitles)
     val latestMetricsCallback by rememberUpdatedState(onSubtitleTextMetricsChanged)
     val mpvView = remember(context) {
@@ -2256,7 +2261,7 @@ private fun MpvPlayerSurface(
     DisposableEffect(mpvView) {
         val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             mpvView.applyAspectMode(latestAspectMode)
-            latestMetricsCallback(mpvView.subtitleTextMetrics(latestSubtitleStyle))
+            latestMetricsCallback(mpvView.subtitleTextMetrics(latestSubtitleStyle, latestTextSizePx))
         }
         mpvView.addOnLayoutChangeListener(listener)
         onDispose {
@@ -2289,8 +2294,8 @@ private fun MpvPlayerSurface(
         mpvView.applySubtitleStyle(subtitleStyle, assSubtitleStyle)
     }
 
-    LaunchedEffect(mpvView, subtitleStyle, subtitleTrackKey) {
-        latestMetricsCallback(mpvView.subtitleTextMetrics(subtitleStyle))
+    LaunchedEffect(mpvView, subtitleStyle, subtitleTrackKey, subtitleTextSizePx) {
+        latestMetricsCallback(mpvView.subtitleTextMetrics(subtitleStyle, subtitleTextSizePx))
     }
 }
 
@@ -2307,6 +2312,7 @@ private fun ExoPlayerSurface(
     libassRenderMode: LibassRenderMode,
     letterboxMaskEnabled: Boolean,
     subtitleStyle: SubtitleStyleSettings,
+    subtitleTextSizePx: Float,
     assSubtitleStyle: SubtitleStyleSettings,
     subtitleLiftPx: Float,
     hideVisualSubtitles: Boolean,
@@ -2320,6 +2326,7 @@ private fun ExoPlayerSurface(
     val latestTunneledSurfaceFill by rememberUpdatedState(tunneledSurfaceFill)
     val latestBindSubtitleView by rememberUpdatedState(onBindSubtitleView)
     val latestSubtitleStyle by rememberUpdatedState(subtitleStyle)
+    val latestTextSizePx by rememberUpdatedState(subtitleTextSizePx)
     val latestAssSubtitleStyle by rememberUpdatedState(assSubtitleStyle)
     val latestSubtitleLiftPx by rememberUpdatedState(subtitleLiftPx)
     val latestHideVisualSubtitles by rememberUpdatedState(hideVisualSubtitles)
@@ -2420,6 +2427,7 @@ private fun ExoPlayerSurface(
                         latestSubtitleStyle,
                         latestAssSubtitleStyle,
                         latestSubtitleLiftPx,
+                        latestTextSizePx,
                         force = true
                     )
                     val subtitleVisibility = if (latestHideVisualSubtitles) View.GONE else View.VISIBLE
@@ -2498,8 +2506,8 @@ private fun ExoPlayerSurface(
         }
     }
 
-    LaunchedEffect(playerView, subtitleStyle, assSubtitleStyle, subtitleLiftPx) {
-        playerView.applySubtitleStyleIfNeeded(subtitleStyle, assSubtitleStyle, subtitleLiftPx)
+    LaunchedEffect(playerView, subtitleStyle, assSubtitleStyle, subtitleLiftPx, subtitleTextSizePx) {
+        playerView.applySubtitleStyleIfNeeded(subtitleStyle, assSubtitleStyle, subtitleLiftPx, subtitleTextSizePx)
     }
 }
 
@@ -2599,7 +2607,8 @@ private data class SubtitleAppliedConfig(
     val style: SubtitleStyleSettings,
     val assSize: Int,
     val isAss: Boolean,
-    val liftPx: Float
+    val liftPx: Float,
+    val textSizePx: Float
 )
 
 private val SUBTITLE_CONTROLS_LIFT = 130.dp
@@ -2634,10 +2643,11 @@ private fun PlayerView.applySubtitleStyleIfNeeded(
     subtitleStyle: SubtitleStyleSettings,
     assSubtitleStyle: SubtitleStyleSettings,
     liftPx: Float,
+    textSizePx: Float,
     force: Boolean = false
 ) {
     val isAss = isAssOrSsaSubtitleSelected()
-    val config = SubtitleAppliedConfig(subtitleStyle, assSubtitleStyle.size, isAss, liftPx)
+    val config = SubtitleAppliedConfig(subtitleStyle, assSubtitleStyle.size, isAss, liftPx, textSizePx)
 
     // [CUSTOM-HOOK: subtitle-perf] Tier 1: Libass font scale (independent of controls liftPx).
     val targetAssScale = (assSubtitleStyle.size / 100f).coerceIn(0.5f, 3.0f)
@@ -2662,6 +2672,7 @@ private fun PlayerView.applySubtitleStyleIfNeeded(
     // Tier 2: Typography & caption style (skipped when only liftPx changes).
     val typographyConfig = SubtitleTypographyConfig(
         size = subtitleStyle.size,
+        textSizePx = textSizePx,
         fontId = subtitleStyle.fontId,
         bold = subtitleStyle.bold,
         textColor = subtitleStyle.textColor,
@@ -2674,8 +2685,7 @@ private fun PlayerView.applySubtitleStyleIfNeeded(
     if (typographyChanged) {
         setTag(R.id.player_view_subtitle_typography_tag, typographyConfig)
         subView.apply {
-            val scaledFontSize = SUBTITLE_BASE_TEXT_SP * (subtitleStyle.size / 100f)
-            setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, scaledFontSize)
+            setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSizePx)
             setApplyEmbeddedFontSizes(false)
 
             val typeface = resolveCachedSubtitleTypeface(
@@ -2735,11 +2745,7 @@ private fun PlayerView.exoSubtitleTextMetrics(): SubtitleTextMetrics? {
     if (applied.isAss) return null
     val subView = subtitleView ?: return null
     if (subView.width <= 0) return null
-    val textSizePx = android.util.TypedValue.applyDimension(
-        android.util.TypedValue.COMPLEX_UNIT_SP,
-        SUBTITLE_BASE_TEXT_SP * (applied.style.size / 100f),
-        resources.displayMetrics
-    )
+    val textSizePx = applied.textSizePx
     val innerPaddingPx = textSizePx * EXO_SUBTITLE_INNER_PADDING_RATIO
     val location = IntArray(2)
     subView.getLocationInWindow(location)

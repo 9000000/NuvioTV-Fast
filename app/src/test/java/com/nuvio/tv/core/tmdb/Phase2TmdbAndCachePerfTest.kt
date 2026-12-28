@@ -1,5 +1,7 @@
 package com.nuvio.tv.core.tmdb
 
+import com.nuvio.tv.data.remote.api.TmdbAggregateCastMember
+import com.nuvio.tv.data.remote.api.TmdbAggregateCreditsResponse
 import com.nuvio.tv.data.remote.api.TmdbAlternativeTitle
 import com.nuvio.tv.data.remote.api.TmdbAlternativeTitlesResponse
 import com.nuvio.tv.data.remote.api.TmdbApi
@@ -123,5 +125,41 @@ class Phase2TmdbAndCachePerfTest {
 
         cache.clear()
         assertEquals(0, cache.size)
+    }
+
+    @Test
+    fun fetchEnrichment_capsCastMembersTo100OnAppendToResponsePath() = runTest {
+        val api = mockk<TmdbApi>()
+        val largeCast = (1..150).map { index ->
+            TmdbAggregateCastMember(
+                id = index,
+                name = "Actor $index",
+                roles = emptyList()
+            )
+        }
+        coEvery {
+            api.getTvDetailsEnriched(
+                tvId = 2734,
+                apiKey = any(),
+                language = any(),
+                appendToResponse = any(),
+                includeImageLanguage = any(),
+                includeVideoLanguage = any()
+            )
+        } returns Response.success(
+            TmdbDetailsResponse(
+                id = 2734,
+                name = "Long Running Show",
+                aggregateCredits = TmdbAggregateCreditsResponse(cast = largeCast)
+            )
+        )
+
+        val service = TmdbMetadataService(api)
+        val result = service.fetchEnrichment(tmdbId = "2734", contentType = ContentType.SERIES, language = "en")
+
+        assertNotNull(result)
+        assertEquals(100, result?.castMembers?.size)
+        assertEquals("Actor 1", result?.castMembers?.firstOrNull()?.name)
+        assertEquals("Actor 100", result?.castMembers?.lastOrNull()?.name)
     }
 }

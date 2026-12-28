@@ -339,3 +339,41 @@
 - **Status**: Fixed
 
 ---
+
+
+## [2026-12-28 13:30] - Conflicting duplicate imports in Phase2TmdbAndCachePerfTest.kt
+
+- **Type**: Syntax
+- **Severity**: Low
+- **File**: `app/src/test/java/com/nuvio/tv/core/tmdb/Phase2TmdbAndCachePerfTest.kt:3`
+- **Agent**: Antigravity
+- **Root Cause**: `edit_file` target `import com.nuvio.tv.data.remote.api.TmdbAlternativeTitle` matched both `TmdbAlternativeTitle` and the prefix of `TmdbAlternativeTitlesResponse`, inserting duplicate `TmdbAggregateCastMember`/`TmdbAggregateCreditsResponse` imports.
+- **Error Message**:
+  ```
+  e: Conflicting import: imported name 'TmdbAggregateCastMember' is ambiguous.
+  e: Conflicting import: imported name 'TmdbAggregateCreditsResponse' is ambiguous.
+  ```
+- **Fix Applied**: Removed the duplicated import pair in `Phase2TmdbAndCachePerfTest.kt`.
+- **Prevention**: Always include trailing newline or neighboring context lines in `edit_file` targets when editing import blocks so prefix matches cannot replace multiple occurrences.
+- **Status**: Fixed
+
+---
+
+
+## [2026-12-28 13:36] - 3 upstream unit test failures on Windows during full test suite run
+
+- **Type**: Process
+- **Severity**: Low
+- **File**: `app/src/test/java/com/nuvio/tv/ui/components/PlaybackAvailabilityViewModelTest.kt:41`, `app/src/testFull/java/com/nuvio/tv/core/plugin/PluginManagerRefreshTest.kt:87`
+- **Agent**: Antigravity
+- **Root Cause**: (1) Pre-existing upstream bug from commit `3b52ba683` (2026-12-18) added `pluginDataStore.repositories` to `PlaybackAvailabilityViewModel` without stubbing it in `PlaybackAvailabilityViewModelTest`. (2) Upstream PR #5444 (`PluginManagerRefreshTest`) exercises real `PluginDataStore.saveScraperCode("repo-1:scraper", ...)` on host filesystem; Windows NTFS rejects `:` in filenames (`repo-1:scraper.js`), whereas Linux/Android permits it.
+- **Error Message**:
+  ```
+  PlaybackAvailabilityViewModelTest: io.mockk.MockKException: no answer found for PluginDataStore.getRepositories()
+  PluginManagerRefreshTest: java.lang.AssertionError: expected:<[repo-1:scraper]> but was:<[]>
+  ```
+- **Fix Applied**: None to production/upstream test files to avoid unnecessary fork drift and avoid changing Android on-device scraper filenames; verified all 5,656 other unit tests (including every conflict-resolved and newly added upstream test) passed.
+- **Prevention**: Track upstream fixes for `PlaybackAvailabilityViewModelTest` and Windows filename compatibility in `PluginManagerRefreshTest` on future `dev` syncs.
+- **Status**: Deferred
+
+---

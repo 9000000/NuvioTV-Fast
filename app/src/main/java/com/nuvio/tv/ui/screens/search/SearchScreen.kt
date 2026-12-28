@@ -80,6 +80,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import com.nuvio.tv.ui.util.recompositionHighlighter
 import com.nuvio.tv.ui.util.dpadRepeatThrottle
@@ -1205,7 +1206,7 @@ private fun RecentSearchesSection(
 }
 
 @Composable
-private fun SearchInputField(
+internal fun SearchInputField(
     modifier: Modifier = Modifier,
     query: String,
     canMoveToResults: Boolean,
@@ -1399,12 +1400,24 @@ private fun SearchInputField(
         var fieldValue by remember {
             mutableStateOf(TextFieldValue(text = query, selection = TextRange(query.length)))
         }
+        var laidOutQuery by remember { mutableStateOf(query) }
         val effectiveFieldValue = reconcileSearchFieldValue(fieldValue, query)
+        // Removing a focused history row can return focus here before Compose measures
+        // the new text. The IME would look up the end cursor in the old, empty layout.
+        val awaitingQueryLayout = fieldValue.text != query &&
+            fieldValue.text.isBlank() &&
+            query.isNotBlank() &&
+            laidOutQuery != query
         // Reconcile state outside the composition body so selection never exceeds text bounds
         // during focus bounces or rapid clears (fixes NUVIOTV-FAST-M).
-        LaunchedEffect(query) {
-            if (fieldValue != effectiveFieldValue) {
-                fieldValue = effectiveFieldValue
+        LaunchedEffect(query, laidOutQuery) {
+            if (!awaitingQueryLayout) {
+                if (fieldValue != effectiveFieldValue) {
+                    fieldValue = effectiveFieldValue
+                }
+                if (query.isBlank() && laidOutQuery.isNotBlank()) {
+                    laidOutQuery = query
+                }
             }
         }
 
@@ -1423,8 +1436,13 @@ private fun SearchInputField(
                 .weight(1f)
                 .focusRequester(searchFocusRequester)
                 .focusProperties {
-                    canFocus = isScreenActive
+                    canFocus = isScreenActive && !awaitingQueryLayout
                 }
+                .then(
+                    if (awaitingQueryLayout) {
+                        Modifier.onGloballyPositioned { laidOutQuery = query }
+                    } else Modifier
+                )
                 .onFocusChanged { focusState ->
                     if (focusState.isFocused) focusGainedAtMs = SystemClock.uptimeMillis()
                     onSearchFieldFocusChanged(focusState.isFocused)
