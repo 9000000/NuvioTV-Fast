@@ -65,11 +65,20 @@ internal object PlayerStreamUrlPolicy {
         if ((host == "127.0.0.1" || host == "localhost") && (port == 8091 || port == 8090)) {
             return true
         }
-        if (path == "/stream" || path.startsWith("/stream/")) {
+        val hasStreamSegment = path == "/stream" ||
+            path.startsWith("/stream/") ||
+            path.endsWith("/stream") ||
+            path.contains("/stream/")
+        if (hasStreamSegment) {
             if (query.contains("link=") || query.contains("play") || port == 8091 || port == 8090) {
                 return true
             }
         }
-        return path.startsWith("/play/") || path.startsWith("/gst/")
+        return path.startsWith("/play/") ||
+            path.startsWith("/gst/") ||
+            TORRSERVER_HASH_PATH_REGEX.containsMatchIn(path)
     }
+
+    private val TORRSERVER_HASH_PATH_REGEX =
+        Regex("""/(?:play|gst)/(?:[a-fA-F0-9]{40}|[a-zA-Z2-7]{32})(?:/|$)""")
 }

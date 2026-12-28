@@ -231,4 +231,79 @@ class TorrentEpisodeMatcherTest {
             )
         )
     }
+
+    @Test
+    fun matchesRangeAndDotSeparatedSeasonWords() {
+        val files = listOf(
+            TorrServerRemoteFile(id = 1, path = "Show.S02E01-E02.1080p.mkv", length = 3_000_000_000L),
+            TorrServerRemoteFile(id = 2, path = "Show.Season.02.Episode.05.1080p.mkv", length = 1_500_000_000L),
+            TorrServerRemoteFile(id = 3, path = "Phim.Phan.2.Tap.06.1080p.mkv", length = 1_500_000_000L)
+        )
+
+        assertEquals(
+            1,
+            TorrentEpisodeMatcher.selectStrictMatchingFile(files, targetSeason = 2, targetEpisode = 2)?.id
+        )
+        assertEquals(
+            2,
+            TorrentEpisodeMatcher.selectStrictMatchingFile(files, targetSeason = 2, targetEpisode = 5)?.id
+        )
+        assertEquals(
+            3,
+            TorrentEpisodeMatcher.selectStrictMatchingFile(files, targetSeason = 2, targetEpisode = 6)?.id
+        )
+    }
+
+    @Test
+    fun selectNextEpisodeInPackUsesSafeSequentialFallbackAndBlocksWrongSeason() {
+        val customNamedPack = listOf(
+            TorrServerRemoteFile(id = 1, path = "Series/video_alpha.mkv", length = 1_200_000_000L),
+            TorrServerRemoteFile(id = 2, path = "Series/video_beta.mkv", length = 1_250_000_000L),
+            TorrServerRemoteFile(id = 3, path = "Series/Sample/sample.mkv", length = 20_000_000L)
+        )
+        assertEquals(
+            2,
+            TorrentEpisodeMatcher.selectNextEpisodeInPack(
+                files = customNamedPack,
+                currentFileId = 1,
+                currentSeason = 1,
+                currentEpisode = 1,
+                targetSeason = 1,
+                targetEpisode = 2
+            )?.id
+        )
+
+        val animeContinuousPack = listOf(
+            TorrServerRemoteFile(id = 1, path = "[Sub] Anime - 024 [1080p].mkv", length = 1_000_000_000L),
+            TorrServerRemoteFile(id = 2, path = "[Sub] Anime - 025 [1080p].mkv", length = 1_000_000_000L)
+        )
+        assertEquals(
+            2,
+            TorrentEpisodeMatcher.selectNextEpisodeInPack(
+                files = animeContinuousPack,
+                currentFileId = 1,
+                currentSeason = 1,
+                currentEpisode = 24,
+                targetSeason = 2,
+                targetEpisode = 1
+            )?.id
+        )
+
+        val seasonOneOnlyPack = listOf(
+            TorrServerRemoteFile(id = 1, path = "Show/Season 01/Show.S01E01.mkv", length = 1_000_000_000L),
+            TorrServerRemoteFile(id = 2, path = "Show/Season 01/Show.S01E02.mkv", length = 1_000_000_000L),
+            TorrServerRemoteFile(id = 3, path = "Show/Season 01/Show.S01E03.mkv", length = 1_000_000_000L)
+        )
+        assertEquals(
+            null,
+            TorrentEpisodeMatcher.selectNextEpisodeInPack(
+                files = seasonOneOnlyPack,
+                currentFileId = 2,
+                currentSeason = 1,
+                currentEpisode = 2,
+                targetSeason = 2,
+                targetEpisode = 1
+            )
+        )
+    }
 }

@@ -1,8 +1,8 @@
 package com.nuvio.tv.ui.screens.player
 
-import android.net.Uri
 import android.util.Log
 import androidx.media3.common.util.UnstableApi
+import com.nuvio.tv.core.torrent.TorrServerPackSessionCache
 import com.nuvio.tv.core.torrent.TorrServerRemoteFile
 import com.nuvio.tv.core.torrent.TorrServerStreamProvider
 import com.nuvio.tv.core.torrent.TorrentEpisodeMatcher
@@ -20,7 +20,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val SAME_PACK_POLL_TIMEOUT_MS = 6_000L
+private const val SAME_PACK_POLL_TIMEOUT_MS = 15_000L
 private const val TORRSERVER_FILE_POLL_TIMEOUT_MS = 15_000L
 
 private val TORRSERVER_PLAY_HASH_REGEX =
@@ -33,20 +33,28 @@ private val TORRSERVER_QUERY_INDEX_REGEX =
     Regex("""[?&]index=(\d+)""", RegexOption.IGNORE_CASE)
 private val TORRSERVER_QUERY_LINK_REGEX =
     Regex("""[?&]link=([^&]+)""", RegexOption.IGNORE_CASE)
+private val TORRSERVER_BASE_PATH_REGEX =
+    Regex("""^(https?://[^?#]+?)(?:/stream(?:/[^?]*)?|/play/[^?#]*|/gst/[^?#]*)(?:[?#].*)?$""", RegexOption.IGNORE_CASE)
 private val TORRSERVER_SERVER_ORIGIN_REGEX =
     Regex("""^(https?://[^/?#]+)""", RegexOption.IGNORE_CASE)
 
 internal fun isTorrServerPlaybackUrl(url: String): Boolean =
-    url.contains("/stream?link=", ignoreCase = true) ||
-        url.contains("/play/", ignoreCase = true) ||
-        url.contains("/gst/", ignoreCase = true)
+    PlayerStreamUrlPolicy.isTorrServerUrl(url)
+
+internal fun extractTorrServerRawLinkFromUrl(url: String): String? {
+    if (url.isBlank()) return null
+    val rawLink = TORRSERVER_QUERY_LINK_REGEX.find(url)?.groupValues?.getOrNull(1) ?: return null
+    return runCatching { java.net.URLDecoder.decode(rawLink, "UTF-8") }
+        .getOrDefault(rawLink)
+        .trim()
+        .takeIf { it.isNotBlank() }
+}
 
 internal fun extractTorrServerHashFromUrl(url: String): String? {
     if (url.isBlank()) return null
     TORRSERVER_PLAY_HASH_REGEX.find(url)?.let { return it.groupValues[1] }
     TORRSERVER_BTIH_REGEX.find(url)?.let { return it.groupValues[1] }
-    val rawLink = TORRSERVER_QUERY_LINK_REGEX.find(url)?.groupValues?.getOrNull(1) ?: return null
-    val decodedLink = runCatching { java.net.URLDecoder.decode(rawLink, "UTF-8") }.getOrDefault(rawLink)
+    val decodedLink = extractTorrServerRawLinkFromUrl(url) ?: return null
     TORRSERVER_BTIH_REGEX.find(decodedLink)?.let { return it.groupValues[1] }
     if ((decodedLink.length == 40 || decodedLink.length == 32) && decodedLink.all { it.isLetterOrDigit() }) {
         return decodedLink
@@ -61,9 +69,17 @@ internal fun extractTorrServerFileIdxFromUrl(url: String): Int? {
     return null
 }
 
+/**
+ * Extracts the TorrServer base URL while preserving any reverse-proxy subpath
+ * (e.g. `https://tv.example.com/torrserver/stream/ep1.mkv?link=...` -> `https://tv.example.com/torrserver`).
+ */
 internal fun extractTorrServerServerBaseUrl(url: String): String? {
     if (!isTorrServerPlaybackUrl(url)) return null
-    return TORRSERVER_SERVER_ORIGIN_REGEX.find(url.trim())?.groupValues?.getOrNull(1)
+    val trimmed = url.trim()
+    TORRSERVER_BASE_PATH_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.trimEnd('/')?.takeIf { it.isNotBlank() }?.let {
+        return it
+    }
+    return TORRSERVER_SERVER_ORIGIN_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.trimEnd('/')
 }
 
 internal fun PlayerRuntimeController.isActiveTorrServerPlayback(): Boolean =
@@ -81,20 +97,33 @@ internal fun PlayerRuntimeController.activeTorrServerFileIdx(): Int? =
         ?: _uiState.value.currentStreamFileIdx
         ?: extractTorrServerFileIdxFromUrl(currentStreamUrl)
 
-private fun resolveTorrServerMagnet(stream: Stream?, fallbackHash: String? = null): String? {
+private fun buildMagnetWithTrackers(hash: String, sources: List<String>?): String {
+    val trackers = sources
+        ?.filter { it.startsWith("tracker:") }
+        ?.map { it.removePrefix("tracker:") }
+        .orEmpty()
+    val tr = trackers.joinToString("") { "&tr=$it" }
+    return "magnet:?xt=urn:btih:$hash$tr"
+}
+
+private fun resolveTorrServerMagnet(
+    stream: Stream?,
+    fallbackHash: String? = null,
+    currentUrl: String? = null,
+    fallbackSources: List<String>? = null
+): String? {
     val fromStream = stream?.torrentMagnetUri()
         ?: stream?.url?.takeIf { it.startsWith("magnet:", ignoreCase = true) }
         ?: stream?.getEffectiveInfoHash()?.let { hash ->
-            val trackers = stream.sources
-                ?.filter { it.startsWith("tracker:") }
-                ?.map { it.removePrefix("tracker:") }
-                ?: emptyList()
-            val tr = trackers.joinToString("") { "&tr=$it" }
-            "magnet:?xt=urn:btih:$hash$tr"
+            buildMagnetWithTrackers(hash, stream.sources ?: fallbackSources)
         }
     if (!fromStream.isNullOrBlank()) return fromStream
+
+    val fromCurrentUrl = currentUrl?.let(::extractTorrServerRawLinkFromUrl)
+    if (!fromCurrentUrl.isNullOrBlank()) return fromCurrentUrl
+
     val cleanHash = fallbackHash?.trim()?.takeIf { it.isNotBlank() } ?: return null
-    return "magnet:?xt=urn:btih:$cleanHash"
+    return buildMagnetWithTrackers(cleanHash, fallbackSources)
 }
 
 private fun PlayerRuntimeController.findEpisodeVideoByNumber(season: Int?, episode: Int?): Video? {
@@ -146,52 +175,104 @@ private fun PlayerRuntimeController.buildSamePackNextEpisodeStream(
 }
 
 /**
- * Fast-path for multi-episode TorrServer season packs: inspects the currently active torrent
- * on TorrServer before querying external addons. When a strict match for [nextVideo] exists in
- * the same magnet, switches directly to that file without dropping the torrent or opening a picker.
+ * Direct same-pack shortcut for multi-episode TorrServer torrents:
+ * 1. Reads cached pack files from [TorrServerPackSessionCache] (populated by TorrentFilePickerDialog)
+ *    for instant 0ms lookup, falling back to TorrServer `/torrents` (`get`/`add`) or `/stream?stat`.
+ * 2. Matches [targetVideo] strictly via [TorrentEpisodeMatcher.selectNextEpisodeInPack] (including
+ *    safe sequential fallback for anime/custom-numbered packs).
+ * 3. Switches directly to the matched file inside the same magnet without dropping the torrent
+ *    or searching external addons.
  */
-internal suspend fun PlayerRuntimeController.tryPlayNextEpisodeInCurrentTorrServerPack(
-    nextVideo: Video,
-    nextInfo: NextEpisodeInfo,
-    userInitiated: Boolean
+internal suspend fun PlayerRuntimeController.tryPlayEpisodeInCurrentTorrServerPack(
+    targetVideo: Video,
+    nextInfo: NextEpisodeInfo? = null,
+    userInitiated: Boolean = true
 ): Boolean {
     if (!isActiveTorrServerPlayback()) return false
-    val targetSeason = nextVideo.season
-    val targetEpisode = nextVideo.episode
+    val targetSeason = targetVideo.season
+    val targetEpisode = targetVideo.episode
     if (targetSeason == null && targetEpisode == null) return false
 
-    val activeHash = activeTorrServerInfoHash() ?: return false
+    var resolvedHash = activeTorrServerInfoHash()
     val currentFileId = activeTorrServerFileIdx()
-    val magnet = resolveTorrServerMagnet(currentPlayingStream, activeHash) ?: return false
-
+    val cachedPack = TorrServerPackSessionCache.get(resolvedHash)
+    val rawUrlLink = extractTorrServerRawLinkFromUrl(currentStreamUrl)
     val config = torrServerAddonConfig.config.first()
-    val serverUrl = extractTorrServerServerBaseUrl(currentStreamUrl)
+    val serverUrl = cachedPack?.serverUrl?.takeIf { it.isNotBlank() }
+        ?: extractTorrServerServerBaseUrl(currentStreamUrl)
         ?: config.effectiveServerUrl.takeIf { it.isNotBlank() }
         ?: return false
 
-    val files = withContext(Dispatchers.IO) {
-        val existingFiles = torrServerRemoteApi
-            .getTorrentDetails(activeHash, serverUrlOverride = serverUrl)
-            ?.files
-            .orEmpty()
-        if (existingFiles.isNotEmpty()) {
-            existingFiles
-        } else {
-            val reAddedHash = torrServerRemoteApi.addTorrent(
-                magnetLink = magnet,
-                title = torrServerDisplayTitle(contentName ?: title),
-                poster = poster,
-                serverUrlOverride = serverUrl
-            ) ?: activeHash
-            pollTorrServerFiles(reAddedHash, serverUrl, SAME_PACK_POLL_TIMEOUT_MS)
+    var magnet = cachedPack?.magnetLink?.takeIf { it.isNotBlank() }
+        ?: resolveTorrServerMagnet(
+            stream = currentPlayingStream,
+            fallbackHash = resolvedHash,
+            currentUrl = currentStreamUrl,
+            fallbackSources = currentTorrentSources
+        )
+    if (magnet.isNullOrBlank() && resolvedHash.isNullOrBlank()) return false
+
+    val files = if (cachedPack != null && cachedPack.files.isNotEmpty()) {
+        cachedPack.files
+    } else {
+        withContext(Dispatchers.IO) {
+            val fromHash = resolvedHash?.let { hash ->
+                torrServerRemoteApi.getTorrentDetails(hash, serverUrlOverride = serverUrl)?.files.orEmpty()
+            }.orEmpty()
+            if (fromHash.isNotEmpty()) {
+                fromHash
+            } else {
+                val fromLinkStatus = rawUrlLink?.let { link ->
+                    torrServerRemoteApi.getTorrentDetailsByLink(link, serverUrlOverride = serverUrl)
+                }
+                if (fromLinkStatus != null) {
+                    if (resolvedHash.isNullOrBlank() && fromLinkStatus.hash.isNotBlank()) {
+                        resolvedHash = fromLinkStatus.hash
+                    }
+                    if (fromLinkStatus.files.isNotEmpty()) {
+                        return@withContext fromLinkStatus.files
+                    }
+                }
+                val effectiveMagnet = magnet ?: resolvedHash?.let { buildMagnetWithTrackers(it, currentTorrentSources) }
+                    ?: return@withContext emptyList()
+                val reAddedHash = torrServerRemoteApi.addTorrent(
+                    magnetLink = effectiveMagnet,
+                    title = torrServerDisplayTitle(contentName ?: title),
+                    poster = poster,
+                    serverUrlOverride = serverUrl
+                ) ?: resolvedHash
+                if (resolvedHash.isNullOrBlank() && !reAddedHash.isNullOrBlank()) {
+                    resolvedHash = reAddedHash
+                }
+                if (reAddedHash.isNullOrBlank()) {
+                    emptyList()
+                } else {
+                    pollTorrServerFiles(reAddedHash, serverUrl, SAME_PACK_POLL_TIMEOUT_MS)
+                }
+            }
         }
     }
 
-    val matchedFile = TorrentEpisodeMatcher.selectStrictMatchingFile(
+    val activeHash = resolvedHash?.takeIf { it.isNotBlank() } ?: return false
+    if (magnet.isNullOrBlank()) {
+        magnet = buildMagnetWithTrackers(activeHash, currentTorrentSources)
+    }
+    if (files.isNotEmpty()) {
+        TorrServerPackSessionCache.put(
+            infoHash = activeHash,
+            serverUrl = serverUrl,
+            magnetLink = magnet,
+            files = files
+        )
+    }
+
+    val matchedFile = TorrentEpisodeMatcher.selectNextEpisodeInPack(
         files = files,
+        currentFileId = currentFileId,
+        currentSeason = currentSeason,
+        currentEpisode = currentEpisode,
         targetSeason = targetSeason,
-        targetEpisode = targetEpisode,
-        excludeFileId = currentFileId
+        targetEpisode = targetEpisode
     ) ?: return false
 
     val matchedFilename = matchedFile.path.substringAfterLast('/').substringAfterLast('\\')
@@ -213,12 +294,12 @@ internal suspend fun PlayerRuntimeController.tryPlayNextEpisodeInCurrentTorrServ
 
     Log.i(
         PlayerRuntimeController.TAG,
-        "TorrServer same-pack next episode hit: hash=$activeHash S${targetSeason}E${targetEpisode} " +
-            "fileIdx=${matchedFile.id} filename=$matchedFilename userInitiated=$userInitiated"
+        "TorrServer same-pack episode shortcut hit: hash=$activeHash S${targetSeason}E${targetEpisode} " +
+            "fileIdx=${matchedFile.id} filename=$matchedFilename cachedFiles=${cachedPack != null} userInitiated=$userInitiated"
     )
 
-    // Option 1A: play immediately when user explicitly clicks Next Episode; keep 3s countdown on auto-next.
-    if (!userInitiated) {
+    // Option 1A: play immediately when user explicitly clicks Next/Episode; keep 3s countdown on auto-next.
+    if (!userInitiated && nextInfo != null) {
         for (remaining in 3 downTo 1) {
             _uiState.update { current ->
                 val episodeForMode = current.nextEpisode ?: nextInfo
@@ -240,8 +321,10 @@ internal suspend fun PlayerRuntimeController.tryPlayNextEpisodeInCurrentTorrServ
             currentCount = consecutiveAutoPlayCount,
             isAutoPlay = !userInitiated
         )
-        // Clear reference before switch so switchToTorrServerStream does not self-cancel this coroutine.
+        // Clear job/scope references before switch so switchToTorrServerStream does not self-cancel.
         nextEpisodeAutoPlayJob = null
+        episodeStreamsJob = null
+        episodeStreamsScope = null
         switchToTorrServerStream(
             stream = nextStream,
             streamUrl = streamUrl,
@@ -249,7 +332,7 @@ internal suspend fun PlayerRuntimeController.tryPlayNextEpisodeInCurrentTorrServ
             fileIdx = matchedFile.id,
             filename = matchedFilename,
             fileSize = matchedFile.length.takeIf { it > 0L },
-            targetEpisodeVideo = nextVideo,
+            targetEpisodeVideo = targetVideo,
             targetSeasonOverride = targetSeason,
             targetEpisodeOverride = targetEpisode,
             isEpisodeSwitch = true,
@@ -257,6 +340,56 @@ internal suspend fun PlayerRuntimeController.tryPlayNextEpisodeInCurrentTorrServ
         )
     }
     return true
+}
+
+internal suspend fun PlayerRuntimeController.tryPlayNextEpisodeInCurrentTorrServerPack(
+    nextVideo: Video,
+    nextInfo: NextEpisodeInfo,
+    userInitiated: Boolean
+): Boolean = tryPlayEpisodeInCurrentTorrServerPack(
+    targetVideo = nextVideo,
+    nextInfo = nextInfo,
+    userInitiated = userInitiated
+)
+
+/**
+ * Switches directly to a TorrServer stream that already carries a direct HTTP playback URL
+ * (e.g., returned by an external TorrServer Stremio addon with `infoHash == null`).
+ */
+internal fun PlayerRuntimeController.switchToDirectTorrServerHttpStream(
+    stream: Stream,
+    streamUrl: String,
+    targetEpisodeVideo: Video? = null,
+    targetSeasonOverride: Int? = null,
+    targetEpisodeOverride: Int? = null,
+    isEpisodeSwitch: Boolean = false,
+    isAutoPlay: Boolean = false
+) {
+    val hash = stream.getEffectiveInfoHash()
+        ?: extractTorrServerHashFromUrl(streamUrl)
+        ?: ""
+    val fileIdx = extractTorrServerFileIdxFromUrl(streamUrl)
+        ?: stream.getEffectiveFileIdx()
+        ?: 1
+    val filename = stream.behaviorHints?.filename
+        ?: streamFilenameFromUrl(streamUrl)
+    consecutiveAutoPlayCount = nextConsecutiveAutoPlayCount(
+        currentCount = consecutiveAutoPlayCount,
+        isAutoPlay = isAutoPlay
+    )
+    switchToTorrServerStream(
+        stream = stream,
+        streamUrl = streamUrl,
+        infoHash = hash,
+        fileIdx = fileIdx,
+        filename = filename,
+        fileSize = stream.behaviorHints?.videoSize,
+        targetEpisodeVideo = targetEpisodeVideo,
+        targetSeasonOverride = targetSeasonOverride,
+        targetEpisodeOverride = targetEpisodeOverride,
+        isEpisodeSwitch = isEpisodeSwitch,
+        showSourceIndicator = !isAutoPlay
+    )
 }
 
 internal fun PlayerRuntimeController.prepareTorrServerFilePicker(
@@ -327,6 +460,12 @@ internal fun PlayerRuntimeController.prepareTorrServerFilePicker(
                     )
                 }
             } else {
+                TorrServerPackSessionCache.put(
+                    infoHash = hash,
+                    serverUrl = serverUrl,
+                    magnetLink = magnet,
+                    files = files
+                )
                 _uiState.update {
                     it.copy(
                         torrentFilePickerLoading = false,
@@ -373,11 +512,26 @@ internal fun PlayerRuntimeController.autoPlayTorrServerEpisode(
     forcedTargetVideo: Video?,
     isAutoPlay: Boolean = false
 ) {
-    torrentFilePickerJob?.cancel()
     val resolvedEpisodeVideo = forcedTargetVideo
         ?: _uiState.value.episodes.firstOrNull { it.id == _uiState.value.episodeStreamsForVideoId }
         ?: findEpisodeVideoByNumber(targetSeason, targetEpisode)
 
+    // Direct HTTP TorrServer URLs from Stremio addons already specify the exact stream endpoint.
+    val directHttpUrl = stream.getStreamUrl()?.takeIf { isTorrServerPlaybackUrl(it) }
+    if (directHttpUrl != null) {
+        switchToDirectTorrServerHttpStream(
+            stream = stream,
+            streamUrl = directHttpUrl,
+            targetEpisodeVideo = resolvedEpisodeVideo,
+            targetSeasonOverride = targetSeason,
+            targetEpisodeOverride = targetEpisode,
+            isEpisodeSwitch = true,
+            isAutoPlay = isAutoPlay
+        )
+        return
+    }
+
+    torrentFilePickerJob?.cancel()
     _uiState.update {
         it.copy(
             showEpisodesPanel = false,
@@ -416,16 +570,40 @@ internal fun PlayerRuntimeController.autoPlayTorrServerEpisode(
             return@launch
         }
 
-        val files = pollTorrServerFiles(hash, serverUrl, TORRSERVER_FILE_POLL_TIMEOUT_MS)
+        val cachedFiles = TorrServerPackSessionCache.get(hash)?.files.orEmpty()
+        val files = if (cachedFiles.isNotEmpty()) {
+            cachedFiles
+        } else {
+            pollTorrServerFiles(hash, serverUrl, TORRSERVER_FILE_POLL_TIMEOUT_MS)
+        }
+        if (files.isNotEmpty()) {
+            TorrServerPackSessionCache.put(
+                infoHash = hash,
+                serverUrl = serverUrl,
+                magnetLink = magnet,
+                files = files
+            )
+        }
         val sameHashAsCurrent = hash.equals(activeTorrServerInfoHash(), ignoreCase = true)
         val excludeFileId = if (sameHashAsCurrent) activeTorrServerFileIdx() else null
-        val selectedFile = TorrentEpisodeMatcher.selectFileForAutoPlay(
-            files = files,
-            requestedIdx = stream.getEffectiveFileIdx(),
-            targetSeason = targetSeason,
-            targetEpisode = targetEpisode,
-            excludeFileId = excludeFileId
-        )
+        val selectedFile = if (sameHashAsCurrent) {
+            TorrentEpisodeMatcher.selectNextEpisodeInPack(
+                files = files,
+                currentFileId = excludeFileId,
+                currentSeason = currentSeason,
+                currentEpisode = currentEpisode,
+                targetSeason = targetSeason,
+                targetEpisode = targetEpisode
+            )
+        } else {
+            TorrentEpisodeMatcher.selectFileForAutoPlay(
+                files = files,
+                requestedIdx = stream.getEffectiveFileIdx(),
+                targetSeason = targetSeason,
+                targetEpisode = targetEpisode,
+                excludeFileId = excludeFileId
+            )
+        }
 
         if (selectedFile == null) {
             withContext(Dispatchers.Main) {
@@ -471,7 +649,8 @@ internal fun PlayerRuntimeController.resolveTorrServerPlaybackAndSwitch(fileId: 
     val state = _uiState.value
     val pendingStream = state.torrentFilePickerPendingStream ?: return
     val hash = state.torrentFilePickerPendingHash ?: pendingStream.getEffectiveInfoHash() ?: return
-    val selectedFile = state.torrentFilePickerFiles.firstOrNull { it.id == fileId }
+    val pickerFiles = state.torrentFilePickerFiles
+    val selectedFile = pickerFiles.firstOrNull { it.id == fileId }
     val targetSeason = state.torrentFilePickerTargetSeason
     val targetEpisode = state.torrentFilePickerTargetEpisode
     val targetVideo = state.torrentFilePickerTargetVideo
@@ -496,6 +675,14 @@ internal fun PlayerRuntimeController.resolveTorrServerPlaybackAndSwitch(fileId: 
         val config = torrServerAddonConfig.config.first()
         val serverUrl = config.effectiveServerUrl
         val magnet = resolveTorrServerMagnet(pendingStream, hash) ?: "magnet:?xt=urn:btih:$hash"
+        if (pickerFiles.isNotEmpty()) {
+            TorrServerPackSessionCache.put(
+                infoHash = hash,
+                serverUrl = serverUrl,
+                magnetLink = magnet,
+                files = pickerFiles
+            )
+        }
 
         val streamUrl = torrServerRemoteApi.buildStreamUrl(
             serverUrl = serverUrl,
@@ -541,6 +728,12 @@ internal fun PlayerRuntimeController.switchToTorrServerStream(
     isEpisodeSwitch: Boolean = false,
     showSourceIndicator: Boolean = true
 ) {
+    // Capture whether we are switching files within the same TorrServer magnet BEFORE stopping.
+    val previousHash = activeTorrServerInfoHash()
+    val isSameHashSwitch = infoHash.isNotBlank() &&
+        !previousHash.isNullOrBlank() &&
+        infoHash.equals(previousHash, ignoreCase = true)
+
     // 1. Cancel any stale fetches/preloads before mutating episode or stream state.
     cancelPendingAddonSubtitleFetch()
     sourceStreamsScope?.cancel()
@@ -562,10 +755,25 @@ internal fun PlayerRuntimeController.switchToTorrServerStream(
     cancelAfrPreflight()
 
     // 3. Stop previous torrent without dropping TorrServer cache when staying on the same magnet hash.
-    stopTorrentStream(keepTorrServerHash = infoHash)
+    stopTorrentStream(keepTorrServerHash = infoHash.takeIf { it.isNotBlank() })
     resetLoadingOverlayForNewStream()
-    releasePlayer(flushPlaybackState = false)
-    _exoPlayer?.stop()
+    if (isUsingMpvEngine()) {
+        // Keep the mounted MPV surface/context alive (matching HTTP switchToEpisodeStream);
+        // calling releasePlayer() destroys libmpv while Compose keeps the SurfaceView mounted.
+        stopSidecarAddonSubtitle(clearView = true)
+        progressJob?.cancel()
+        watchProgressSaveJob?.cancel()
+        seekProgressSyncJob?.cancel()
+        mpvTrackRefreshJob?.cancel()
+        mpvTrackRefreshJob = null
+        mpvTrackRefreshInProgress = false
+        mpvMediaLoadPrepared = false
+        delayMpvResumeSeekUntilVideoTrack = false
+        subtitleCueTracker.reset()
+    } else {
+        releasePlayer(flushPlaybackState = false)
+        _exoPlayer?.stop()
+    }
 
     hasRetriedCurrentStreamAfter416 = false
     resetErrorRetryState()
@@ -639,27 +847,43 @@ internal fun PlayerRuntimeController.switchToTorrServerStream(
 
     // 5. Apply new TorrServer stream metadata with exact file identity (never inherit launch filename/hash).
     val resolvedAddonName = stream.addonName.takeIf { it.isNotBlank() }
+        ?: currentAddonName?.takeIf { it.isNotBlank() }
         ?: TorrServerStreamProvider.PROVIDER_NAME
     val effectiveFilename = filename?.takeIf { it.isNotBlank() }
         ?: stream.behaviorHints?.filename?.takeIf { it.isNotBlank() }
     val effectiveVideoSize = fileSize?.takeIf { it > 0L } ?: stream.behaviorHints?.videoSize
+    val baseStreamHeaders = PlayerMediaSourceFactory.sanitizeHeaders(
+        stream.behaviorHints?.proxyHeaders?.request
+    )
 
     applyStreamMetadata(stream)
     isTorrentStream = true
     isTorrServerStream = true
-    currentInfoHash = infoHash
+    currentInfoHash = infoHash.takeIf { it.isNotBlank() }
     currentFileIdx = fileIdx
     currentFilename = effectiveFilename
     currentVideoHash = null
     currentVideoSize = effectiveVideoSize
     currentStreamUrl = streamUrl
-    currentHeaders = emptyMap()
+    currentHeaders = baseStreamHeaders
     currentStreamMimeType = PlayerMediaSourceFactory.inferMimeType(
         url = streamUrl,
         filename = effectiveFilename,
         responseHeaders = emptyMap(),
         declaredType = stream.declaredType
     )
+
+    val streamForRouteState = stream.copy(
+        infoHash = infoHash.takeIf { it.isNotBlank() } ?: stream.infoHash,
+        fileIdx = fileIdx,
+        addonName = resolvedAddonName,
+        behaviorHints = (stream.behaviorHints ?: StreamBehaviorHints(null, null, null, null)).copy(
+            filename = effectiveFilename,
+            videoHash = null,
+            videoSize = effectiveVideoSize
+        )
+    )
+    persistStreamRouteState(streamForRouteState, isTorrent = false)
 
     _uiState.update { state ->
         state.clearFrameRateDetection().copy(
@@ -671,7 +895,7 @@ internal fun PlayerRuntimeController.switchToTorrServerStream(
             currentEpisodeTitle = currentEpisodeTitle,
             currentStreamName = stream.name ?: resolvedAddonName,
             currentStreamUrl = streamUrl,
-            currentStreamInfoHash = infoHash,
+            currentStreamInfoHash = infoHash.takeIf { it.isNotBlank() },
             currentStreamFileIdx = fileIdx,
             currentStreamAddonName = resolvedAddonName,
             currentStreamDescription = stream.description,
@@ -724,16 +948,30 @@ internal fun PlayerRuntimeController.switchToTorrServerStream(
 
     // 6. Start stats polling & track preload in torrentStreamJob so rapid switches cancel cleanly.
     // Subtitles will be fetched ONCE inside initializePlayer() after finalUrl + new episode metadata are active.
-    startRemoteTorrServerStatsPolling(infoHash, streamUrl)
+    if (infoHash.isNotBlank()) {
+        startRemoteTorrServerStatsPolling(infoHash, streamUrl)
+    }
     torrentStreamJob = scope.launch {
-        val finalUrl = awaitRemoteTorrServerPreload(
-            hash = infoHash,
-            streamUrl = streamUrl
-        )
+        val finalUrl = if (infoHash.isNotBlank()) {
+            awaitRemoteTorrServerPreload(
+                hash = infoHash,
+                streamUrl = streamUrl,
+                isSameHashFileSwitch = isSameHashSwitch
+            )
+        } else {
+            streamUrl
+        }
+        val effectiveHeaders = if (baseStreamHeaders.keys.none { it.equals("Authorization", ignoreCase = true) }) {
+            baseStreamHeaders + torrServerRemoteApi.resolveAuthHeaders(finalUrl)
+        } else {
+            baseStreamHeaders
+        }
         currentStreamUrl = finalUrl
+        currentHeaders = effectiveHeaders
+        persistStreamRouteState(streamForRouteState, isTorrent = false)
         preparePlaybackBeforeStart(
             url = finalUrl,
-            headers = emptyMap(),
+            headers = effectiveHeaders,
             loadSavedProgress = true
         )
     }
@@ -741,7 +979,7 @@ internal fun PlayerRuntimeController.switchToTorrServerStream(
         persistSelectedStreamForReuse(
             stream = stream,
             url = streamUrl,
-            headers = emptyMap()
+            headers = baseStreamHeaders
         )
     }
 }

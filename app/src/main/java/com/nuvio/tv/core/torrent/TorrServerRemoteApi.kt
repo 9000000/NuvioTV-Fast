@@ -115,20 +115,76 @@ class TorrServerRemoteApi @Inject constructor(
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    private fun addAuthHeader(builder: Request.Builder, user: String?, pass: String?) {
-        if (!user.isNullOrBlank() || !pass.isNullOrBlank()) {
-            val credentials = "${user.orEmpty()}:${pass.orEmpty()}"
-            val encoded = Base64.encodeToString(credentials.toByteArray(), Base64.NO_WRAP)
-            builder.addHeader("Authorization", "Basic $encoded")
+    // TorrServer's /stream?...&preload endpoint blocks synchronously until torr.Preload() finishes
+    // buffering before writing response headers; a 15s readTimeout aborts healthy preloads early.
+    private val preloadClient = client.newBuilder()
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    private fun encodeBasicAuthHeader(user: String?, pass: String?): String? {
+        if (user.isNullOrBlank() && pass.isNullOrBlank()) return null
+        val raw = "${user.orEmpty()}:${pass.orEmpty()}".toByteArray(Charsets.UTF_8)
+        val encoded = runCatching {
+            Base64.encodeToString(raw, Base64.NO_WRAP)
+        }.getOrElse {
+            java.util.Base64.getEncoder().encodeToString(raw)
         }
+        return "Basic $encoded"
+    }
+
+    private fun extractAndStripUrlAuth(rawUrl: String): Pair<String, String?> {
+        val normalized = normalizeServerUrl(rawUrl)
+        if (normalized.isBlank()) return "" to null
+        val uri = runCatching { java.net.URI(normalized) }.getOrNull() ?: return normalized to null
+        val userInfo = uri.userInfo?.takeIf { it.isNotBlank() } ?: return normalized to null
+        val rawAuthority = uri.rawAuthority ?: return normalized to null
+        val cleanAuthority = rawAuthority.substringAfterLast('@', missingDelimiterValue = "")
+            .takeIf { it.isNotBlank() }
+            ?: return normalized to null
+        val cleanUrl = buildString {
+            append(uri.scheme)
+            append("://")
+            append(cleanAuthority)
+            append(uri.rawPath.orEmpty())
+            uri.rawQuery?.let {
+                append('?')
+                append(it)
+            }
+            uri.rawFragment?.let {
+                append('#')
+                append(it)
+            }
+        }
+        val colonIdx = userInfo.indexOf(':')
+        val user = if (colonIdx >= 0) userInfo.substring(0, colonIdx) else userInfo
+        val pass = if (colonIdx >= 0) userInfo.substring(colonIdx + 1) else ""
+        return cleanUrl to encodeBasicAuthHeader(user, pass)
+    }
+
+    private fun addAuthHeader(builder: Request.Builder, user: String?, pass: String?, overrideAuthHeader: String? = null) {
+        val header = overrideAuthHeader ?: encodeBasicAuthHeader(user, pass)
+        if (!header.isNullOrBlank()) {
+            builder.addHeader("Authorization", header)
+        }
+    }
+
+    suspend fun resolveAuthHeaders(streamOrServerUrl: String? = null): Map<String, String> {
+        val config = addonConfig.config.first()
+        val (_, urlAuth) = if (!streamOrServerUrl.isNullOrBlank()) {
+            extractAndStripUrlAuth(streamOrServerUrl)
+        } else {
+            "" to null
+        }
+        val auth = urlAuth ?: encodeBasicAuthHeader(config.authUsername, config.authPassword)
+        return if (!auth.isNullOrBlank()) mapOf("Authorization" to auth) else emptyMap()
     }
 
     suspend fun newStreamCall(streamUrl: String): okhttp3.Call = withContext(Dispatchers.IO) {
         val config = addonConfig.config.first()
-        val normalized = normalizeServerUrl(streamUrl)
-        val requestBuilder = Request.Builder().url(normalized).get()
-        addAuthHeader(requestBuilder, config.authUsername, config.authPassword)
-        client.newCall(requestBuilder.build())
+        val (cleanUrl, urlAuth) = extractAndStripUrlAuth(streamUrl)
+        val requestBuilder = Request.Builder().url(cleanUrl).get()
+        addAuthHeader(requestBuilder, config.authUsername, config.authPassword, overrideAuthHeader = urlAuth)
+        preloadClient.newCall(requestBuilder.build())
     }
 
     suspend fun healthCheck(
@@ -173,7 +229,7 @@ class TorrServerRemoteApi @Inject constructor(
         saveToDbOverride: Boolean? = null
     ): String? = withContext(Dispatchers.IO) {
         val config = addonConfig.config.first()
-        val serverUrl = normalizeServerUrl(serverUrlOverride ?: config.serverUrl)
+        val (serverUrl, urlAuth) = extractAndStripUrlAuth(serverUrlOverride ?: config.serverUrl)
         if (serverUrl.isBlank()) return@withContext null
         val saveToDb = saveToDbOverride ?: config.saveToDb
 
@@ -193,7 +249,7 @@ class TorrServerRemoteApi @Inject constructor(
             val requestBuilder = Request.Builder()
                 .url("$serverUrl/torrents")
                 .post(body.toString().toRequestBody(JSON_TYPE))
-            addAuthHeader(requestBuilder, config.authUsername, config.authPassword)
+            addAuthHeader(requestBuilder, config.authUsername, config.authPassword, overrideAuthHeader = urlAuth)
 
             client.newCall(requestBuilder.build()).execute().use { response ->
                 if (!response.isSuccessful) {
@@ -211,12 +267,45 @@ class TorrServerRemoteApi @Inject constructor(
         }
     }
 
+    private fun parseTorrentStatusJson(rawBody: String, fallbackHash: String = ""): TorrServerRemoteStatus? {
+        if (rawBody.isBlank()) return null
+        val json = JSONObject(rawBody)
+        val fileList = json.optJSONArray("file_stats") ?: JSONArray()
+        val files = ArrayList<TorrServerRemoteFile>(fileList.length())
+        for (i in 0 until fileList.length()) {
+            val f = fileList.optJSONObject(i) ?: continue
+            files.add(
+                TorrServerRemoteFile(
+                    id = f.optInt("id", i + 1),
+                    path = f.optString("path", ""),
+                    length = f.optLong("length", 0L)
+                )
+            )
+        }
+        return TorrServerRemoteStatus(
+            hash = json.optString("hash", fallbackHash),
+            title = json.optString("title", "").ifBlank { null },
+            stat = json.optInt("stat", 0),
+            statString = json.optString("stat_string", "").ifBlank { null },
+            downloadSpeed = json.optDouble("download_speed", 0.0).toLong(),
+            uploadSpeed = json.optDouble("upload_speed", 0.0).toLong(),
+            preloadedBytes = json.optLong("preloaded_bytes", 0L),
+            preloadSize = json.optLong("preload_size", 0L),
+            loadedSize = json.optLong("loaded_size", 0L),
+            torrentSize = json.optLong("torrent_size", 0L),
+            activePeers = json.optInt("active_peers", 0),
+            connectedSeeders = json.optInt("connected_seeders", 0),
+            totalPeers = json.optInt("total_peers", 0),
+            files = files
+        )
+    }
+
     suspend fun getTorrentDetails(
         hash: String,
         serverUrlOverride: String? = null
     ): TorrServerRemoteStatus? = withContext(Dispatchers.IO) {
         val config = addonConfig.config.first()
-        val serverUrl = normalizeServerUrl(serverUrlOverride ?: config.serverUrl)
+        val (serverUrl, urlAuth) = extractAndStripUrlAuth(serverUrlOverride ?: config.serverUrl)
         if (serverUrl.isBlank() || hash.isBlank()) return@withContext null
 
         val body = JSONObject().apply {
@@ -228,46 +317,45 @@ class TorrServerRemoteApi @Inject constructor(
             val requestBuilder = Request.Builder()
                 .url("$serverUrl/torrents")
                 .post(body.toString().toRequestBody(JSON_TYPE))
-            addAuthHeader(requestBuilder, config.authUsername, config.authPassword)
+            addAuthHeader(requestBuilder, config.authUsername, config.authPassword, overrideAuthHeader = urlAuth)
 
             client.newCall(requestBuilder.build()).execute().use { response ->
                 if (!response.isSuccessful) return@withContext null
-                val rawBody = response.body?.string()
-                if (rawBody.isNullOrBlank()) return@withContext null
-                val json = JSONObject(rawBody)
-
-                val fileList = json.optJSONArray("file_stats") ?: JSONArray()
-                val files = ArrayList<TorrServerRemoteFile>(fileList.length())
-                for (i in 0 until fileList.length()) {
-                    val f = fileList.optJSONObject(i) ?: continue
-                    files.add(
-                        TorrServerRemoteFile(
-                            id = f.optInt("id", i + 1),
-                            path = f.optString("path", ""),
-                            length = f.optLong("length", 0L)
-                        )
-                    )
-                }
-
-                TorrServerRemoteStatus(
-                    hash = json.optString("hash", hash),
-                    title = json.optString("title", "").ifBlank { null },
-                    stat = json.optInt("stat", 0),
-                    statString = json.optString("stat_string", "").ifBlank { null },
-                    downloadSpeed = json.optDouble("download_speed", 0.0).toLong(),
-                    uploadSpeed = json.optDouble("upload_speed", 0.0).toLong(),
-                    preloadedBytes = json.optLong("preloaded_bytes", 0L),
-                    preloadSize = json.optLong("preload_size", 0L),
-                    loadedSize = json.optLong("loaded_size", 0L),
-                    torrentSize = json.optLong("torrent_size", 0L),
-                    activePeers = json.optInt("active_peers", 0),
-                    connectedSeeders = json.optInt("connected_seeders", 0),
-                    totalPeers = json.optInt("total_peers", 0),
-                    files = files
-                )
+                val rawBody = response.body?.string() ?: return@withContext null
+                parseTorrentStatusJson(rawBody, fallbackHash = hash)
             }
         } catch (e: Exception) {
             Log.w(TAG, "getTorrentDetails exception: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * Queries TorrServer's `/stream?link=<rawLink>&stat` endpoint, which natively resolves magnets,
+     * infoHashes, `torrs://` tokens, and `.torrent` URLs and returns the full TorrentStatus JSON.
+     */
+    suspend fun getTorrentDetailsByLink(
+        rawLink: String,
+        serverUrlOverride: String? = null
+    ): TorrServerRemoteStatus? = withContext(Dispatchers.IO) {
+        val config = addonConfig.config.first()
+        val (serverUrl, urlAuth) = extractAndStripUrlAuth(serverUrlOverride ?: config.serverUrl)
+        if (serverUrl.isBlank() || rawLink.isBlank()) return@withContext null
+
+        val encodedLink = URLEncoder.encode(rawLink, "UTF-8")
+        try {
+            val requestBuilder = Request.Builder()
+                .url("$serverUrl/stream?link=$encodedLink&stat")
+                .get()
+            addAuthHeader(requestBuilder, config.authUsername, config.authPassword, overrideAuthHeader = urlAuth)
+
+            client.newCall(requestBuilder.build()).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                val rawBody = response.body?.string() ?: return@withContext null
+                parseTorrentStatusJson(rawBody)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "getTorrentDetailsByLink exception: ${e.message}")
             null
         }
     }
@@ -281,7 +369,7 @@ class TorrServerRemoteApi @Inject constructor(
             // Keep torrent saved on server if saveToDb is enabled
             return@withContext
         }
-        val serverUrl = normalizeServerUrl(serverUrlOverride ?: config.serverUrl)
+        val (serverUrl, urlAuth) = extractAndStripUrlAuth(serverUrlOverride ?: config.serverUrl)
         if (serverUrl.isBlank() || hash.isBlank()) return@withContext
 
         val body = JSONObject().apply {
@@ -293,7 +381,7 @@ class TorrServerRemoteApi @Inject constructor(
             val requestBuilder = Request.Builder()
                 .url("$serverUrl/torrents")
                 .post(body.toString().toRequestBody(JSON_TYPE))
-            addAuthHeader(requestBuilder, config.authUsername, config.authPassword)
+            addAuthHeader(requestBuilder, config.authUsername, config.authPassword, overrideAuthHeader = urlAuth)
 
             client.newCall(requestBuilder.build()).execute().close()
         } catch (e: Exception) {

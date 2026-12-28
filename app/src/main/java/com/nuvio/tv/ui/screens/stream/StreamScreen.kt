@@ -243,7 +243,12 @@ fun StreamScreen(
             return
         }
         val preference = if (playbackInfo.forcesInternalPlayer) PlayerPreference.INTERNAL else playerPreference ?: return
-        if (playbackInfo.isTorrent && playbackInfo.addonName != TorrServerStreamProvider.PROVIDER_NAME && !p2pEnabled) {
+        if (playbackInfo.isTorrent &&
+            !playbackInfo.isTorrServer &&
+            playbackInfo.addonName != TorrServerStreamProvider.PROVIDER_NAME &&
+            !com.nuvio.tv.ui.screens.player.PlayerStreamUrlPolicy.isTorrServerUrl(playbackInfo.url.orEmpty()) &&
+            !p2pEnabled
+        ) {
             pendingTorrentPlaybackInfo = playbackInfo
             showP2pConsentDialog = true
             return
@@ -270,7 +275,12 @@ fun StreamScreen(
             return
         }
         // Always check P2P consent for torrents, even in direct auto-play flow
-        if (playbackInfo.isTorrent && playbackInfo.addonName != TorrServerStreamProvider.PROVIDER_NAME && !p2pEnabled) {
+        if (playbackInfo.isTorrent &&
+            !playbackInfo.isTorrServer &&
+            playbackInfo.addonName != TorrServerStreamProvider.PROVIDER_NAME &&
+            !com.nuvio.tv.ui.screens.player.PlayerStreamUrlPolicy.isTorrServerUrl(playbackInfo.url.orEmpty()) &&
+            !p2pEnabled
+        ) {
             pendingTorrentPlaybackInfo = playbackInfo
             showP2pConsentDialog = true
             return
@@ -372,7 +382,12 @@ fun StreamScreen(
         }
         if (playbackInfo.url != null || (playbackInfo.isTorrent && playbackInfo.infoHash != null)) {
             // Torrent cached links still need P2P consent
-            if (playbackInfo.isTorrent && playbackInfo.addonName != TorrServerStreamProvider.PROVIDER_NAME && !p2pEnabled) {
+            if (playbackInfo.isTorrent &&
+                !playbackInfo.isTorrServer &&
+                playbackInfo.addonName != TorrServerStreamProvider.PROVIDER_NAME &&
+                !com.nuvio.tv.ui.screens.player.PlayerStreamUrlPolicy.isTorrServerUrl(playbackInfo.url.orEmpty()) &&
+                !p2pEnabled
+            ) {
                 pendingTorrentPlaybackInfo = playbackInfo
                 showP2pConsentDialog = true
                 return@LaunchedEffect

@@ -2,11 +2,14 @@
 
 package com.nuvio.tv.ui.screens.player
 
+import androidx.lifecycle.SavedStateHandle
 import com.nuvio.tv.core.torrent.TorrServerAddonConfig
 import com.nuvio.tv.core.torrent.TorrServerAddonConfigData
+import com.nuvio.tv.core.torrent.TorrServerPackSessionCache
 import com.nuvio.tv.core.torrent.TorrServerRemoteApi
 import com.nuvio.tv.core.torrent.TorrServerRemoteFile
 import com.nuvio.tv.core.torrent.TorrServerRemoteStatus
+import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.domain.model.Stream
 import com.nuvio.tv.domain.model.StreamBehaviorHints
 import com.nuvio.tv.domain.model.Subtitle
@@ -15,6 +18,13 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
+import okhttp3.Call
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -44,21 +54,30 @@ class TorrServerNextEpisodeAndSubtitleTest {
     @Before
     fun setUp() {
         Dispatchers.setMain(mainDispatcher)
+        TorrServerPackSessionCache.clear()
     }
 
     @After
     fun tearDown() {
+        TorrServerPackSessionCache.clear()
         Dispatchers.resetMain()
     }
 
     @Test
-    fun `extracts hash fileIdx and server origin from TorrServer URL formats`() {
+    fun `extracts hash fileIdx and server base preserving reverse proxy subpath from TorrServer URL formats`() {
         val hash = "0123456789abcdef0123456789abcdef01234567"
         val streamUrl = "http://192.168.1.50:8090/stream?link=magnet%3A%3Fxt%3Durn%3Abtih%3A$hash&index=3&play"
         assertTrue(isTorrServerPlaybackUrl(streamUrl))
         assertEquals(hash, extractTorrServerHashFromUrl(streamUrl))
         assertEquals(3, extractTorrServerFileIdxFromUrl(streamUrl))
         assertEquals("http://192.168.1.50:8090", extractTorrServerServerBaseUrl(streamUrl))
+
+        val namedStreamWithSubpath =
+            "https://tv.example.com/torrserver/stream/Show.S01E01.mkv?link=magnet%3A%3Fxt%3Durn%3Abtih%3A$hash&index=4&play"
+        assertTrue(isTorrServerPlaybackUrl(namedStreamWithSubpath))
+        assertEquals(hash, extractTorrServerHashFromUrl(namedStreamWithSubpath))
+        assertEquals(4, extractTorrServerFileIdxFromUrl(namedStreamWithSubpath))
+        assertEquals("https://tv.example.com/torrserver", extractTorrServerServerBaseUrl(namedStreamWithSubpath))
 
         val directPlayUrl = "http://10.0.0.5:8090/play/$hash/7"
         assertTrue(isTorrServerPlaybackUrl(directPlayUrl))
@@ -398,6 +417,185 @@ class TorrServerNextEpisodeAndSubtitleTest {
             }
         }
 
+    @Test
+    fun `tryPlayEpisodeInCurrentTorrServerPack uses TorrServerPackSessionCache with zero network lookups`() =
+        runBlocking {
+            val hash = "ffffffffffffffffffffffffffffffffffffffff"
+            val magnetWithTracker = "magnet:?xt=urn:btih:$hash&tr=udp%3A%2F%2Ftracker.example.com%3A80"
+            val ep2Url = "http://192.168.1.10:8090/stream?link=$hash&index=2&preload"
+            TorrServerPackSessionCache.put(
+                infoHash = hash,
+                serverUrl = "http://192.168.1.10:8090",
+                magnetLink = magnetWithTracker,
+                files = listOf(
+                    TorrServerRemoteFile(1, "Show/Show.S01E01.1080p.mkv", 2_000_000_000L),
+                    TorrServerRemoteFile(2, "Show/Show.S01E02.1080p.mkv", 2_200_000_000L)
+                )
+            )
+            val remoteApi = mockk<TorrServerRemoteApi>(relaxed = true)
+            every {
+                remoteApi.buildStreamUrl(
+                    serverUrl = "http://192.168.1.10:8090",
+                    magnetLink = magnetWithTracker,
+                    fileIdx = 2,
+                    preload = any(),
+                    save = any(),
+                    gst = any(),
+                    hash = hash
+                )
+            } returns ep2Url
+
+            val testScope = CoroutineScope(SupervisorJob() + testDispatcher)
+            try {
+                val harness = createControllerHarness(
+                    scope = testScope,
+                    remoteApi = remoteApi,
+                    initialHash = hash,
+                    initialFileIdx = 1,
+                    initialStreamUrl = "http://192.168.1.10:8090/stream/Show.S01E01.1080p.mkv?link=$hash&index=1&play",
+                    initialVideoId = "tt1234567:1:1",
+                    initialSeason = 1,
+                    initialEpisode = 1
+                )
+                val s1e2 = Video(
+                    id = "tt1234567:1:2",
+                    title = "Episode Two",
+                    released = "2026-01-08",
+                    thumbnail = null,
+                    overview = null,
+                    season = 1,
+                    episode = 2
+                )
+
+                val handled = harness.controller.tryPlayEpisodeInCurrentTorrServerPack(
+                    targetVideo = s1e2,
+                    nextInfo = null,
+                    userInitiated = true
+                )
+
+                assertTrue(handled)
+                assertEquals("tt1234567:1:2", harness.currentVideoId)
+                assertEquals(2, harness.currentFileIdx)
+                assertEquals("Show.S01E02.1080p.mkv", harness.currentFilename)
+                coVerify(exactly = 0) { remoteApi.getTorrentDetails(any(), any()) }
+                coVerify(exactly = 0) { remoteApi.addTorrent(any(), any(), any(), any(), any()) }
+            } finally {
+                testScope.cancel()
+            }
+        }
+
+    @Test
+    fun `awaitRemoteTorrServerPreload on same-hash file switch waits for HTTP preload completion instead of stale cache`() =
+        runBlocking {
+            val hash = "1111111111111111111111111111111111111111"
+            val preloadUrl = "http://192.168.1.10:8090/stream?link=$hash&index=2&preload"
+            val expectedPlayUrl = "http://192.168.1.10:8090/stream?link=$hash&index=2&play"
+            val remoteApi = mockk<TorrServerRemoteApi>(relaxed = true)
+            val httpFinished = java.util.concurrent.atomic.AtomicBoolean(false)
+            val call = mockk<Call>(relaxed = true)
+            every { call.execute() } answers {
+                Thread.sleep(150)
+                httpFinished.set(true)
+                Response.Builder()
+                    .request(Request.Builder().url(preloadUrl).build())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("".toResponseBody("application/octet-stream".toMediaType()))
+                    .build()
+            }
+            coEvery { remoteApi.newStreamCall(preloadUrl) } returns call
+            // Simulate stale Episode 1 cache >= 95% full on poll #1
+            coEvery { remoteApi.getTorrentDetails(hash, any()) } returns TorrServerRemoteStatus(
+                hash = hash,
+                title = "Show",
+                stat = 3,
+                statString = "Torrent working",
+                downloadSpeed = 5_000_000L,
+                uploadSpeed = 0L,
+                preloadedBytes = 33_554_432L,
+                preloadSize = 33_554_432L,
+                loadedSize = 67_108_864L,
+                torrentSize = 10_000_000_000L,
+                activePeers = 10,
+                connectedSeeders = 5,
+                totalPeers = 20,
+                files = emptyList()
+            )
+
+            val testScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            try {
+                val harness = createControllerHarness(
+                    scope = testScope,
+                    remoteApi = remoteApi,
+                    initialHash = hash,
+                    initialFileIdx = 1,
+                    initialStreamUrl = "http://192.168.1.10:8090/stream?link=$hash&index=1&play"
+                )
+                val resultUrl = harness.controller.awaitRemoteTorrServerPreload(
+                    hash = hash,
+                    streamUrl = preloadUrl,
+                    isSameHashFileSwitch = true
+                )
+
+                assertTrue(httpFinished.get())
+                assertEquals(expectedPlayUrl, resultUrl)
+                verify(exactly = 0) { call.cancel() }
+            } finally {
+                testScope.cancel()
+            }
+        }
+
+    @Test
+    fun `switchToTorrServerStream keeps mpvView alive when MPV engine is active`() {
+        val hash = "2222222222222222222222222222222222222222"
+        val remoteApi = mockk<TorrServerRemoteApi>(relaxed = true)
+        val mpvView = mockk<NuvioMpvSurfaceView>(relaxed = true)
+        val testScope = CoroutineScope(SupervisorJob() + testDispatcher)
+        try {
+            val harness = createControllerHarness(
+                scope = testScope,
+                remoteApi = remoteApi,
+                initialHash = hash,
+                initialFileIdx = 1,
+                initialStreamUrl = "http://192.168.1.10:8090/stream?link=$hash&index=1&play",
+                engine = InternalPlayerEngine.MVP_PLAYER,
+                mpvView = mpvView
+            )
+            val ep2Stream = Stream(
+                name = "Torrentio 1080p",
+                title = "Show.S01E02.mkv",
+                description = null,
+                url = null,
+                ytId = null,
+                infoHash = hash,
+                fileIdx = 2,
+                externalUrl = null,
+                behaviorHints = null,
+                addonName = "Torrentio",
+                addonLogo = null
+            )
+
+            harness.controller.switchToTorrServerStream(
+                stream = ep2Stream,
+                streamUrl = "http://192.168.1.10:8090/stream?link=$hash&index=2&play",
+                infoHash = hash,
+                fileIdx = 2,
+                filename = "Show.S01E02.mkv",
+                fileSize = 2_000_000_000L,
+                targetSeasonOverride = 1,
+                targetEpisodeOverride = 2,
+                isEpisodeSwitch = true,
+                showSourceIndicator = true
+            )
+
+            verify(exactly = 0) { mpvView.releasePlayer() }
+            verify(atLeast = 1) { mpvView.markMediaRequested(any()) }
+        } finally {
+            testScope.cancel()
+        }
+    }
+
     private class ControllerHarness(
         val controller: PlayerRuntimeController,
         val uiState: MutableStateFlow<PlayerUiState>,
@@ -433,9 +631,12 @@ class TorrServerNextEpisodeAndSubtitleTest {
         initialFilename: String = "Show.S01E01.1080p.mkv",
         initialVideoHash: String? = null,
         initialAddonSubtitles: List<Subtitle> = emptyList(),
-        initialSelectedAddonSubtitle: Subtitle? = null
+        initialSelectedAddonSubtitle: Subtitle? = null,
+        engine: InternalPlayerEngine = InternalPlayerEngine.EXOPLAYER,
+        mpvView: NuvioMpvSurfaceView? = null
     ): ControllerHarness {
         val controller = mockk<PlayerRuntimeController>(relaxed = true)
+        val savedStateHandle = SavedStateHandle()
         val uiState = MutableStateFlow(
             PlayerUiState(
                 currentVideoId = initialVideoId,
@@ -446,6 +647,7 @@ class TorrServerNextEpisodeAndSubtitleTest {
                 currentStreamFileIdx = initialFileIdx,
                 isTorrentStream = true,
                 isTorrServerStream = true,
+                internalPlayerEngine = engine,
                 addonSubtitles = initialAddonSubtitles,
                 selectedAddonSubtitle = initialSelectedAddonSubtitle
             )
@@ -469,6 +671,9 @@ class TorrServerNextEpisodeAndSubtitleTest {
         )
 
         every { controller.scope } returns scope
+        every { controller.savedStateHandle } returns savedStateHandle
+        every { controller.currentInternalPlayerEngine } returns engine
+        every { controller.currentTorrentSources } returns null
         every { controller._uiState } returns uiState
         every { controller._streamingStats } returns MutableStateFlow(PlayerStreamingStatsState())
         every { controller._playbackTimeline } returns MutableStateFlow(PlaybackTimelineState())
@@ -477,7 +682,7 @@ class TorrServerNextEpisodeAndSubtitleTest {
         every { controller._exoPlayer } returns null
         every { controller.exoPlayerView } returns null
         every { controller.exoSubtitleViewRef } returns null
-        every { controller.mpvView } returns null
+        every { controller.mpvView } returns mpvView
         every { controller.subtitleFetchGeneration } returns generation
         every { controller.subtitleDelayUs } returns java.util.concurrent.atomic.AtomicLong(0L)
         every { controller.autoSkippedIntervalKeys } returns mutableSetOf()

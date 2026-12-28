@@ -24,10 +24,11 @@ internal fun PlayerRuntimeController.startRemoteTorrServerStatsPolling(
     isTorrServerStream = true
     currentInfoHash = hash
 
-    val serverUrl = runCatching {
-        val uri = android.net.Uri.parse(streamUrl)
-        "${uri.scheme}://${uri.host}${if (uri.port != -1) ":${uri.port}" else ""}"
-    }.getOrNull()
+    val serverUrl = extractTorrServerServerBaseUrl(streamUrl)
+        ?: runCatching {
+            val uri = android.net.Uri.parse(streamUrl)
+            "${uri.scheme}://${uri.host}${if (uri.port != -1) ":${uri.port}" else ""}"
+        }.getOrNull()
 
     _uiState.update {
         it.copy(
@@ -183,52 +184,87 @@ internal fun PlayerRuntimeController.startRemoteTorrServerStatsPolling(
     }
 }
 
+private const val TORRSERVER_PRELOAD_TIMEOUT_MS = 60_000L
+private const val TORRSERVER_SAME_HASH_PRELOAD_TIMEOUT_MS = 25_000L
+private val TORRSERVER_PRELOAD_QUERY_REGEX = Regex("""([?&])preload(?:=[^&]*)?(?=&|$)""", RegexOption.IGNORE_CASE)
+private val TORRSERVER_PLAY_QUERY_REGEX = Regex("""[?&]play(?:=[^&]*)?(?=&|$)""", RegexOption.IGNORE_CASE)
+
+internal fun hasTorrServerPreloadParam(streamUrl: String): Boolean =
+    TORRSERVER_PRELOAD_QUERY_REGEX.containsMatchIn(streamUrl)
+
+internal fun convertTorrServerPreloadUrlToPlayUrl(streamUrl: String): String {
+    if (!hasTorrServerPreloadParam(streamUrl)) return streamUrl
+    val withoutPreload = streamUrl
+        .replace(Regex("""&preload(?:=[^&]*)?(?=&|$)""", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("""\?preload(?:=[^&]*)?&""", RegexOption.IGNORE_CASE), "?")
+        .replace(Regex("""\?preload(?:=[^&]*)?$""", RegexOption.IGNORE_CASE), "")
+    if (TORRSERVER_PLAY_QUERY_REGEX.containsMatchIn(withoutPreload)) {
+        return withoutPreload
+    }
+    val separator = if (withoutPreload.contains('?')) '&' else '?'
+    return "${withoutPreload}${separator}play"
+}
+
 internal suspend fun PlayerRuntimeController.awaitRemoteTorrServerPreload(
     hash: String,
-    streamUrl: String
+    streamUrl: String,
+    isSameHashFileSwitch: Boolean = false
 ): String {
-    val uri = runCatching { android.net.Uri.parse(streamUrl) }.getOrNull()
-        ?: return streamUrl
-    if (!uri.queryParameterNames.any { it.equals("preload", ignoreCase = true) }) {
+    if (!hasTorrServerPreloadParam(streamUrl)) {
         return streamUrl
     }
 
-    val serverUrl = "${uri.scheme}://${uri.host}${if (uri.port != -1) ":${uri.port}" else ""}"
-    var preloadHttpCompleted = false
+    val playbackTargetUrl = convertTorrServerPreloadUrlToPlayUrl(streamUrl)
+    val serverUrl = extractTorrServerServerBaseUrl(streamUrl)
+        ?: runCatching {
+            val uri = android.net.Uri.parse(streamUrl)
+            "${uri.scheme}://${uri.host}${if (uri.port != -1) ":${uri.port}" else ""}"
+        }.getOrNull()
+    val preloadHttpCompleted = java.util.concurrent.atomic.AtomicBoolean(false)
+    val preloadHttpFailed = java.util.concurrent.atomic.AtomicBoolean(false)
     var preloadHttpBytesRead = 0L
     val preloadCall = torrServerRemoteApi.newStreamCall(streamUrl)
     val preloadJob = scope.launch(kotlinx.coroutines.Dispatchers.IO) {
         try {
             preloadCall.execute().use { response ->
                 if (response.isSuccessful) {
-                    val byteStream = response.body?.byteStream() ?: return@use
-                    val buffer = ByteArray(16384)
-                    while (isActive) {
-                        val read = byteStream.read(buffer)
-                        if (read == -1) break
-                        preloadHttpBytesRead += read
+                    val byteStream = response.body?.byteStream()
+                    if (byteStream != null) {
+                        val buffer = ByteArray(16384)
+                        while (isActive) {
+                            val read = byteStream.read(buffer)
+                            if (read == -1) break
+                            preloadHttpBytesRead += read
+                        }
                     }
-                    preloadHttpCompleted = true
+                    preloadHttpCompleted.set(true)
                     Log.d(TAG, "Remote TorrServer preload HTTP completed (bytesRead=$preloadHttpBytesRead)")
                 } else {
+                    preloadHttpFailed.set(true)
                     Log.w(TAG, "Remote TorrServer preload request failed: ${response.code}")
                 }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            preloadHttpFailed.set(true)
             Log.w(TAG, "Remote TorrServer preload request ended: ${e.message}")
         }
     }
 
     val startTime = System.currentTimeMillis()
+    val timeoutMs = if (isSameHashFileSwitch) {
+        TORRSERVER_SAME_HASH_PRELOAD_TIMEOUT_MS
+    } else {
+        TORRSERVER_PRELOAD_TIMEOUT_MS
+    }
     var pollCount = 0
+    var sawTorrentPreloadState = false
 
     return try {
-        val playbackUrl = withTimeoutOrNull(60_000L) {
+        val playbackUrl = withTimeoutOrNull(timeoutMs) {
             while (kotlinx.coroutines.currentCoroutineContext().isActive) {
                 pollCount++
-                val playbackTargetUrl = uri.toTorrServerPlaybackUrl()
 
                 // If player has already started rendering frames, exit preload wait immediately
                 if (hasRenderedFirstFrame) {
@@ -236,18 +272,31 @@ internal suspend fun PlayerRuntimeController.awaitRemoteTorrServerPreload(
                     return@withTimeoutOrNull playbackTargetUrl
                 }
 
-                if (preloadHttpCompleted) {
-                    Log.d(TAG, "Remote TorrServer preload HTTP stream finished; handing stream to player")
+                if (preloadHttpCompleted.get()) {
+                    Log.d(TAG, "Remote TorrServer preload HTTP finished cleanly; handing stream to player")
+                    return@withTimeoutOrNull playbackTargetUrl
+                }
+
+                if (preloadHttpFailed.get()) {
+                    Log.w(TAG, "Remote TorrServer preload HTTP failed; falling back to direct play URL")
                     return@withTimeoutOrNull playbackTargetUrl
                 }
 
                 val stats = torrServerRemoteApi.getTorrentDetails(hash, serverUrlOverride = serverUrl)
                 if (stats != null) {
-                    // Ready at target preload threshold (95%)
-                    if (stats.isPreloadReady) {
-                        // User note: when starting, server may already be in active state.
-                        // Ensure that on early polls (< 2 seconds), we only accept ready state
-                        // if there is already substantial data buffered on the server.
+                    if (stats.stat == 2 || stats.statString?.contains("preload", ignoreCase = true) == true) {
+                        sawTorrentPreloadState = true
+                    }
+                    if (isSameHashFileSwitch) {
+                        // In TorrServer MatriX, PreloadedBytes = cache.GetState().Filled (torrent-wide),
+                        // so switching index=1 -> index=2 immediately reports Ep 1's stale >=95% cache.
+                        // Wait for HTTP preload completion or an observed TorrentPreload -> Working cycle
+                        // so ExoPlayer/MPV never collides with TorrServer's uncancellable torr.Preload().
+                        if (sawTorrentPreloadState && stats.stat == 3) {
+                            Log.d(TAG, "Remote TorrServer same-hash preload transitioned Preload -> Working")
+                            return@withTimeoutOrNull playbackTargetUrl
+                        }
+                    } else if (stats.isPreloadReady) {
                         val elapsedMs = System.currentTimeMillis() - startTime
                         val hasSufficientBuffer = stats.loadedSize >= 10_485_760L ||
                             stats.preloadedBytes >= 10_485_760L ||
@@ -259,15 +308,10 @@ internal suspend fun PlayerRuntimeController.awaitRemoteTorrServerPreload(
                                     "preloadSize=${stats.preloadSize}, loaded=${stats.loadedSize}, stat=${stats.statString}"
                             )
                             return@withTimeoutOrNull playbackTargetUrl
-                        } else {
-                            Log.d(
-                                TAG,
-                                "Remote TorrServer server is active but buffer not yet sufficient; continuing preload wait..."
-                            )
                         }
                     }
                 }
-                delay(500L)
+                delay(if (isSameHashFileSwitch) 250L else 500L)
             }
             null
         }
@@ -275,9 +319,11 @@ internal suspend fun PlayerRuntimeController.awaitRemoteTorrServerPreload(
         if (playbackUrl == null) {
             Log.w(TAG, "Remote TorrServer preload status timeout; handing stream to player anyway")
         }
-        playbackUrl ?: uri.toTorrServerPlaybackUrl()
+        playbackUrl ?: playbackTargetUrl
     } finally {
-        preloadCall.cancel()
+        if (!preloadHttpCompleted.get()) {
+            preloadCall.cancel()
+        }
         preloadJob.cancel()
     }
 }
@@ -340,31 +386,4 @@ internal fun cleanTorrServerStatString(statString: String?): String? {
         .replace(Regex("""(?i)\(?(?:\d+[\s:]*(?:seeds?|peers?|s/p)|(?:seeds?|peers?|s/p)[\s:]*\d+|seeds?|peers?)\)?\s*"""), "")
         .trim(' ', '·', '-', '(', ')', ',', ':')
     return stripped.takeIf { it.isNotBlank() && it.any { ch -> ch.isLetterOrDigit() } }
-}
-
-private fun android.net.Uri.toTorrServerPlaybackUrl(): String {
-    val builder = buildUpon().clearQuery()
-    var hasPlay = false
-    queryParameterNames
-        .filterNot { it.equals("preload", ignoreCase = true) }
-        .forEach { name ->
-            if (name.equals("play", ignoreCase = true)) {
-                hasPlay = true
-            }
-            getQueryParameters(name).forEach { value ->
-                if (value.isNullOrEmpty()) {
-                    builder.appendQueryParameter(name, "")
-                } else {
-                    builder.appendQueryParameter(name, value)
-                }
-            }
-        }
-    if (!hasPlay) {
-        builder.appendQueryParameter("play", "")
-    }
-    return builder.build().toString()
-        .replace("play=", "play")
-        .replace("save=", "save")
-        .replace("&&", "&")
-        .trimEnd('&', '?')
 }

@@ -149,9 +149,9 @@ object TorrentEpisodeMatcher {
         """(?i)(?<![a-z0-9])0*(\d+)[xX]0*(\d+)\s*(?:-|–|—|~|&)\s*(?:0*\d+[xX])?0*(\d+)(?![0-9])"""
     )
 
-    // Season 2 Episode 5, Season.02.Episode.05, Mùa 2 Tập 5, Phan 2 Tap 05
+    // Season 2 Episode 5, Season.02.Episode.05, Mùa 2 Tập 5, Phan.2.Tap.05
     private val filenameWordsSeasonEpRegex = Regex(
-        """(?iu)(?<![a-z0-9])(?:season|saison|temporada|staffel|series|mùa|mua|phần|phan)\s*0*(\d+)[._\s-]+(?:episode|ep|tập|tap|e)\s*0*(\d+)(?![0-9])"""
+        """(?iu)(?<![a-z0-9])(?:season|saison|temporada|staffel|series|mùa|mua|phần|phan)[._\s-]*0*(\d+)[._\s-]+(?:episode|ep|tập|tap|e)[._\s-]*0*(\d+)(?![0-9])"""
     )
 
     // Episode prefixed: E05, Ep 05, Ep.05, Episode 05, Episode 5, Tập 05, Tap 5
@@ -239,21 +239,9 @@ object TorrentEpisodeMatcher {
 
         val detectedFolderSeason = detectFolderSeason(folders)
 
-        // 1. Check filename for combined Season + Episode
-        // 1A. Standard SxxExx
-        filenameStandardSeasonEpRegex.find(nameWithoutExt)?.let { match ->
-            val fileSeason = match.groupValues[1].toIntOrNull()
-            val fileEp = match.groupValues[2].toIntOrNull()
-            if (fileSeason != null && fileEp != null) {
-                if (targetSeason != null && fileSeason != targetSeason) return 0
-                if (targetEpisode != null) {
-                    return if (fileEp == targetEpisode) 1000 else 0
-                }
-                return if (fileSeason == targetSeason) 800 else 0
-            }
-        }
-
-        // 1B. Standard SxxExx range: S02E01-E02
+        // 1. Check filename for combined Season + Episode (check ranges BEFORE single SxxExx so
+        // S02E01-E02 and 2x01-02 are not shadowed by single-episode patterns).
+        // 1A. Standard SxxExx range: S02E01-E02
         filenameStandardSeasonEpRangeRegex.find(nameWithoutExt)?.let { match ->
             val fileSeason = match.groupValues[1].toIntOrNull()
             val startEp = match.groupValues[2].toIntOrNull()
@@ -268,8 +256,8 @@ object TorrentEpisodeMatcher {
             }
         }
 
-        // 1C. 2x05 notation
-        filenameXSeasonEpRegex.find(nameWithoutExt)?.let { match ->
+        // 1B. Standard SxxExx
+        filenameStandardSeasonEpRegex.find(nameWithoutExt)?.let { match ->
             val fileSeason = match.groupValues[1].toIntOrNull()
             val fileEp = match.groupValues[2].toIntOrNull()
             if (fileSeason != null && fileEp != null) {
@@ -281,7 +269,7 @@ object TorrentEpisodeMatcher {
             }
         }
 
-        // 1D. 2x01-02 range notation
+        // 1C. 2x01-02 range notation
         filenameXSeasonEpRangeRegex.find(nameWithoutExt)?.let { match ->
             val fileSeason = match.groupValues[1].toIntOrNull()
             val startEp = match.groupValues[2].toIntOrNull()
@@ -293,6 +281,19 @@ object TorrentEpisodeMatcher {
                     return if (targetEpisode in range) 950 else 0
                 }
                 return if (fileSeason == targetSeason) 750 else 0
+            }
+        }
+
+        // 1D. 2x05 notation
+        filenameXSeasonEpRegex.find(nameWithoutExt)?.let { match ->
+            val fileSeason = match.groupValues[1].toIntOrNull()
+            val fileEp = match.groupValues[2].toIntOrNull()
+            if (fileSeason != null && fileEp != null) {
+                if (targetSeason != null && fileSeason != targetSeason) return 0
+                if (targetEpisode != null) {
+                    return if (fileEp == targetEpisode) 1000 else 0
+                }
+                return if (fileSeason == targetSeason) 800 else 0
             }
         }
 
@@ -600,5 +601,143 @@ object TorrentEpisodeMatcher {
             return singleCandidate
         }
         return null
+    }
+
+    /**
+     * Resolves the target episode file inside an already-playing TorrServer multi-episode pack:
+     * 1. First attempts a strict season/episode pattern match ([selectStrictMatchingFile]).
+     * 2. If the pack uses non-standard / anime absolute episode naming (e.g. `24.mkv` -> `25.mkv`
+     *    or `Part 1.mkv` -> `Part 2.mkv`), safely steps forward in the natural-sorted non-junk
+     *    video list from [currentFileId] while rejecting any file whose explicit season/episode
+     *    tag conflicts with ([targetSeason], [targetEpisode]).
+     */
+    fun selectNextEpisodeInPack(
+        files: List<TorrServerRemoteFile>,
+        currentFileId: Int?,
+        currentSeason: Int?,
+        currentEpisode: Int?,
+        targetSeason: Int?,
+        targetEpisode: Int?
+    ): TorrServerRemoteFile? {
+        selectStrictMatchingFile(
+            files = files,
+            targetSeason = targetSeason,
+            targetEpisode = targetEpisode,
+            excludeFileId = currentFileId
+        )?.let { return it }
+
+        if (currentFileId == null || currentEpisode == null || targetEpisode == null) return null
+
+        val nonJunkVideos = files
+            .filter { isVideoFile(it.path) && !isJunkOrExtra(it.path, targetSeason) }
+            .sortedBy { it.id }
+        if (nonJunkVideos.size <= 1) return null
+
+        val currentIdx = nonJunkVideos.indexOfFirst { it.id == currentFileId }
+        if (currentIdx < 0) return null
+
+        val sameSeasonForward = targetSeason == currentSeason && targetEpisode > currentEpisode
+        val nextSeasonBoundary = targetSeason != null &&
+            currentSeason != null &&
+            targetSeason == currentSeason + 1 &&
+            targetEpisode == 1
+
+        if (!sameSeasonForward && !nextSeasonBoundary) return null
+
+        val nextIdx = if (sameSeasonForward) currentIdx + (targetEpisode - currentEpisode) else currentIdx + 1
+        val candidate = nonJunkVideos.getOrNull(nextIdx) ?: return null
+        if (candidate.id == currentFileId) return null
+
+        val currentFile = nonJunkVideos[currentIdx]
+        if (hasConflictingSeasonTag(candidate.path, targetSeason)) return null
+
+        if (sameSeasonForward) {
+            if (hasConflictingExplicitEpisodeTag(candidate.path, targetSeason, targetEpisode)) return null
+            return candidate
+        }
+
+        // For S(n)->S(n+1)E01 without strict match, only allow continuous absolute-numbered packs
+        // (e.g., anime 024.mkv -> 025.mkv) where neither file carries a season tag and the candidate
+        // carries the exact next sequential number (currentNum + 1).
+        if (hasExplicitSeasonTag(currentFile.path) || hasExplicitSeasonTag(candidate.path)) {
+            return null
+        }
+        val currentNum = extractPrimarySequenceNumber(currentFile.path) ?: return null
+        val candidateNum = extractPrimarySequenceNumber(candidate.path) ?: return null
+        return if (candidateNum == currentNum + 1) candidate else null
+    }
+
+    private fun extractExplicitSeason(path: String): Int? {
+        val normalized = path.replace('\\', '/').trim().trimStart('/')
+        val segments = normalized.split('/').filter { it.isNotBlank() }
+        val filename = segments.lastOrNull().orEmpty().substringBeforeLast('.')
+        val folders = if (segments.size > 1) segments.dropLast(1) else emptyList()
+
+        filenameStandardSeasonEpRangeRegex.find(filename)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        filenameStandardSeasonEpRegex.find(filename)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        filenameXSeasonEpRangeRegex.find(filename)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        filenameXSeasonEpRegex.find(filename)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        filenameWordsSeasonEpRegex.find(filename)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        Regex("""(?i)\b[sS]0*(\d+)\b""").find(filename)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        return detectFolderSeason(folders)
+    }
+
+    private fun hasExplicitSeasonTag(path: String): Boolean = extractExplicitSeason(path) != null
+
+    private fun hasConflictingSeasonTag(path: String, targetSeason: Int?): Boolean {
+        if (targetSeason == null) return false
+        val explicitSeason = extractExplicitSeason(path) ?: return false
+        return explicitSeason != targetSeason
+    }
+
+    private fun hasConflictingExplicitEpisodeTag(
+        path: String,
+        targetSeason: Int?,
+        targetEpisode: Int
+    ): Boolean {
+        val normalized = path.replace('\\', '/').trim().trimStart('/')
+        val nameWithoutExt = normalized.substringAfterLast('/').substringBeforeLast('.')
+
+        filenameStandardSeasonEpRangeRegex.find(nameWithoutExt)?.let { match ->
+            val startEp = match.groupValues[2].toIntOrNull()
+            val endEp = match.groupValues[3].toIntOrNull()
+            if (startEp != null && endEp != null) {
+                return targetEpisode !in minOf(startEp, endEp)..maxOf(startEp, endEp)
+            }
+        }
+        filenameStandardSeasonEpRegex.find(nameWithoutExt)?.let { match ->
+            val fileEp = match.groupValues[2].toIntOrNull()
+            if (fileEp != null) return fileEp != targetEpisode
+        }
+        filenameXSeasonEpRangeRegex.find(nameWithoutExt)?.let { match ->
+            val startEp = match.groupValues[2].toIntOrNull()
+            val endEp = match.groupValues[3].toIntOrNull()
+            if (startEp != null && endEp != null) {
+                return targetEpisode !in minOf(startEp, endEp)..maxOf(startEp, endEp)
+            }
+        }
+        filenameXSeasonEpRegex.find(nameWithoutExt)?.let { match ->
+            val fileEp = match.groupValues[2].toIntOrNull()
+            if (fileEp != null) return fileEp != targetEpisode
+        }
+        filenameWordsSeasonEpRegex.find(nameWithoutExt)?.let { match ->
+            val fileEp = match.groupValues[2].toIntOrNull()
+            if (fileEp != null) return fileEp != targetEpisode
+        }
+        if (targetSeason == null || targetSeason == 1) {
+            val epPrefixed = filenameEpPrefixedRegex.findAll(nameWithoutExt)
+                .mapNotNull { it.groupValues[1].toIntOrNull() }
+                .toList()
+            if (epPrefixed.isNotEmpty() && targetEpisode !in epPrefixed) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun extractPrimarySequenceNumber(path: String): Int? {
+        val nameWithoutExt = path.replace('\\', '/').substringAfterLast('/').substringBeforeLast('.')
+        filenameEpPrefixedRegex.find(nameWithoutExt)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+        return extractCandidateNumbers(nameWithoutExt, targetEpisode = null).lastOrNull()
     }
 }

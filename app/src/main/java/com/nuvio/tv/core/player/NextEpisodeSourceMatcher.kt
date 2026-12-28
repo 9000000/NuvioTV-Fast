@@ -333,19 +333,24 @@ object NextEpisodeSourceMatcher {
         streams: List<Stream>,
         reference: NextEpisodeSourceReference,
         regexPattern: String = "",
-        referenceFingerprint: StreamSpecFingerprint = referenceFingerprint(reference)
+        referenceFingerprint: StreamSpecFingerprint = referenceFingerprint(reference),
+        allowUncachedTorrents: Boolean = false
     ): List<Stream> {
         val sameAddonPlayable = streams.filter { stream ->
             matchesReferenceAddon(stream, reference) &&
                 !stream.isExternal() &&
-                StreamAutoPlaySelector.isPlayable(stream) &&
+                StreamAutoPlaySelector.isPlayable(stream, allowUncachedTorrents = allowUncachedTorrents) &&
                 isSafePackEpisodeCandidate(stream, referenceFingerprint)
         }
         if (sameAddonPlayable.isEmpty()) return emptyList()
 
         val regexConfigured = StreamAutoPlayPolicy.isRegexSelectionConfigured(regexPattern)
         if (regexConfigured) {
-            val matching = StreamAutoPlaySelector.filterRegexMatchingStreams(sameAddonPlayable, regexPattern)
+            val matching = StreamAutoPlaySelector.filterRegexMatchingStreams(
+                sameAddonPlayable,
+                regexPattern,
+                allowUncachedTorrents = allowUncachedTorrents
+            )
             val matchingSet = matching.toHashSet()
             val nonMatching = sameAddonPlayable.filterNot { it in matchingSet }
             return rankBySimilarity(matching, reference, referenceFingerprint) +
@@ -369,7 +374,8 @@ object NextEpisodeSourceMatcher {
         selectedAddons: Set<String>,
         selectedPlugins: Set<String>,
         allowCrossAddonFallback: Boolean,
-        referenceFingerprint: StreamSpecFingerprint = referenceFingerprint(reference)
+        referenceFingerprint: StreamSpecFingerprint = referenceFingerprint(reference),
+        allowUncachedTorrents: Boolean = false
     ): List<Stream> {
         if (!allowCrossAddonFallback) return emptyList()
 
@@ -388,14 +394,18 @@ object NextEpisodeSourceMatcher {
         val modeFiltered = when (mode) {
             StreamAutoPlayMode.REGEX_MATCH -> {
                 if (StreamAutoPlayPolicy.isRegexSelectionConfigured(regexPattern)) {
-                    StreamAutoPlaySelector.filterRegexMatchingStreams(scoped, regexPattern)
+                    StreamAutoPlaySelector.filterRegexMatchingStreams(
+                        scoped,
+                        regexPattern,
+                        allowUncachedTorrents = allowUncachedTorrents
+                    )
                 } else {
                     emptyList()
                 }
             }
             StreamAutoPlayMode.MANUAL,
             StreamAutoPlayMode.FIRST_STREAM -> scoped.filter {
-                !it.isExternal() && StreamAutoPlaySelector.isPlayable(it)
+                !it.isExternal() && StreamAutoPlaySelector.isPlayable(it, allowUncachedTorrents = allowUncachedTorrents)
             }
         }
         if (modeFiltered.isEmpty()) return emptyList()
@@ -413,13 +423,15 @@ object NextEpisodeSourceMatcher {
         selectedAddons: Set<String>,
         selectedPlugins: Set<String>,
         allowCrossAddonFallback: Boolean,
-        referenceFingerprint: StreamSpecFingerprint = referenceFingerprint(reference)
+        referenceFingerprint: StreamSpecFingerprint = referenceFingerprint(reference),
+        allowUncachedTorrents: Boolean = false
     ): List<Stream> {
         val sameAddon = rankSameAddonCandidates(
             streams = streams,
             reference = reference,
             regexPattern = if (mode == StreamAutoPlayMode.REGEX_MATCH) regexPattern else "",
-            referenceFingerprint = referenceFingerprint
+            referenceFingerprint = referenceFingerprint,
+            allowUncachedTorrents = allowUncachedTorrents
         )
         val crossAddon = rankFallbackCandidates(
             streams = streams,
@@ -431,7 +443,8 @@ object NextEpisodeSourceMatcher {
             selectedAddons = selectedAddons,
             selectedPlugins = selectedPlugins,
             allowCrossAddonFallback = allowCrossAddonFallback,
-            referenceFingerprint = referenceFingerprint
+            referenceFingerprint = referenceFingerprint,
+            allowUncachedTorrents = allowUncachedTorrents
         )
         return sameAddon + crossAddon
     }

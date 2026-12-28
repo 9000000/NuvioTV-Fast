@@ -33,12 +33,12 @@ internal fun PlayerRuntimeController.startInitialPlaybackIfNeeded() {
 
     // [CUSTOM-HOOK: torrserver]
     val isTorrServer = navigationArgs.addonName == com.nuvio.tv.core.torrent.TorrServerStreamProvider.PROVIDER_NAME ||
-        currentStreamUrl.contains("/stream?link=") || currentStreamUrl.contains("/play/") || currentStreamUrl.contains("/gst/")
+        PlayerStreamUrlPolicy.isTorrServerUrl(currentStreamUrl)
     val effectiveInfoHash = navigationArgs.infoHash
         ?: if (initialStreamUrl.startsWith("torrent://")) {
             initialStreamUrl.removePrefix("torrent://").substringBefore("/")
         } else if (isTorrServer) {
-            extractTorrServerHash(currentStreamUrl)
+            extractTorrServerHashFromUrl(currentStreamUrl)
         } else {
             null
         }
@@ -76,9 +76,15 @@ internal fun PlayerRuntimeController.startInitialPlaybackIfNeeded() {
                 streamUrl = currentStreamUrl
             )
             currentStreamUrl = finalUrl
+            val authHeaders = if (currentHeaders.keys.none { it.equals("Authorization", ignoreCase = true) }) {
+                currentHeaders + torrServerRemoteApi.resolveAuthHeaders(finalUrl)
+            } else {
+                currentHeaders
+            }
+            currentHeaders = authHeaders
             preparePlaybackBeforeStart(
                 url = finalUrl,
-                headers = currentHeaders,
+                headers = authHeaders,
                 loadSavedProgress = !navigationArgs.startFromBeginning
             )
         }
@@ -144,19 +150,4 @@ private fun String.safeStartupHost(): String {
     return runCatching {
         android.net.Uri.parse(this).host ?: substringBefore("://").takeIf { it.isNotBlank() } ?: "unknown"
     }.getOrDefault("unknown")
-}
-
-private fun extractTorrServerHash(url: String): String? {
-    if (url.isBlank()) return null
-    val playMatch = Regex("""/(?:play|gst)/([a-fA-F0-9]{40}|[a-zA-Z2-7]{32})""").find(url)
-    if (playMatch != null) return playMatch.groupValues[1]
-
-    val btihMatch = Regex("""urn:btih:([a-fA-F0-9]{40}|[a-zA-Z2-7]{32})""", RegexOption.IGNORE_CASE).find(url)
-    if (btihMatch != null) return btihMatch.groupValues[1]
-
-    val linkParam = runCatching { android.net.Uri.parse(url).getQueryParameter("link") }.getOrNull()
-    if (!linkParam.isNullOrBlank() && (linkParam.length == 40 || linkParam.length == 32) && linkParam.all { it.isLetterOrDigit() }) {
-        return linkParam
-    }
-    return null
 }

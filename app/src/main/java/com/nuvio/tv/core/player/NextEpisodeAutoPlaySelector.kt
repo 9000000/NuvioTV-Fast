@@ -99,7 +99,8 @@ internal fun evaluateNextEpisodeSelection(
     referenceFingerprint: StreamSpecFingerprint = NextEpisodeSourceMatcher.referenceFingerprint(reference),
     includeCrossAddonWhenTargetSelected: Boolean = true,
     settledAddonNames: Set<String> = emptySet(),
-    waitElapsedForFallback: Boolean = false
+    waitElapsedForFallback: Boolean = false,
+    allowUncachedTorrents: Boolean = false
 ): NextEpisodeSelectionDecision {
     val regex = if (mode == StreamAutoPlayMode.REGEX_MATCH) regexPattern else ""
     val hasReferenceAddon = reference.addonName.isNotBlank() || !reference.serverConnectionId.isNullOrBlank()
@@ -117,9 +118,11 @@ internal fun evaluateNextEpisodeSelection(
             streams = targetGroup.streams,
             reference = reference,
             regexPattern = regex,
-            referenceFingerprint = referenceFingerprint
+            referenceFingerprint = referenceFingerprint,
+            allowUncachedTorrents = allowUncachedTorrents
         )
-        val targetHasPendingDebrid = targetGroup.streams.any { it.isPendingDebridCheck() }
+        val targetHasPendingDebrid = !allowUncachedTorrents &&
+            targetGroup.streams.any { it.isPendingDebridCheck() }
 
         if (targetHasPendingDebrid && !searchCompleted && !waitElapsedForTargetAddon) {
             return NextEpisodeSelectionDecision.Waiting
@@ -140,7 +143,8 @@ internal fun evaluateNextEpisodeSelection(
                 selectedAddons = selectedAddons,
                 selectedPlugins = selectedPlugins,
                 allowCrossAddonFallback = true,
-                referenceFingerprint = referenceFingerprint
+                referenceFingerprint = referenceFingerprint,
+                allowUncachedTorrents = allowUncachedTorrents
             )
             return NextEpisodeSelectionDecision.Selected(targetPlayable + crossAddon)
         }
@@ -163,7 +167,8 @@ internal fun evaluateNextEpisodeSelection(
             selectedAddons = selectedAddons,
             selectedPlugins = selectedPlugins,
             allowCrossAddonFallback = true,
-            referenceFingerprint = referenceFingerprint
+            referenceFingerprint = referenceFingerprint,
+            allowUncachedTorrents = allowUncachedTorrents
         )
         return if (crossAddon.isNotEmpty()) {
             NextEpisodeSelectionDecision.Selected(crossAddon)
@@ -202,7 +207,8 @@ internal fun evaluateNextEpisodeSelection(
         selectedAddons = selectedAddons,
         selectedPlugins = selectedPlugins,
         allowCrossAddonFallback = if (hasReferenceAddon) allowCrossAddonFallback else true,
-        referenceFingerprint = referenceFingerprint
+        referenceFingerprint = referenceFingerprint,
+        allowUncachedTorrents = allowUncachedTorrents
     )
     return if (crossAddon.isNotEmpty()) {
         NextEpisodeSelectionDecision.Selected(crossAddon)

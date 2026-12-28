@@ -436,3 +436,40 @@
 - **Status**: Fixed
 
 ---
+
+
+## [2026-12-28 18:33] - Missing `providerName` parameter in `StreamDebridCacheStatus` test fixture
+
+- **Type**: Syntax
+- **Severity**: Low
+- **File**: `app/src/test/java/com/nuvio/tv/core/player/NextEpisodeSourceMatcherTest.kt:450`
+- **Agent**: Antigravity
+- **Root Cause**: Constructed `StreamDebridCacheStatus` without the required `providerName` parameter in the newly added `allowUncachedTorrents` unit test.
+- **Error Message**:
+  ```
+  e: NextEpisodeSourceMatcherTest.kt:450:17 No value passed for parameter 'providerName'.
+  ```
+- **Fix Applied**: Added `providerName = "Real-Debrid"` to the `StreamDebridCacheStatus` constructor call.
+- **Prevention**: Verify required data class parameters on `StreamDebridCacheStatus` before constructing test fixtures.
+- **Status**: Fixed
+
+---
+
+
+## [2026-12-28 18:38] - `PlayerStreamUrlPolicy.isTorrServerUrl` rejected reverse-proxy subpath `/torrserver/stream/...`
+
+- **Type**: Logic
+- **Severity**: Medium
+- **File**: `app/src/main/java/com/nuvio/tv/ui/screens/player/PlayerStreamUrlPolicy.kt:67`
+- **Agent**: Antigravity
+- **Root Cause**: `PlayerStreamUrlPolicy.isTorrServerUrl` only checked `path == "/stream" || path.startsWith("/stream/")` and `path.startsWith("/play/")`, missing TorrServer instances served under a reverse-proxy subpath such as `/torrserver/stream/Show.S01E01.mkv?link=...&play`.
+- **Error Message**:
+  ```
+  TorrServerNextEpisodeAndSubtitleTest > extracts hash fileIdx and server base preserving reverse proxy subpath from TorrServer URL formats FAILED
+      java.lang.AssertionError at TorrServerNextEpisodeAndSubtitleTest.kt:77
+  ```
+- **Fix Applied**: Updated `PlayerStreamUrlPolicy.isTorrServerUrl` to also match subpath-prefixed `/stream`, `/stream/`, `/play/`, and `/gst/` segments when paired with TorrServer query/port markers.
+- **Prevention**: Always verify subpath-prefixed reverse-proxy URLs against both URL classification (`PlayerStreamUrlPolicy`) and base-URL extraction helpers.
+- **Status**: Fixed
+
+---

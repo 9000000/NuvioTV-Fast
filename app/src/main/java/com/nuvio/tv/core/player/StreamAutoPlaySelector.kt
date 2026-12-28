@@ -51,13 +51,17 @@ object StreamAutoPlaySelector {
     fun isFromAddon(group: AddonStreams, name: String): Boolean =
         group.addonName == name || group.streams.any { it.addonName == name }
 
-    internal fun isPlayable(stream: Stream): Boolean {
+    internal fun isPlayable(
+        stream: Stream,
+        allowUncachedTorrents: Boolean = false
+    ): Boolean {
         // External URL streams (e.g. error pages, web links) are not playable,
         // except nuvio:// links, which open a page inside Nuvio.
         if (stream.isExternal()) return stream.externalUrl?.startsWith("nuvio://", ignoreCase = true) == true
         if (stream.serverTarget != null) return true
         // Streams with a direct URL are always playable regardless of debrid cache status.
         if (stream.getStreamUrl() != null) return true
+        if (allowUncachedTorrents && stream.isTorrent()) return true
         when (stream.debridCacheStatus?.state) {
             StreamDebridCacheState.CHECKING,
             StreamDebridCacheState.NOT_CACHED,
@@ -108,7 +112,8 @@ object StreamAutoPlaySelector {
 
     internal fun filterRegexMatchingStreams(
         streams: List<Stream>,
-        regexPattern: String
+        regexPattern: String,
+        allowUncachedTorrents: Boolean = false
     ): List<Stream> {
         val pattern = regexPattern.trim()
         val userRegex = runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }.getOrNull()
@@ -126,7 +131,7 @@ object StreamAutoPlaySelector {
         } else null
 
         return streams.filter { stream ->
-            if (!isPlayable(stream)) return@filter false
+            if (!isPlayable(stream, allowUncachedTorrents = allowUncachedTorrents)) return@filter false
 
             val searchableText = buildString {
                 append(stream.addonName).append(' ')
@@ -148,9 +153,13 @@ object StreamAutoPlaySelector {
      * still match after the next episode's own shared words are removed.
      * Only playable streams are considered, matching the autoplay selector.
      */
-    fun selectBingeGroupMatch(streams: List<Stream>, targetBingeGroup: String): Stream? {
+    fun selectBingeGroupMatch(
+        streams: List<Stream>,
+        targetBingeGroup: String,
+        allowUncachedTorrents: Boolean = false
+    ): Stream? {
         if (targetBingeGroup.isBlank()) return null
-        val playableStreams = streams.filter { !it.isExternal() && isPlayable(it) }
+        val playableStreams = streams.filter { !it.isExternal() && isPlayable(it, allowUncachedTorrents = allowUncachedTorrents) }
         if (playableStreams.isEmpty()) return null
 
         val exact = playableStreams.firstOrNull { it.behaviorHints?.bingeGroup == targetBingeGroup }

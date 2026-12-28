@@ -911,7 +911,17 @@ internal fun PlayerRuntimeController.switchToSourceStream(
 
     // [CUSTOM-HOOK: M04-TorrServer]
     if (isTorrServerStream(stream)) {
-        prepareTorrServerFilePicker(stream, currentSeason, currentEpisode)
+        val directTorrServerUrl = stream.getStreamUrl()?.takeIf { isTorrServerPlaybackUrl(it) }
+        if (directTorrServerUrl != null) {
+            switchToDirectTorrServerHttpStream(
+                stream = stream,
+                streamUrl = directTorrServerUrl,
+                isEpisodeSwitch = false,
+                isAutoPlay = false
+            )
+        } else {
+            prepareTorrServerFilePicker(stream, currentSeason, currentEpisode)
+        }
         return
     }
 
@@ -1345,6 +1355,16 @@ internal fun PlayerRuntimeController.loadStreamsForEpisode(
     val newScope = kotlinx.coroutines.CoroutineScope(scope.coroutineContext + kotlinx.coroutines.SupervisorJob())
     episodeStreamsScope = newScope
     episodeStreamsJob = newScope.launch {
+        // [CUSTOM-HOOK: M04-TorrServer] Option 2A: when selecting an episode from the Episodes panel
+        // while playing a TorrServer pack, jump straight to that file in the active pack first.
+        if (!manualSelection && isActiveTorrServerPlayback()) {
+            val handledInPack = tryPlayEpisodeInCurrentTorrServerPack(
+                targetVideo = video,
+                nextInfo = null,
+                userInitiated = true
+            )
+            if (handledInPack) return@launch
+        }
         val playerSettings = when {
             manualSelection -> null
             hasObservedPlayerSettings -> currentPlayerSettingsForReport
@@ -1647,8 +1667,19 @@ internal fun PlayerRuntimeController.switchToEpisodeStream(
 
     // [CUSTOM-HOOK: M04-TorrServer] Option 2A: auto-match & play TorrServer episode streams;
     // falls back to file picker only when no strict match exists in a multi-file pack.
-    if (isTorrServerStream(stream)) {
-        if (autoSelectTorrServerFile) {
+    if (isTorrServerStream(stream) || isTorrServerPlaybackUrl(stream.getStreamUrl().orEmpty())) {
+        val directTorrServerUrl = stream.getStreamUrl()?.takeIf { isTorrServerPlaybackUrl(it) }
+        if (directTorrServerUrl != null) {
+            switchToDirectTorrServerHttpStream(
+                stream = stream,
+                streamUrl = directTorrServerUrl,
+                targetEpisodeVideo = resolvedTargetVideo,
+                targetSeasonOverride = resolveSeason,
+                targetEpisodeOverride = resolveEpisode,
+                isEpisodeSwitch = true,
+                isAutoPlay = isAutoPlay
+            )
+        } else if (autoSelectTorrServerFile) {
             autoPlayTorrServerEpisode(stream, resolveSeason, resolveEpisode, resolvedTargetVideo, isAutoPlay = isAutoPlay)
         } else {
             prepareTorrServerFilePicker(stream, resolveSeason, resolveEpisode, resolvedTargetVideo)

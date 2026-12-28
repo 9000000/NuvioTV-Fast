@@ -431,6 +431,53 @@ class NextEpisodeSourceMatcherTest {
         assertEquals(listOf(rawMagnetPackNoFilename), ranked)
     }
 
+    @Test
+    fun `allowUncachedTorrents includes NOT_CACHED torrents for TorrServer playback`() {
+        val uncachedTorrent = Stream(
+            name = "Torrentio 1080p",
+            title = "Show.S01E02.1080p.mkv",
+            description = "Show.S01E02.1080p.mkv",
+            url = null,
+            ytId = null,
+            infoHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            fileIdx = 1,
+            externalUrl = null,
+            behaviorHints = null,
+            addonName = "Torrentio",
+            addonLogo = null,
+            debridCacheStatus = com.nuvio.tv.domain.model.StreamDebridCacheStatus(
+                state = com.nuvio.tv.domain.model.StreamDebridCacheState.NOT_CACHED,
+                providerId = "rd",
+                providerName = "Real-Debrid"
+            )
+        )
+        val reference = NextEpisodeSourceReference(
+            addonName = "Torrentio",
+            streamName = "Torrentio 1080p",
+            currentSeason = 1,
+            currentEpisode = 1,
+            nextSeason = 1,
+            nextEpisode = 2
+        )
+
+        assertEquals(
+            emptyList<Stream>(),
+            NextEpisodeSourceMatcher.rankSameAddonCandidates(
+                streams = listOf(uncachedTorrent),
+                reference = reference,
+                allowUncachedTorrents = false
+            )
+        )
+        assertEquals(
+            listOf(uncachedTorrent),
+            NextEpisodeSourceMatcher.rankSameAddonCandidates(
+                streams = listOf(uncachedTorrent),
+                reference = reference,
+                allowUncachedTorrents = true
+            )
+        )
+    }
+
     private fun stream(
         addonName: String,
         name: String? = null,

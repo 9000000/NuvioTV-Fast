@@ -5,6 +5,7 @@ import android.util.Log
 import com.nuvio.tv.R
 import com.nuvio.tv.core.torrent.TorrServerAddonConfig
 import com.nuvio.tv.core.torrent.TorrServerAddonConfigData
+import com.nuvio.tv.core.torrent.TorrServerPackSessionCache
 import com.nuvio.tv.core.torrent.TorrServerRemoteApi
 import com.nuvio.tv.core.torrent.TorrServerRemoteFile
 import com.nuvio.tv.core.torrent.TorrServerStreamProvider
@@ -65,6 +66,14 @@ internal class StreamTorrServerDelegate(
         ) ?: stream.getEffectiveInfoHash() ?: return@withContext null
 
         val files = pollTorrentFiles(hash, serverUrl)
+        if (files.isNotEmpty()) {
+            TorrServerPackSessionCache.put(
+                infoHash = hash,
+                serverUrl = serverUrl,
+                magnetLink = magnet,
+                files = files
+            )
+        }
         val fileId = TorrentEpisodeMatcher.selectBestMatchingFileId(
             files = files,
             requestedIdx = stream.getEffectiveFileIdx(),
@@ -82,16 +91,24 @@ internal class StreamTorrServerDelegate(
             gst = config.gst,
             hash = hash
         )
+        val authHeaders = torrServerRemoteApi.resolveAuthHeaders(streamUrl)
 
         val baseInfo = buildBasePlaybackInfo(stream)
+        val mergedHeaders = if (authHeaders.isEmpty()) {
+            baseInfo.headers
+        } else {
+            (baseInfo.headers.orEmpty() + authHeaders)
+        }
         baseInfo.copy(
             url = streamUrl,
+            headers = mergedHeaders,
             isTorrent = true,
+            isTorrServer = true,
             infoHash = hash,
             fileIdx = fileId,
-            filename = selectedFile?.path?.substringAfterLast('/') ?: baseInfo.filename,
+            filename = selectedFile?.path?.substringAfterLast('/')?.substringAfterLast('\\') ?: baseInfo.filename,
             videoSize = selectedFile?.length ?: baseInfo.videoSize,
-            addonName = TorrServerStreamProvider.PROVIDER_NAME
+            addonName = baseInfo.addonName?.takeIf { it.isNotBlank() } ?: TorrServerStreamProvider.PROVIDER_NAME
         )
     }
 
@@ -147,6 +164,14 @@ internal class StreamTorrServerDelegate(
                 }
 
                 val files = pollTorrentFiles(hash, serverUrl)
+                if (files.isNotEmpty()) {
+                    TorrServerPackSessionCache.put(
+                        infoHash = hash,
+                        serverUrl = serverUrl,
+                        magnetLink = magnet,
+                        files = files
+                    )
+                }
                 updateUiState {
                     it.copy(
                         torrentFilePickerLoading = false,
@@ -182,9 +207,17 @@ internal class StreamTorrServerDelegate(
         val config = torrServerAddonConfig.config.first()
         val serverUrl = config.effectiveServerUrl
 
-        val magnet = pendingStream.torrentMagnetUri()
-            ?: pendingStream.url?.takeIf { it.startsWith("magnet:", ignoreCase = true) }
+        val magnet = resolveMagnet(pendingStream)
             ?: "magnet:?xt=urn:btih:$hash"
+        val pickerFiles = state.torrentFilePickerFiles
+        if (pickerFiles.isNotEmpty()) {
+            TorrServerPackSessionCache.put(
+                infoHash = hash,
+                serverUrl = serverUrl,
+                magnetLink = magnet,
+                files = pickerFiles
+            )
+        }
 
         val streamUrl = torrServerRemoteApi.buildStreamUrl(
             serverUrl = serverUrl,
@@ -195,20 +228,28 @@ internal class StreamTorrServerDelegate(
             gst = config.gst,
             hash = hash
         )
-        val selectedFile = state.torrentFilePickerFiles.firstOrNull { it.id == fileId }
+        val authHeaders = torrServerRemoteApi.resolveAuthHeaders(streamUrl)
+        val selectedFile = pickerFiles.firstOrNull { it.id == fileId }
 
         dismissTorrentFilePicker()
         preparePlaybackForStream(progressPercent)
 
         val baseInfo = buildBasePlaybackInfo(pendingStream)
+        val mergedHeaders = if (authHeaders.isEmpty()) {
+            baseInfo.headers
+        } else {
+            (baseInfo.headers.orEmpty() + authHeaders)
+        }
         return baseInfo.copy(
             url = streamUrl,
+            headers = mergedHeaders,
             isTorrent = true,
+            isTorrServer = true,
             infoHash = hash,
             fileIdx = fileId,
-            filename = selectedFile?.path?.substringAfterLast('/') ?: baseInfo.filename,
+            filename = selectedFile?.path?.substringAfterLast('/')?.substringAfterLast('\\') ?: baseInfo.filename,
             videoSize = selectedFile?.length ?: baseInfo.videoSize,
-            addonName = TorrServerStreamProvider.PROVIDER_NAME
+            addonName = baseInfo.addonName?.takeIf { it.isNotBlank() } ?: TorrServerStreamProvider.PROVIDER_NAME
         )
     }
 

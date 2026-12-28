@@ -152,7 +152,7 @@ internal fun PlayerRuntimeController.warmPrepareNextEpisodeStreamIfEligible() {
 
     val capturedAddonName = currentPlayingStream?.addonName ?: currentAddonName
     val capturedBingeGroup = currentStreamBingeGroup
-    val rawReference = buildCurrentNextEpisodeSourceReference(
+    val reference = buildCurrentNextEpisodeSourceReference(
         playing = currentPlayingStream,
         addonName = currentAddonName,
         streamName = _uiState.value.currentStreamName,
@@ -170,18 +170,6 @@ internal fun PlayerRuntimeController.warmPrepareNextEpisodeStreamIfEligible() {
             playbackMatchText(playerMediaInfo(), emptyList())
         }.getOrNull()?.takeIf { it.isNotBlank() }
     ) ?: return
-    val hasTorrServerAddonProvider =
-        torrServerConfigData.enabled && torrServerConfigData.addonUrl.isNotBlank()
-    val reference = if (
-        rawReference.addonName.equals(
-            com.nuvio.tv.core.torrent.TorrServerStreamProvider.PROVIDER_NAME,
-            ignoreCase = true
-        ) && !hasTorrServerAddonProvider
-    ) {
-        rawReference.copy(addonName = "")
-    } else {
-        rawReference
-    }
 
     nextEpisodeWarmPrepareJob = scope.launch {
         try {
@@ -225,7 +213,8 @@ internal fun PlayerRuntimeController.warmPrepareNextEpisodeStreamIfEligible() {
                     selectedPlugins = effectiveSelectedPlugins,
                     allowCrossAddonFallback = playerSettings.streamAutoPlayNextEpisodeFallbackEnabled,
                     referenceFingerprint = fp,
-                    includeCrossAddonWhenTargetSelected = false
+                    includeCrossAddonWhenTargetSelected = false,
+                    allowUncachedTorrents = torrServerConfigData.enabled
                 )
                 fp to evaluated
             }
@@ -492,22 +481,30 @@ internal fun PlayerRuntimeController.fastPlayNextEpisode(userInitiated: Boolean 
                 val fallbackWaitElapsedSnapshot = fallbackWaitElapsed
                 val overallWaitElapsedSnapshot = overallWaitElapsed
                 val evalStart = System.nanoTime()
+                val allowUncachedTorrents = torrServerConfigData.enabled
                 val decision = withContext(Dispatchers.Default) {
                     val groups = data.orEmpty().fastWithoutAddonsWhenContinuingPlugin(currentStreamBingeGroup)
                     if (bingeGroupOnlyManualMode) {
-                        val targetGroup = groups.firstOrNull { group ->
-                            NextEpisodeSourceMatcher.matchesReferenceAddon(group, sourceReference)
+                        val hasRefAddon = sourceReference.addonName.isNotBlank() ||
+                            !sourceReference.serverConnectionId.isNullOrBlank()
+                        val targetGroup = if (hasRefAddon) {
+                            groups.firstOrNull { group ->
+                                NextEpisodeSourceMatcher.matchesReferenceAddon(group, sourceReference)
+                            }
+                        } else {
+                            null
                         }
                         val targetStreams = targetGroup?.streams.orEmpty()
                         val targetBingeGroup = currentStreamBingeGroup?.trim().orEmpty()
-                        val candidate = targetGroup?.let { group ->
-                            val safeStreams = group.streams.filter { stream ->
+                        val candidate = if (targetGroup != null) {
+                            val safeStreams = targetGroup.streams.filter { stream ->
                                 NextEpisodeSourceMatcher.isSafePackEpisodeCandidate(stream, refFp)
                             }
                             val bingeMatch = if (targetBingeGroup.isNotEmpty()) {
                                 StreamAutoPlaySelector.selectBingeGroupMatch(
                                     streams = safeStreams,
-                                    targetBingeGroup = targetBingeGroup
+                                    targetBingeGroup = targetBingeGroup,
+                                    allowUncachedTorrents = allowUncachedTorrents
                                 )
                             } else {
                                 null
@@ -515,12 +512,36 @@ internal fun PlayerRuntimeController.fastPlayNextEpisode(userInitiated: Boolean 
                             bingeMatch ?: NextEpisodeSourceMatcher.rankSameAddonCandidates(
                                 streams = safeStreams,
                                 reference = sourceReference,
-                                referenceFingerprint = refFp
+                                referenceFingerprint = refFp,
+                                allowUncachedTorrents = allowUncachedTorrents
                             ).firstOrNull()
+                        } else if (!hasRefAddon && groups.isNotEmpty()) {
+                            val allSafeStreams = groups.flatMap { it.streams }.filter { stream ->
+                                NextEpisodeSourceMatcher.isSafePackEpisodeCandidate(stream, refFp)
+                            }
+                            val bingeMatch = if (targetBingeGroup.isNotEmpty()) {
+                                StreamAutoPlaySelector.selectBingeGroupMatch(
+                                    streams = allSafeStreams,
+                                    targetBingeGroup = targetBingeGroup,
+                                    allowUncachedTorrents = allowUncachedTorrents
+                                )
+                            } else {
+                                null
+                            }
+                            bingeMatch ?: refFp.p2pInfoHash?.let { targetHash ->
+                                allSafeStreams.firstOrNull { stream ->
+                                    !stream.isExternal() &&
+                                        StreamAutoPlaySelector.isPlayable(stream, allowUncachedTorrents = allowUncachedTorrents) &&
+                                        stream.getEffectiveInfoHash()?.equals(targetHash, ignoreCase = true) == true
+                                }
+                            }
+                        } else {
+                            null
                         }
                         if (candidate != null) return@withContext NextEpisodeSelectionDecision.Selected(listOf(candidate))
                         if (targetGroup != null) {
-                            return@withContext if (targetStreams.any { it.isPendingDebridCheck() } &&
+                            return@withContext if (!allowUncachedTorrents &&
+                                targetStreams.any { it.isPendingDebridCheck() } &&
                                 !searchCompletedSnapshot && !timeoutElapsedSnapshot
                             ) {
                                 NextEpisodeSelectionDecision.Waiting
@@ -528,7 +549,7 @@ internal fun PlayerRuntimeController.fastPlayNextEpisode(userInitiated: Boolean 
                                 NextEpisodeSelectionDecision.ManualSelectionRequired
                             }
                         }
-                        val settled = isTargetAddonSettled(data, settledSnapshot)
+                        val settled = hasRefAddon && isTargetAddonSettled(data, settledSnapshot)
                         return@withContext if (settled || searchCompletedSnapshot || timeoutElapsedSnapshot) {
                             NextEpisodeSelectionDecision.ManualSelectionRequired
                         } else {
@@ -551,7 +572,8 @@ internal fun PlayerRuntimeController.fastPlayNextEpisode(userInitiated: Boolean 
                         referenceFingerprint = refFp,
                         includeCrossAddonWhenTargetSelected = false,
                         settledAddonNames = settledSnapshot,
-                        waitElapsedForFallback = fallbackWaitElapsedSnapshot
+                        waitElapsedForFallback = fallbackWaitElapsedSnapshot,
+                        allowUncachedTorrents = allowUncachedTorrents
                     )
                 }
                 matchTotalNanos += (System.nanoTime() - evalStart)
@@ -774,7 +796,9 @@ internal fun PlayerRuntimeController.fastPlayNextEpisode(userInitiated: Boolean 
                         NextEpisodeSelectionDecision.ManualSelectionRequired ->
                             recordManualSelectionRequired()
                         else -> {
-                            if (useMatcher && allowCrossAddonFallback && !searchCompleted) {
+                            val hasRefAddon = reference != null &&
+                                (reference.addonName.isNotBlank() || !reference.serverConnectionId.isNullOrBlank())
+                            if (useMatcher && (allowCrossAddonFallback || !hasRefAddon) && !searchCompleted) {
                                 val graceMs = minOf(CROSS_ADDON_FALLBACK_GRACE_MS, remainingSearchTimeMs())
                                 if (graceMs > 0L) {
                                     withTimeoutOrNull(graceMs) { searchSettled.await() }
@@ -960,6 +984,11 @@ internal fun PlayerRuntimeController.fastPlayNextEpisode(userInitiated: Boolean 
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Log.e(
+                PlayerRuntimeController.TAG,
+                "fastPlayNextEpisode failed for S${nextVideo.season}E${nextVideo.episode}",
+                e
+            )
             _uiState.update {
                 it.copy(
                     postPlayMode = null,
@@ -979,6 +1008,7 @@ private suspend fun PlayerRuntimeController.resolveSingleNextEpisodeCandidate(
     return when {
         candidate.isUsenet() -> candidate
         isTorrServerStream(candidate) && candidate.getStreamUrl().isNullOrBlank() -> candidate
+        isTorrServerPlaybackUrl(candidate.getStreamUrl().orEmpty()) -> candidate
         candidate.serverTarget != null && candidate.getStreamUrl().isNullOrBlank() ->
             prepareServerStream(candidate)
         candidate.youTubeIdToResolve() != null ->

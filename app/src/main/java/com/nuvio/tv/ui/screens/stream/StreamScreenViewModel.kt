@@ -2176,8 +2176,9 @@ class StreamScreenViewModel @Inject constructor(
 
         var playUrl = url
         // [CUSTOM-HOOK: M04-TorrServer] Skip native P2P engine startup for TorrServer HTTP URLs
-        val isTorrServer = playbackInfo.addonName == com.nuvio.tv.core.torrent.TorrServerStreamProvider.PROVIDER_NAME ||
-            url.contains("/stream?link=") || url.contains("/play/") || url.contains("/gst/")
+        val isTorrServer = playbackInfo.isTorrServer ||
+            playbackInfo.addonName == com.nuvio.tv.core.torrent.TorrServerStreamProvider.PROVIDER_NAME ||
+            com.nuvio.tv.ui.screens.player.PlayerStreamUrlPolicy.isTorrServerUrl(url)
         if (!isTorrServer && (playbackInfo.isTorrent || url.startsWith("torrent:"))) {
             val torrentSettingsData = torrentSettings.settings.first()
             val statsHidden = torrentSettingsData.hideTorrentStats
@@ -2621,6 +2622,8 @@ data class StreamPlaybackInfo(
     /** ClearKey DRM pairs: only the internal player can be handed them. */
     val clearKeys: String? = null,
     val isServerStream: Boolean = false,
+    // [CUSTOM-HOOK: M04-TorrServer] Preserves original source addonName while bypassing native P2P consent.
+    val isTorrServer: Boolean = false,
     /** The link was taken from the reuse-last-link cache, not picked fresh from add-ons. */
     val fromLinkCache: Boolean = false,
     val streamType: String? = null
