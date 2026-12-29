@@ -473,3 +473,38 @@
 - **Status**: Fixed
 
 ---
+
+## [2026-12-28 22:49] - Trùng import CrystalSplashStyle trong MainActivity.kt
+
+- **Type**: Syntax
+- **Severity**: Low
+- **File**: `app/src/main/java/com/nuvio/tv/MainActivity.kt:126`
+- **Agent**: Antigravity
+- **Root Cause**: Lệnh `edit_file` dùng target `import com.nuvio.tv.ui.components.LaunchAnimation` bị khớp thêm tiền tố của dòng `LaunchAnimationState`, chèn trùng 2 dòng `import com.nuvio.tv.ui.components.CrystalSplashStyle`.
+- **Error Message**:
+  ```
+  e: file:///F:/MyGithub/NuvioTV-Fast/app/src/main/java/com/nuvio/tv/MainActivity.kt:126:35 Conflicting import: imported name 'CrystalSplashStyle' is ambiguous.
+  ```
+- **Fix Applied**: Xóa dòng import trùng lặp trong `MainActivity.kt`.
+- **Prevention**: Luôn bao gồm toàn bộ dòng hoặc dòng liền kề làm target duy nhất khi dùng `edit_file` để tránh substring match vào dòng có tiền tố giống nhau.
+- **Status**: Fixed
+
+---
+
+## [2026-12-29 14:55] - `C:` drive exhaustion (0 GB free) caused silent truncated `aerender` tail frames & Kotlin daemon failure
+
+- **Type**: Process
+- **Severity**: High
+- **File**: `app/src/main/res/raw/splash_gold_eclipse.webp`, `design/after_effects/Nuvio_Gold_Eclipse_FX.aep`
+- **Agent**: Antigravity
+- **Root Cause**: Accumulating ~1.15 GB of obsolete intermediate Blender PNG frame folders in the conversation scratch directory filled drive `C:` to 0 GB free. As a result, `aerender.exe` silently stopped writing `gold_eclipse_3s.mp4` after frame 137 (exit code `0`) and padded frames 138–179 with pure black, while Gradle's Kotlin incremental daemon failed on `%TEMP%` backups (`NoSuchFileException`) and OOM'd on fallback compilation alongside `aerender`.
+- **Error Message**:
+  ```
+  WARNING:After Effects warning: logged one error - "error: render can't continue - out of disk space (26 :: 165)"
+  Caused by: java.nio.file.NoSuchFileException: C:\Users\NongTuan\AppData\Local\Temp\kotlin-backups2323224435710337829\980.backup
+  ```
+- **Fix Applied**: Deleted the 12 obsolete `frames_gold*` / `frames_prism*` intermediate PNG directories in scratch (freeing 1.15 GB on `C:`), re-rendered `Nuvio_Gold_Eclipse_FX` (frames 0–179) to drive `F:`, verified brightness across all 90 extracted frames (`first=10.53`, `mid=21.19`, `last=21.10`) and binary WebP `ANMF` chunks (`anmf=90`, `total_ms=2970`, `loop=1`), cleaned `_render_tmp`, and restarted Gradle cleanly.
+- **Prevention**: Delete intermediate multi-hundred-MB PNG frame dumps immediately after encoding WebP assets, check free disk space before launching `aerender`/Gradle, and always verify frame brightness & binary `ANMF` chunk durations on exported Animated WebPs.
+- **Status**: Fixed
+
+---

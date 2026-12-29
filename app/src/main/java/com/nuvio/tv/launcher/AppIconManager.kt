@@ -4,11 +4,17 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import com.nuvio.tv.core.donate.DonateEntitlementRepository
 import com.nuvio.tv.domain.model.AppIconOption
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -20,15 +26,20 @@ data class AppIconSettingsState(
 
 @Singleton
 class AppIconManager @Inject constructor(
-    @param:ApplicationContext private val context: Context
+    @param:ApplicationContext private val context: Context,
+    private val donateEntitlementRepository: DonateEntitlementRepository
 ) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val launcherClasses = mapOf(
         AppIconOption.ORIGINAL to "com.nuvio.tv.launcher.AppIconDefault",
         AppIconOption.ARCTIC_BLUE to "com.nuvio.tv.launcher.AppIconArcticBlue",
         AppIconOption.EMERALD to "com.nuvio.tv.launcher.AppIconEmerald",
         AppIconOption.ROSE_GOLD to "com.nuvio.tv.launcher.AppIconRoseGold",
         AppIconOption.COPPER to "com.nuvio.tv.launcher.AppIconCopper",
-        AppIconOption.GRAPHITE to "com.nuvio.tv.launcher.AppIconGraphite"
+        AppIconOption.GRAPHITE to "com.nuvio.tv.launcher.AppIconGraphite",
+        AppIconOption.CRYSTAL to "com.nuvio.tv.launcher.AppIconCrystal",
+        AppIconOption.CRYSTAL_GOLD to "com.nuvio.tv.launcher.AppIconCrystalGold",
+        AppIconOption.GOLD_ECLIPSE to "com.nuvio.tv.launcher.AppIconGoldEclipse"
     )
 
     private val _state = MutableStateFlow(AppIconSettingsState())
@@ -37,11 +48,26 @@ class AppIconManager @Inject constructor(
     init {
         restoreDefaultIfNeeded()
         _state.value = AppIconSettingsState(selected = currentOption())
+        // [CUSTOM-HOOK: DONATE-UNLOCK] Revert locked icon automatically if server signs REVOKED
+        scope.launch {
+            donateEntitlementRepository.state.collectLatest { donateState ->
+                if (donateState.revokedByServer &&
+                    !donateState.isUnlocked &&
+                    _state.value.selected.requiresDonateUnlock
+                ) {
+                    if (activate(AppIconOption.ORIGINAL)) {
+                        _state.value = AppIconSettingsState(selected = AppIconOption.ORIGINAL)
+                    }
+                }
+            }
+        }
     }
 
     fun select(option: AppIconOption): Boolean {
         val current = _state.value
         if (current.pending != null || current.selected == option) return false
+        // [CUSTOM-HOOK: DONATE-UNLOCK] Enforce donate entitlement server-verified license
+        if (!donateEntitlementRepository.isOptionUnlocked(option)) return false
 
         _state.value = current.copy(pending = option, changeFailed = false)
         val changed = activate(option)

@@ -75,11 +75,32 @@ android {
         def updaterRepo = resolveProp([[forkDevProps, "GITHUB_REPO"], [forkLocalProps, "GITHUB_REPO"]], forkDefaults.getProperty("FORK_GITHUB_REPO", "NuvioTV-Fast"))
         buildConfigField("String", "GITHUB_OWNER", quoteConfig(updaterOwner))
         buildConfigField("String", "GITHUB_REPO", quoteConfig(updaterRepo))
+
+        // [CUSTOM-HOOK: DONATE-UNLOCK] Self-hosted Rust bot-active endpoints & Ed25519 public key
+        def donateApiBaseUrl = resolveProp([
+            [forkDevProps, "DONATE_API_BASE_URL"],
+            [forkLocalProps, "DONATE_API_BASE_URL"]
+        ], forkDefaults.getProperty("DONATE_API_BASE_URL", ""))
+        def donatePublicKeyB64 = resolveProp([
+            [forkDevProps, "DONATE_LICENSE_PUBLIC_KEY_B64"],
+            [forkLocalProps, "DONATE_LICENSE_PUBLIC_KEY_B64"]
+        ], forkDefaults.getProperty("DONATE_LICENSE_PUBLIC_KEY_B64", ""))
+        def donateBotUsername = resolveProp([
+            [forkDevProps, "DONATE_TELEGRAM_BOT_USERNAME"],
+            [forkLocalProps, "DONATE_TELEGRAM_BOT_USERNAME"]
+        ], forkDefaults.getProperty("DONATE_TELEGRAM_BOT_USERNAME", ""))
+        buildConfigField("String", "DONATE_API_BASE_URL", quoteConfig(donateApiBaseUrl))
+        buildConfigField("String", "DONATE_LICENSE_PUBLIC_KEY_B64", quoteConfig(donatePublicKeyB64))
+        buildConfigField("String", "DONATE_TELEGRAM_BOT_USERNAME", quoteConfig(donateBotUsername))
     }
 
     productFlavors {
+        full {
+            buildConfigField("boolean", "FEATURE_DONATE_UNLOCK_ENABLED", "true")
+        }
         playstore {
             buildConfigField("boolean", "FEATURE_IN_APP_TRAILERS_ENABLED", "true")
+            buildConfigField("boolean", "FEATURE_DONATE_UNLOCK_ENABLED", "false")
         }
     }
 
@@ -204,4 +225,6 @@ dependencies {
     implementation(libs.androidx.leanback)
     implementation(libs.okhttp.dnsoverhttps)
     implementation(libs.coil.core)
+    // Pure-Java RFC 8032 Ed25519 signature verifier compatible with Android API 24-36
+    implementation("net.i2p.crypto:eddsa:0.3.0")
 }

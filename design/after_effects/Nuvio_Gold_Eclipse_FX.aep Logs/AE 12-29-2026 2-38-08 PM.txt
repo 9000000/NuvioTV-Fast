@@ -1,0 +1,12 @@
+Adobe After Effects v27.0.1 Windows 64 render log for project “Nuvio_Gold_Eclipse_FX.aep”
+
+Rendering started on 12/29/2026 at 2:38:08 PM
+
+  12/29/2026 2:38:08 PM: Starting composition “Nuvio_Gold_Eclipse_FX”.
+
+  Render Settings: Best Settings  Quality: Best  Resolution: Full  Size: 1920 x 1080  Proxy Use: Use No Proxies  Effects: Current Settings  Disk Cache: Read Only  Color Depth: Current Settings  Frame Blending: On for Checked Layers  Field Render: Off  Pulldown: Off  Motion Blur: On for Checked Layers     Solos: Current Settings     Time Span: Custom  Start: 0:00:00:29  End: 0:00:00:29  Duration: 0:00:00:01  Frame Rate: 60,00 (comp)  Guide Layers: All Off  Skip Existing Files: Off    Output Module: H.264 - Match Render Settings - 15 Mbps  Output To: C:\Users\NongTuan\.gemini\antigravity\brain\62399afb-ba22-464e-a1b9-d1ce71a91df1\scratch\ae_gold\g_048.mp4  Format: H.264  Output Info: VBR, Target 15 Mbps  Include: Project Link  Output Audio: On (if comp has audio)  Channels: RGB  Depth: Millions of Colors  Color: Premultiplied  Resize: -  Crop: -  Final Size: 1920 x 1080  Profile: -  Embed Profile:      Post-Render Action: None             0:00:00:29 (1): 0 Seconds  12/29/2026 2:38:09 PM: Finished composition “Nuvio_Gold_Eclipse_FX”.
+
+
+  Total Time Elapsed: 1 Seconds
+Log closed on 12/29/2026 at 2:38:09 PM
+

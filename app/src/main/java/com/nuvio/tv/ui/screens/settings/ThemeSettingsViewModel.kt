@@ -2,6 +2,7 @@ package com.nuvio.tv.ui.screens.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nuvio.tv.core.donate.DonateEntitlementRepository
 import com.nuvio.tv.data.local.ThemeDataStore
 import com.nuvio.tv.data.repository.MemberAccessRepository
 import com.nuvio.tv.domain.model.AppFont
@@ -53,12 +54,15 @@ sealed class ThemeSettingsEvent {
 class ThemeSettingsViewModel @Inject constructor(
     private val themeDataStore: ThemeDataStore,
     private val memberAccessRepository: MemberAccessRepository,
-    private val appIconManager: AppIconManager
+    private val appIconManager: AppIconManager,
+    private val donateEntitlementRepository: DonateEntitlementRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ThemeSettingsUiState())
     val uiState: StateFlow<ThemeSettingsUiState> = _uiState.asStateFlow()
     val appIconState = appIconManager.state
+    // [CUSTOM-HOOK: DONATE-UNLOCK]
+    val donateState = donateEntitlementRepository.state
 
     private var restoreStyleFocus = false
 
@@ -152,6 +156,16 @@ class ThemeSettingsViewModel @Inject constructor(
     }
 
     fun selectAppIcon(option: AppIconOption): Boolean = appIconManager.select(option)
+
+    fun refreshDonateLicense() {
+        viewModelScope.launch {
+            donateEntitlementRepository.refreshNow()
+        }
+    }
+
+    fun setDebugDonateUnlock(unlocked: Boolean?) {
+        donateEntitlementRepository.setDebugSimulatedUnlock(unlocked)
+    }
 
     private fun selectTheme(theme: AppTheme) {
         if (currentTheme() == theme) return

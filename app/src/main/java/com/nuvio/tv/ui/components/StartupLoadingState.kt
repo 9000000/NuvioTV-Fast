@@ -10,4 +10,4 @@ class StartupLoadingState {
 }
 
 val LocalStartupLoadingState = compositionLocalOf<StartupLoadingState?> { null }
-val LocalStartupSplashEnabled = compositionLocalOf { false }
+val LocalStartupSplashEnabled = compositionLocalOf { true }

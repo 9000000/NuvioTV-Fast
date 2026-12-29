@@ -1,6 +1,7 @@
 <resources>
 
     <attr name="launchAnimation" format="reference" />
+    <attr name="launchSplashStyle" format="integer" />
 
     <style name="Theme.MyApplication" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:windowBackground">@color/splash_background</item>
@@ -12,6 +13,7 @@
         <item name="windowSplashScreenBackground">@color/splash_background</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
         <item name="launchAnimation">@raw/splash</item>
+        <item name="launchSplashStyle">0</item>
         <item name="postSplashScreenTheme">@style/Theme.MyApplication</item>
     </style>
 
@@ -38,5 +40,23 @@
     <style name="Theme.MyApplication.Launcher.Graphite">
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_graphite</item>
         <item name="launchAnimation">@raw/splash_graphite</item>
+    </style>
+
+    <style name="Theme.MyApplication.Launcher.Crystal">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_crystal</item>
+        <item name="launchAnimation">@raw/splash_crystal</item>
+        <item name="launchSplashStyle">1</item>
+    </style>
+
+    <style name="Theme.MyApplication.Launcher.CrystalGold">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_crystal_gold</item>
+        <item name="launchAnimation">@raw/splash_crystal_gold</item>
+        <item name="launchSplashStyle">2</item>
+    </style>
+
+    <style name="Theme.MyApplication.Launcher.GoldEclipse">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_gold_eclipse</item>
+        <item name="launchAnimation">@raw/splash_crystal_gold</item>
+        <item name="launchSplashStyle">3</item>
     </style>
 </resources>

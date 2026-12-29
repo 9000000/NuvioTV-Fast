@@ -13,3 +13,9 @@ class AppIconRoseGold : MainActivity()
 class AppIconCopper : MainActivity()
 
 class AppIconGraphite : MainActivity()
+
+class AppIconCrystal : MainActivity()
+
+class AppIconCrystalGold : MainActivity()
+
+class AppIconGoldEclipse : MainActivity()

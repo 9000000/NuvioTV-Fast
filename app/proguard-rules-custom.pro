@@ -14,3 +14,5 @@
 -keep class com.nuvio.tv.features.livetv.LiveTvStalkerSettings { *; }
 -keep class com.nuvio.tv.features.livetv.LiveTvXtreamSettings { *; }
 -keep class com.nuvio.tv.features.livetv.LiveTvSettings { *; }
+# Keep Ed25519 provider/curve tables for offline donate license verification
+-keep class net.i2p.crypto.eddsa.** { *; }

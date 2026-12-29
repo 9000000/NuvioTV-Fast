@@ -65,14 +65,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-private val IconSize = 288.dp
-private val OpeningSize = 220.dp
-private val WordmarkSize = 352.dp
-private val SpinnerOffset = 96.dp
+private val IconSize = 352.dp
+private val OpeningSize = 272.dp
+private val WordmarkSize = 436.dp
+private val SpinnerOffset = 124.dp
 private const val OPENING_HOLD_MS = 350L
 private const val WORDMARK_REVEAL = 0.42f
 
-internal class LaunchAnimationState(@param:RawRes val resource: Int, @param:DrawableRes val icon: Int) {
+internal class LaunchAnimationState(
+    @param:RawRes val resource: Int,
+    @param:DrawableRes val icon: Int,
+    val crystalSplashStyle: CrystalSplashStyle? = null
+) {
     val windowEntered = CompletableDeferred<Unit>()
     var playing by mutableStateOf(true)
 }
@@ -84,6 +88,11 @@ internal class LaunchAnimationState(@param:RawRes val resource: Int, @param:Draw
  */
 @Composable
 internal fun LaunchAnimation(state: LaunchAnimationState, fadingOut: Boolean, modifier: Modifier = Modifier) {
+    val crystalStyle = state.crystalSplashStyle
+    if (crystalStyle != null) {
+        Crystal3DSplashAnimation(state = state, style = crystalStyle, modifier = modifier)
+        return
+    }
     val appContext = LocalContext.current.applicationContext
     val surfaceSupported by produceState<Boolean?>(null) {
         value = withContext(Dispatchers.Default) { LaunchAnimationGpu.surfaceSupported(appContext) }

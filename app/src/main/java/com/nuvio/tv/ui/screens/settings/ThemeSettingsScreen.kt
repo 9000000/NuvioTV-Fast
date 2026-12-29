@@ -103,12 +103,14 @@ fun ThemeSettingsContent(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val appIconState by viewModel.appIconState.collectAsStateWithLifecycle()
+    val donateState by viewModel.donateState.collectAsStateWithLifecycle()
     var showFontDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showAppIconDialog by remember { mutableStateOf(false) }
     var showCustomThemeDialog by remember(uiState.customThemeGradientEnabled) { mutableStateOf(false) }
     var restoreCustomThemeFocus by remember { mutableStateOf(false) }
     var appIconConfirmation by remember { mutableStateOf<AppIconOption?>(null) }
+    var pendingDonateUnlockOption by remember { mutableStateOf<AppIconOption?>(null) }
     var pendingLanguageRestart by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
@@ -386,12 +388,18 @@ fun ThemeSettingsContent(
         )
     }
 
-    if (showAppIconDialog && appIconConfirmation == null) {
+    if (showAppIconDialog && appIconConfirmation == null && pendingDonateUnlockOption == null) {
         AppIconPickerDialog(
             state = appIconState,
+            isDonateUnlocked = donateState.isUnlocked,
+            donateFeatureEnabled = donateState.featureEnabled,
             onSelected = { option ->
                 viewModel.onEvent(ThemeSettingsEvent.DismissAppIconFailure)
-                if (option != appIconState.selected) {
+                // [CUSTOM-HOOK: DONATE-UNLOCK]
+                if (donateState.featureEnabled && option.requiresDonateUnlock && !donateState.isUnlocked) {
+                    pendingDonateUnlockOption = option
+                    viewModel.refreshDonateLicense()
+                } else if (option != appIconState.selected) {
                     appIconConfirmation = option
                 }
             },
@@ -399,6 +407,22 @@ fun ThemeSettingsContent(
                 viewModel.onEvent(ThemeSettingsEvent.DismissAppIconFailure)
                 showAppIconDialog = false
             }
+        )
+    }
+
+    pendingDonateUnlockOption?.let { lockedOption ->
+        DonateUnlockDialog(
+            targetOption = lockedOption,
+            donateState = donateState,
+            onCheckNow = { viewModel.refreshDonateLicense() },
+            onApplyUnlocked = {
+                pendingDonateUnlockOption = null
+                if (lockedOption != appIconState.selected) {
+                    appIconConfirmation = lockedOption
+                }
+            },
+            onDebugToggleUnlock = { simulated -> viewModel.setDebugDonateUnlock(simulated) },
+            onDismiss = { pendingDonateUnlockOption = null }
         )
     }
 

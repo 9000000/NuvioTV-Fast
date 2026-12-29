@@ -13,7 +13,12 @@ import com.google.zxing.qrcode.QRCodeWriter
 
 object QrCodeGenerator {
 
-    fun generate(content: String, size: Int = 512, margin: Int = 4): Bitmap {
+    fun generate(
+        content: String,
+        size: Int = 512,
+        margin: Int = 4,
+        foregroundColor: Int = Color.BLACK
+    ): Bitmap {
         val writer = QRCodeWriter()
         val bitMatrix = writer.encode(
             content,
@@ -35,7 +40,7 @@ object QrCodeGenerator {
         canvas.drawColor(Color.WHITE)
 
         val fgPaint = Paint().apply {
-            color = Color.BLACK
+            color = foregroundColor
             style = Paint.Style.FILL
         }
 

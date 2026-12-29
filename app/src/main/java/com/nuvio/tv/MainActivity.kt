@@ -123,6 +123,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.nuvio.tv.ui.screens.ambient.AmbientIdleController
 import com.nuvio.tv.ui.screens.ambient.AmbientModeHost
 import com.nuvio.tv.ui.screens.ambient.LocalAmbientIdleController
+import com.nuvio.tv.ui.components.CrystalSplashStyle
 import com.nuvio.tv.ui.components.LaunchAnimation
 import com.nuvio.tv.ui.components.LaunchAnimationState
 import com.nuvio.tv.ui.components.LocalStartupLoadingState
@@ -429,6 +430,11 @@ open class MainActivity : ComponentActivity() {
         ).use {
             it.getResourceId(0, 0) to it.getResourceId(1, R.drawable.ic_splash_logo)
         }
+        val crystalSplashStyle = theme.obtainStyledAttributes(
+            intArrayOf(R.attr.launchSplashStyle)
+        ).use {
+            CrystalSplashStyle.fromAttrValue(it.getInt(0, 0))
+        }
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
         isFirstResumeAfterCreate = true
@@ -448,12 +454,12 @@ open class MainActivity : ComponentActivity() {
         )
         val launchContentId = intent?.getStringExtra("contentId")?.takeIf { isFreshLaunch }
         val startupSplashCachedEnabled = getSharedPreferences("startup_splash", MODE_PRIVATE)
-            .getBoolean("enabled", false)
-        if (isFreshLaunch && launchContentId == null && animationRes != 0 &&
+            .getBoolean("enabled", true)
+        if (isFreshLaunch && launchContentId == null && (animationRes != 0 || crystalSplashStyle != null) &&
             intent?.action != Intent.ACTION_VIEW && intent?.data == null &&
             startupSplashCachedEnabled
         ) {
-            launchAnimation = LaunchAnimationState(animationRes, iconRes)
+            launchAnimation = LaunchAnimationState(animationRes, iconRes, crystalSplashStyle)
             splashScreen.setOnExitAnimationListener { it.remove() }
         }
         val launchContentType = intent?.getStringExtra("contentType")

@@ -1,6 +1,8 @@
 package com.nuvio.tv.ui.screens.settings
 
 import com.nuvio.tv.MainDispatcherRule
+import com.nuvio.tv.core.donate.DonateEntitlementRepository
+import com.nuvio.tv.core.donate.DonateEntitlementState
 import com.nuvio.tv.data.local.ThemeDataStore
 import com.nuvio.tv.data.repository.MemberAccessRepository
 import com.nuvio.tv.domain.model.AppFont
@@ -134,6 +136,16 @@ class ThemeSettingsViewModelTest {
     private fun createViewModel(): ThemeSettingsViewModel {
         val members = mockk<MemberAccessRepository> { every { access } returns this@ThemeSettingsViewModelTest.access }
         val icons = mockk<AppIconManager> { every { state } returns MutableStateFlow(AppIconSettingsState()) }
-        return ThemeSettingsViewModel(store, members, icons)
+        val donate = mockk<DonateEntitlementRepository> {
+            every { state } returns MutableStateFlow(
+                DonateEntitlementState(
+                    featureEnabled = true,
+                    deviceCode = "NV8K4P9M2X",
+                    formattedDeviceCode = "NV-8K4P-9M2X",
+                    isUnlocked = false
+                )
+            )
+        }
+        return ThemeSettingsViewModel(store, members, icons, donate)
     }
 }
