@@ -508,3 +508,22 @@
 - **Status**: Fixed
 
 ---
+
+
+## [2026-12-30 15:18] - R8 missing class `sun.security.x509.X509Key` during `minifyFullReleaseWithR8`
+
+- **Type**: Process
+- **Severity**: Medium
+- **File**: `app/proguard-rules-custom.pro:18`
+- **Agent**: Antigravity
+- **Root Cause**: Added `net.i2p.crypto:eddsa:0.3.0` and `-keep class net.i2p.crypto.eddsa.** { *; }` for offline Ed25519 donate license verification without suppressing desktop-JDK fallback references (`sun.security.x509.X509Key` in `EdDSAEngine.engineInitVerify`), which only surface during Release R8 minification (`./release.bat`), not Debug builds.
+- **Error Message**:
+  ```
+  > Task :app:minifyFullReleaseWithR8 FAILED
+  ERROR: R8: Missing class sun.security.x509.X509Key (referenced from: void net.i2p.crypto.eddsa.EdDSAEngine.engineInitVerify(java.security.PublicKey))
+  ```
+- **Fix Applied**: Added `-dontwarn sun.security.x509.X509Key` to `app/proguard-rules-custom.pro` (runtime Android verification in `Ed25519LicenseVerifier.kt` always passes `EdDSAPublicKey` directly so that fallback branch is never executed) and verified `:app:minifyFullReleaseWithR8` -> `BUILD SUCCESSFUL`.
+- **Prevention**: Whenever adding a pure-Java dependency with a `-keep` rule in `app/fork-custom.gradle` / `app/proguard-rules-custom.pro`, verify `:app:minifyFullReleaseWithR8` in addition to Debug compile and unit tests.
+- **Status**: Fixed
+
+---

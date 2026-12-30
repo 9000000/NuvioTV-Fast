@@ -16,3 +16,5 @@
 -keep class com.nuvio.tv.features.livetv.LiveTvSettings { *; }
 # Keep Ed25519 provider/curve tables for offline donate license verification
 -keep class net.i2p.crypto.eddsa.** { *; }
+# EdDSAEngine.engineInitVerify checks desktop-JDK sun.security.x509.X509Key in a dead fallback branch
+-dontwarn sun.security.x509.X509Key
