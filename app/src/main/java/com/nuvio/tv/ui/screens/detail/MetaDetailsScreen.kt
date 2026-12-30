@@ -159,6 +159,7 @@ import com.nuvio.tv.ui.components.artwork.LocalArtworkGlass
 import com.nuvio.tv.ui.components.posteroptions.TrackingRemovalConfirmationDialog
 import com.nuvio.tv.core.tracking.supportsMembershipFor
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -216,6 +217,7 @@ private class DetailTapScroll {
 
 private const val RAPID_DOWN_TAP_MS = 280L
 private const val LOADING_SKELETON_DELAY_MS = 300L
+private const val BACKDROP_CROSSFADE_MS = 400
 
 private enum class PeopleSectionTab {
     CAST,
@@ -1523,7 +1525,7 @@ private fun MetaDetailsContent(
         { video: Video -> playbackAvailability.canStream(meta.apiType, video.id, meta.id, video) }
     }
     val nestedPrefetchStrategy = remember { LazyListPrefetchStrategy(nestedPrefetchItemCount = 2) }
-    val detailCacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 1f, behindFraction = 1f) }
+    val detailCacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 2.5f, behindFraction = 1f) }
     val listState = rememberLazyListState(
         cacheWindow = detailCacheWindow,
         initialFirstVisibleItemIndex = if (
@@ -2710,7 +2712,9 @@ private fun MetaDetailsContent(
         } else {
             ImageRequest.Builder(localContext)
                 .data(backdropDataUrl)
-                .apply { if (shouldShowSeedBackdropUnderlay) crossfade(400) else if (hasHeroBackdrop) crossfade(false) else crossfade(400) }
+                .apply {
+                    if (shouldShowSeedBackdropUnderlay || !hasHeroBackdrop) crossfade(BACKDROP_CROSSFADE_MS) else crossfade(false)
+                }
                 .size(width = backdropWidthPx, height = backdropHeightPx)
                 .build()
         }
@@ -4218,6 +4222,25 @@ private fun BackdropLayer(
         label = "backdropFade"
     )
     SideEffect { background.glass?.artworkAlpha = backdropAlphaState }
+    val blendsWithArtwork = background.blendsWithArtwork && !isTrailerShown
+    val artworkLayer = Modifier
+        .fillMaxSize()
+        .graphicsLayer {
+            val artworkAlpha = backdropAlphaState.value
+            alpha = if (blendsWithArtwork && artworkAlpha > 0f) 1f else artworkAlpha
+            compositingStrategy = CompositingStrategy.ModulateAlpha
+        }
+    var isArtworkLoaded by remember(backdropRequest) { mutableStateOf(false) }
+    LaunchedEffect(background, blendsWithArtwork, isArtworkLoaded) {
+        if (!blendsWithArtwork || !isArtworkLoaded) return@LaunchedEffect
+        delay(BACKDROP_CROSSFADE_MS.toLong())
+        try {
+            background.coveringArtworkAlpha = backdropAlphaState
+            awaitCancellation()
+        } finally {
+            background.coveringArtworkAlpha = null
+        }
+    }
     val trailerAlphaState = animateFloatAsState(
         targetValue = when {
             isTrailerPlaying -> 1f
@@ -4233,13 +4256,19 @@ private fun BackdropLayer(
         animationSpec = tween(durationMillis = if (isScrolledPastHero) 300 else 800),
         label = "gradientFade"
     )
+    val isTrailerDrawn = { isAnyTrailerPlaying && backgroundTrailerController?.isRendering(trailerUrl) == true }
+    val coveredTrailerAlpha = {
+        trailerAlphaState.value.takeIf {
+            it < 1f && gradientAlphaState.value > 0f && backdropAlphaState.value <= 0f && isTrailerDrawn()
+        }
+    }
     Box(modifier = Modifier.fillMaxSize()) {
         background.painter?.let { painter ->
             Spacer(
                 modifier = Modifier
                     .fillMaxSize()
                     .drawBehind {
-                        if (isAnyTrailerPlaying && backgroundTrailerController?.isRendering(trailerUrl) == true) {
+                        if (isTrailerDrawn() && coveredTrailerAlpha() == null) {
                             with(painter) { drawBase(alpha = 1f - trailerAlphaState.value) }
                         }
                     }
@@ -4251,12 +4280,7 @@ private fun BackdropLayer(
             AsyncImage(
                 model = heroBackdropRequest,
                 contentDescription = null,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = backdropAlphaState.value
-                        compositingStrategy = CompositingStrategy.ModulateAlpha
-                    },
+                modifier = artworkLayer,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopEnd
             )
@@ -4264,14 +4288,10 @@ private fun BackdropLayer(
         AsyncImage(
             model = backdropRequest,
             contentDescription = null,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    alpha = backdropAlphaState.value
-                    compositingStrategy = CompositingStrategy.ModulateAlpha
-                },
+            modifier = artworkLayer,
             onSuccess = {
                 showHeroBackdropUnderlay = false
+                isArtworkLoaded = true
                 background.onArtworkLoaded(backdropRequest)
             },
             contentScale = ContentScale.Crop,
@@ -4330,7 +4350,11 @@ private fun BackdropLayer(
                     }
             )
         }
-        DetailBackdropFade(background) { gradientAlphaState.value }
+        DetailBackdropFade(
+            background = background,
+            blendedArtworkAlpha = backdropAlphaState.takeIf { blendsWithArtwork },
+            trailerAlpha = coveredTrailerAlpha
+        ) { gradientAlphaState.value }
     }
 }
 

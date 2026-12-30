@@ -62,6 +62,7 @@ import androidx.media3.ui.SubtitleView
 import android.view.LayoutInflater
 import android.view.TextureView
 import com.nuvio.tv.R
+import com.nuvio.tv.ui.screens.ambient.LocalAmbientIdleController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -232,6 +233,7 @@ fun TrailerPlayer(
     }
 
     val letterboxDetectionEnabled = !useSurfaceView && (autoCropLetterbox || detectLetterbox)
+    val idleController = LocalAmbientIdleController.current
     LaunchedEffect(letterboxDetectionEnabled, hasRenderedFirstFrame, trailerPlayer) {
         if (letterboxZoomLocked) return@LaunchedEffect
         letterboxZoom = 1f
@@ -247,6 +249,7 @@ fun TrailerPlayer(
                 if (LetterboxDetector.isSampleWindowOver(player.currentPosition, player.duration)) break
                 if (player.videoSize.height > LetterboxDetector.MAX_SAMPLE_VIDEO_HEIGHT) break
                 if (!player.isPlaying) continue
+                if (idleController?.isIdleFor(LETTERBOX_SAMPLE_IDLE_MS) == false) continue
                 val textureView = playerViewRef.value?.videoSurfaceView as? TextureView ?: continue
                 if (!sampler.captureFrame(textureView)) continue
                 val bar = withContext(Dispatchers.Default) { sampler.analyzeCapturedFrame() } ?: continue
@@ -471,3 +474,4 @@ private fun Rect.coversView(viewWidth: Int, viewHeight: Int): Boolean {
 }
 
 private const val FULL_SCREEN_SOURCE_COVERAGE = 0.95f
+private const val LETTERBOX_SAMPLE_IDLE_MS = 700L

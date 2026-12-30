@@ -8,6 +8,7 @@ import com.nuvio.tv.data.local.custom.CustomUiPreferences
 import com.nuvio.tv.data.local.custom.CustomUiPreferencesDataStore
 import com.nuvio.tv.domain.model.AmbientDisplayMode
 import com.nuvio.tv.domain.model.PosterBorderStyle
+import com.nuvio.tv.domain.model.SidebarGlass
 import com.nuvio.tv.domain.model.StartupTab
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
@@ -28,7 +29,8 @@ class FastUiTweaksViewModel @Inject constructor(
 
     val preferences: Flow<CustomUiPreferences> = customUiPreferencesDataStore.preferences
     val ambientEnabled: Flow<Boolean> = ambientModeDataStore.settings.map { it.enabled }
-    val modernSidebarBlurEnabled: Flow<Boolean> = layoutPreferenceDataStore.modernSidebarBlurEnabled
+    val modernSidebarBlurEnabled: Flow<Boolean> =
+        layoutPreferenceDataStore.modernSidebarGlass.map { it != SidebarGlass.NONE }
 
     fun setAnimationsEnabled(enabled: Boolean) {
         viewModelScope.launch { customUiPreferencesDataStore.setAnimationsEnabled(enabled) }
@@ -63,6 +65,10 @@ class FastUiTweaksViewModel @Inject constructor(
     }
 
     fun setModernSidebarBlurEnabled(enabled: Boolean) {
-        viewModelScope.launch { layoutPreferenceDataStore.setModernSidebarBlurEnabled(enabled) }
+        viewModelScope.launch {
+            layoutPreferenceDataStore.setModernSidebarGlass(
+                if (enabled) SidebarGlass.DARK else SidebarGlass.NONE
+            )
+        }
     }
 }

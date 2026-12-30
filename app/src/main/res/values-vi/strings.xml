@@ -1159,7 +1159,12 @@
     <string name="layout_modern_sidebar">Thanh bên hiện đại</string>
     <string name="layout_modern_sidebar_sub">Bật thanh điều hướng nổi.</string>
     <string name="layout_modern_sidebar_blur">Làm mờ Thanh bên Hiện đại</string>
-    <string name="layout_modern_sidebar_blur_sub">Bật/tắt hiệu ứng làm mờ thanh bên trong giao diện Hiện đại.</string>
+    <string name="layout_modern_sidebar_blur_sub">Chọn kiểu hiển thị của thanh bên hiện đại trên nền trang.</string>
+    <string name="layout_modern_sidebar_blur_none_desc">Thanh bên nền đặc, không làm mờ.</string>
+    <string name="layout_modern_sidebar_blur_dark">Kính tối</string>
+    <string name="layout_modern_sidebar_blur_dark_desc">Làm mờ và làm tối phần nền phía sau thanh bên.</string>
+    <string name="layout_modern_sidebar_blur_light">Kính sáng</string>
+    <string name="layout_modern_sidebar_blur_light_desc">Kính trong sáng hơn, hiện rõ phần nền phía sau hơn.</string>
     <string name="layout_fullscreen_hero_backdrop">Phông nền Khu vực Nổi bật toàn màn hình</string>
     <string name="layout_fullscreen_hero_backdrop_sub">Mở rộng phông nền Khu vực Nổi bật để lấp đầy toàn bộ màn hình.</string>
     <string name="layout_background_mode">Chế độ nền</string>

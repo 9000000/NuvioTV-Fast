@@ -35,6 +35,7 @@ import com.nuvio.tv.domain.model.FocusedPosterTrailerPlaybackTarget
 import com.nuvio.tv.domain.model.DetailImdbRatingsVisibility
 import com.nuvio.tv.domain.model.HomeLayout
 import com.nuvio.tv.domain.model.HomeImdbRatingsVisibility
+import com.nuvio.tv.domain.model.SidebarGlass
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -83,6 +84,7 @@ class LayoutPreferenceDataStore @Inject constructor(
     private val modernSidebarEnabledKey = booleanPreferencesKey("modern_sidebar_enabled")
     private val legacyModernSidebarEnabledKey = booleanPreferencesKey("glass_sidepanel_enabled")
     private val modernSidebarBlurEnabledKey = booleanPreferencesKey("modern_sidebar_blur_enabled")
+    private val modernSidebarGlassKey = stringPreferencesKey("modern_sidebar_glass")
     private val modernLandscapePostersEnabledKey = booleanPreferencesKey("modern_landscape_posters_enabled")
     private val heroSectionEnabledKey = booleanPreferencesKey("hero_section_enabled")
     private val posterLabelsEnabledKey = booleanPreferencesKey("poster_labels_enabled")
@@ -259,8 +261,12 @@ class LayoutPreferenceDataStore @Inject constructor(
         prefs[modernSidebarEnabledKey] ?: prefs[legacyModernSidebarEnabledKey] ?: true
     }
 
-    val modernSidebarBlurEnabled: Flow<Boolean> = profileFlow { prefs ->
-        prefs[modernSidebarBlurEnabledKey] ?: false
+    val modernSidebarGlass: Flow<SidebarGlass> = profileFlow { prefs ->
+        if (prefs[modernSidebarBlurEnabledKey] == true) {
+            SidebarGlass.entries.find { it.name == prefs[modernSidebarGlassKey] } ?: SidebarGlass.DARK
+        } else {
+            SidebarGlass.NONE
+        }
     }
 
     val modernLandscapePostersEnabled: Flow<Boolean> = profileFlow { prefs ->
@@ -632,9 +638,10 @@ class LayoutPreferenceDataStore @Inject constructor(
         }
     }
 
-    suspend fun setModernSidebarBlurEnabled(enabled: Boolean) {
+    suspend fun setModernSidebarGlass(glass: SidebarGlass) {
         store().edit { prefs ->
-            prefs[modernSidebarBlurEnabledKey] = enabled
+            prefs[modernSidebarBlurEnabledKey] = glass != SidebarGlass.NONE
+            if (glass != SidebarGlass.NONE) prefs[modernSidebarGlassKey] = glass.name
         }
     }
 

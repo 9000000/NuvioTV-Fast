@@ -194,6 +194,7 @@ import com.nuvio.tv.domain.model.MemberAccess
 import com.nuvio.tv.domain.model.ProfileBackgroundSelection
 import com.nuvio.tv.domain.model.resolveProfileBackgroundSelection
 import com.nuvio.tv.domain.model.SettingsUiStyle
+import com.nuvio.tv.domain.model.SidebarGlass
 import com.nuvio.tv.domain.model.resolveAppTheme
 import com.nuvio.tv.domain.model.resolveCustomThemeColors
 import com.nuvio.tv.domain.deeplink.AppDeepLink
@@ -286,7 +287,7 @@ private data class MainUiPrefs(
     val addonSetupSkipped: Boolean = false,
     val sidebarCollapsed: Boolean = false,
     val modernSidebarEnabled: Boolean = false,
-    val modernSidebarBlurPref: Boolean = false,
+    val modernSidebarGlass: SidebarGlass = SidebarGlass.NONE,
     val discoverLocation: DiscoverLocation? = null,
     val startupTab: com.nuvio.tv.domain.model.StartupTab = com.nuvio.tv.domain.model.StartupTab.HOME,
     val hideCalendar: Boolean = false,
@@ -657,18 +658,18 @@ open class MainActivity : ComponentActivity() {
                     layoutPreferenceDataStore.hasChosenLayout,
                     layoutPreferenceDataStore.sidebarCollapsedByDefault,
                     layoutPreferenceDataStore.modernSidebarEnabled,
-                    layoutPreferenceDataStore.modernSidebarBlurEnabled,
+                    layoutPreferenceDataStore.modernSidebarGlass,
                     combine(
                         layoutPreferenceDataStore.discoverLocation,
                         layoutPreferenceDataStore.hideCalendar,
                         ::Pair
                     ),
-                ) { hasChosenLayout, sidebarCollapsed, modernSidebarEnabled, modernSidebarBlurPref, (discoverLocation, hideCalendar) ->
+                ) { hasChosenLayout, sidebarCollapsed, modernSidebarEnabled, modernSidebarGlass, (discoverLocation, hideCalendar) ->
                     MainUiPrefs(
                         hasChosenLayout = hasChosenLayout,
                         sidebarCollapsed = sidebarCollapsed,
                         modernSidebarEnabled = modernSidebarEnabled,
-                        modernSidebarBlurPref = modernSidebarBlurPref,
+                        modernSidebarGlass = modernSidebarGlass,
                         discoverLocation = discoverLocation,
                         hideCalendar = hideCalendar,
                     )
@@ -719,7 +720,7 @@ open class MainActivity : ComponentActivity() {
                         hasChosenLayout = layoutPrefs.hasChosenLayout,
                         sidebarCollapsed = layoutPrefs.sidebarCollapsed,
                         modernSidebarEnabled = layoutPrefs.modernSidebarEnabled,
-                        modernSidebarBlurPref = layoutPrefs.modernSidebarBlurPref,
+                        modernSidebarGlass = layoutPrefs.modernSidebarGlass,
                         discoverLocation = layoutPrefs.discoverLocation,
                         startupTab = customVisualPrefs.startupTab,
                         hideCalendar = layoutPrefs.hideCalendar,
@@ -1500,7 +1501,7 @@ open class MainActivity : ComponentActivity() {
                                         selectedDrawerRoute = selectedDrawerRoute,
                                         selectedDrawerItem = selectedDrawerItem,
                                         sidebarCollapsed = sidebarCollapsed,
-                                        modernSidebarBlurEnabled = mainUiPrefs.modernSidebarBlurPref,
+                                        modernSidebarGlass = mainUiPrefs.modernSidebarGlass,
                                         hideBuiltInHeaders = hideBuiltInHeadersForFloatingPill,
                                         activeProfileName = activeProfile?.name ?: "",
                                         activeProfileColorHex = activeProfile?.avatarColorHex ?: "#1E88E5",
@@ -2504,7 +2505,7 @@ private fun ModernSidebarScaffold(
     selectedDrawerRoute: String?,
     selectedDrawerItem: DrawerItem,
     sidebarCollapsed: Boolean,
-    modernSidebarBlurEnabled: Boolean,
+    modernSidebarGlass: SidebarGlass,
     hideBuiltInHeaders: Boolean,
     activeProfileName: String,
     activeProfileColorHex: String,
@@ -2528,8 +2529,10 @@ private fun ModernSidebarScaffold(
     var pendingSidebarFocusRequest by remember { mutableStateOf(false) }
 
     val supportsRealtimeHazeBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val useRealtimeHazeBlur = modernSidebarBlurEnabled && supportsRealtimeHazeBlur
-    val useLegacySnapshotBlur = modernSidebarBlurEnabled && !supportsRealtimeHazeBlur
+    val blurRequested = modernSidebarGlass != SidebarGlass.NONE
+    val useRealtimeHazeBlur = blurRequested && supportsRealtimeHazeBlur
+    val useLegacySnapshotBlur = blurRequested && !supportsRealtimeHazeBlur
+    val effectiveRealtimeGlass = if (useRealtimeHazeBlur) modernSidebarGlass else SidebarGlass.NONE
     val shouldApplySidebarHaze = showSidebar && useRealtimeHazeBlur
 
     val requestSidebarFocusSync: () -> Boolean = {
@@ -2728,7 +2731,7 @@ private fun ModernSidebarScaffold(
             isSidebarExpanded = isSidebarExpanded,
             pendingContentFocusTransfer = pendingContentFocusTransfer,
             sidebarCollapsed = sidebarCollapsed,
-            useRealtimeHazeBlur = useRealtimeHazeBlur,
+            modernSidebarGlass = effectiveRealtimeGlass,
             useLegacySnapshotBlur = useLegacySnapshotBlur,
             sidebarHazeState = sidebarHazeState,
             drawerItems = drawerItems,
@@ -2759,7 +2762,7 @@ private fun ModernSidebarOverlayHost(
     isSidebarExpanded: Boolean,
     pendingContentFocusTransfer: Boolean,
     sidebarCollapsed: Boolean,
-    useRealtimeHazeBlur: Boolean,
+    modernSidebarGlass: SidebarGlass,
     useLegacySnapshotBlur: Boolean,
     sidebarHazeState: HazeState,
     drawerItems: List<DrawerItem>,
@@ -2782,7 +2785,7 @@ private fun ModernSidebarOverlayHost(
     val focusManager = LocalFocusManager.current
     val hostContext = LocalContext.current
     val hostDensity = LocalDensity.current
-    val blurPanelRadius = NuvioTheme.effects.blurPanel
+    val blurPanelRadius = sidebarPanelBlur(modernSidebarGlass, NuvioTheme.effects.blurPanel)
 
     val profileFocusRequester = remember { FocusRequester() }
     var sidebarHasFocus by remember { mutableStateOf(false) }
@@ -2967,7 +2970,7 @@ private fun ModernSidebarOverlayHost(
                     sidebarLabelAlpha = 1f,
                     sidebarIconScale = 1f,
                     sidebarExpandProgressState = sidebarExpandProgressState,
-                    blurEnabled = useRealtimeHazeBlur,
+                    glass = modernSidebarGlass,
                     sidebarHazeState = sidebarHazeState,
                     panelShape = panelShape,
                     drawerItemFocusRequesters = drawerItemFocusRequesters,
@@ -2997,7 +3000,8 @@ private fun ModernSidebarOverlayHost(
                 showSidebar = showSidebar,
                 isSidebarExpanded = isSidebarExpanded,
                 selectedDrawerItem = selectedDrawerItem,
-                translucent = useRealtimeHazeBlur || useLegacySnapshotBlur,
+                glass = modernSidebarGlass,
+                translucent = useLegacySnapshotBlur,
                 pillController = pillController,
                 sidebarExpandProgressState = sidebarExpandProgressState,
                 sidebarPresenceState = sidebarPresenceState,
@@ -3020,6 +3024,7 @@ private fun CollapsedSidebarPillHost(
     showSidebar: Boolean,
     isSidebarExpanded: Boolean,
     selectedDrawerItem: DrawerItem,
+    glass: SidebarGlass,
     translucent: Boolean,
     pillController: SidebarPillController,
     sidebarExpandProgressState: State<Float>,
@@ -3043,6 +3048,7 @@ private fun CollapsedSidebarPillHost(
         iconRes = selectedDrawerItem.iconRes,
         icon = selectedDrawerItem.icon,
         iconOnly = iconOnly,
+        glass = glass,
         translucent = translucent,
         modifier = modifier.graphicsLayer {
             val progress = sidebarExpandProgressState.value
@@ -3064,14 +3070,17 @@ internal fun CollapsedSidebarPill(
     iconRes: Int?,
     icon: ImageVector?,
     iconOnly: Boolean,
+    glass: SidebarGlass = SidebarGlass.NONE,
     translucent: Boolean = false,
     modifier: Modifier = Modifier,
     onExpand: () -> Unit
 ) {
     val pillShape = RoundedCornerShape(NuvioRadii.tokens.full)
-    val pillBackgroundColor = remember(translucent) {
-        Color(0xFF1C1C1E).copy(alpha = if (translucent) 0.78f else 0.96f)
+    val isTranslucent = glass != SidebarGlass.NONE || translucent
+    val defaultPillColor = remember(isTranslucent) {
+        Color(0xFF1C1C1E).copy(alpha = if (isTranslucent) 0.78f else 0.96f)
     }
+    val pillBackgroundColor = sidebarGlassColor(glass, defaultPillColor)
 
     Row(
         modifier = modifier

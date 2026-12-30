@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalTextStyle
 import androidx.tv.material3.MaterialTheme
+import com.nuvio.tv.domain.model.SidebarGlass
 import com.nuvio.tv.ui.components.BrandWordmark
 import com.nuvio.tv.ui.components.ProfileAvatarCircle
 import com.nuvio.tv.ui.theme.NuvioComponents
@@ -89,7 +90,7 @@ internal fun ModernSidebarBlurPanel(
     sidebarLabelAlpha: Float,
     sidebarIconScale: Float,
     sidebarExpandProgressState: State<Float>,
-    blurEnabled: Boolean,
+    glass: SidebarGlass,
     sidebarHazeState: HazeState,
     panelShape: RoundedCornerShape,
     drawerItemFocusRequesters: Map<String, FocusRequester>,
@@ -105,14 +106,16 @@ internal fun ModernSidebarBlurPanel(
     legacyBlurImageBitmap: ImageBitmap? = null,
     onPanelBoundsChanged: ((Rect) -> Unit)? = null
 ) {
-    val blurPanelRadius = NuvioTheme.effects.blurPanel
+    val blurEnabled = glass != SidebarGlass.NONE
+    val blurPanelRadius = sidebarPanelBlur(glass, NuvioTheme.effects.blurPanel)
+    val behindGlass = NuvioTheme.colors.Background
     // Constant blurRadius on a dedicated sibling backdrop avoids mid-animation modifier swaps
     // and per-frame RenderEffect reallocations while keeping foreground focus draws isolated.
     val panelBlurModifier = if (blurEnabled) {
         Modifier.hazeEffect(state = sidebarHazeState) {
             blurRadius = blurPanelRadius
-            noiseFactor = 0.04f
-            inputScale = HazeInputScale.Fixed(0.66f)
+            inputScale = HazeInputScale.Fixed(0.33f)
+            applySidebarGlass(glass, behindGlass)
         }
     } else {
         Modifier
@@ -123,21 +126,17 @@ internal fun ModernSidebarBlurPanel(
     val isAmoledBlack = bgElevated == Color.Black
     val hasActiveLegacyBlur = useLegacySnapshotBlur && legacyBlurImageBitmap != null
     val panelTranslucent = blurEnabled || useLegacySnapshotBlur
-    val panelBackgroundBrush = remember(panelTranslucent, isAmoledBlack, useLegacySnapshotBlur, hasActiveLegacyBlur) {
-        val baseColor = if (isAmoledBlack) Color.Black else Color(0xFF161618)
-        val alpha = when {
-            blurEnabled -> 0.65f
-            hasActiveLegacyBlur -> 0.70f
-            useLegacySnapshotBlur -> 0.88f
-            isAmoledBlack -> 1f
-            else -> 0.97f
-        }
-        Brush.verticalGradient(
-            listOf(
-                baseColor.copy(alpha = alpha),
-                baseColor.copy(alpha = alpha)
-            )
-        )
+    val baseColor = if (isAmoledBlack) Color.Black else Color(0xFF161618)
+    val panelAlpha = when {
+        blurEnabled -> 0.65f
+        hasActiveLegacyBlur -> 0.70f
+        useLegacySnapshotBlur -> 0.88f
+        isAmoledBlack -> 1f
+        else -> 0.97f
+    }
+    val panelColor = sidebarGlassColor(glass, baseColor.copy(alpha = panelAlpha))
+    val panelBackgroundBrush = remember(panelColor) {
+        Brush.verticalGradient(listOf(panelColor, panelColor))
     }
     val panelBorderColor = remember(isAmoledBlack, panelTranslucent, borderBase) {
         if (!panelTranslucent && isAmoledBlack) borderBase.copy(alpha = 0.9f) else Color.Transparent
@@ -274,6 +273,7 @@ internal fun ModernSidebarBlurPanel(
                                 iconRes = item.iconRes,
                                 icon = item.icon,
                                 selected = selectedDrawerRoute == item.route,
+                                accentWhenSelected = glass != SidebarGlass.LIGHT,
                                 focusEnabled = keepSidebarFocusDuringCollapse,
                                 labelAlpha = sidebarLabelAlpha,
                                 iconScale = sidebarIconScale,
@@ -306,6 +306,7 @@ private fun SidebarNavigationItem(
     iconRes: Int?,
     icon: ImageVector?,
     selected: Boolean,
+    accentWhenSelected: Boolean,
     focusEnabled: Boolean,
     labelAlpha: Float,
     iconScale: Float,
@@ -319,9 +320,10 @@ private fun SidebarNavigationItem(
     val focusRingBrush = NuvioTheme.focusRing.brush()
     val focusBorderWidth = NuvioTheme.spacing.xxs
 
-    val focusedSelectedBg = accentColor.copy(alpha = 0.28f)
+    val selectedTint = if (accentWhenSelected) accentColor else colors.TextPrimary
+    val focusedSelectedBg = if (accentWhenSelected) accentColor.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.22f)
     val focusedBg = Color.White.copy(alpha = 0.14f)
-    val selectedBg = accentColor.copy(alpha = 0.15f)
+    val selectedBg = if (accentWhenSelected) accentColor.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.14f)
     val textStyle = LocalTextStyle.current
 
     Row(
@@ -391,7 +393,7 @@ private fun SidebarNavigationItem(
                 iconRes = iconRes,
                 selected = selected,
                 focusState = focusState,
-                accentColor = accentColor,
+                accentColor = selectedTint,
                 focusedTint = colors.TextPrimary,
                 normalTint = colors.text.onOverlay
             )
@@ -403,7 +405,7 @@ private fun SidebarNavigationItem(
             style = textStyle,
             colorProducer = ColorProducer {
                 when {
-                    selected -> accentColor
+                    selected -> selectedTint
                     focusState.value -> colors.TextPrimary
                     else -> colors.text.onOverlay
                 }
