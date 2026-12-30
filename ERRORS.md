@@ -527,3 +527,24 @@
 - **Status**: Fixed
 
 ---
+
+
+## [2026-12-30 17:17] - `MediaPlayer.setVideoScalingMode` called before `setDataSource` failed with state error `-38` on Mi Box 4
+
+- **Type**: Runtime
+- **Severity**: High
+- **File**: `app/src/main/java/com/nuvio/tv/ui/components/Crystal3DSplashAnimation.kt:283`
+- **Agent**: Antigravity
+- **Root Cause**: Called `player.setVideoScalingMode(...)` and `player.setVolume(0f, 0f)` while `MediaPlayer` was still in `Idle` state (`mPlayer == 0x0`) before `setDataSource(...)`, throwing `RuntimeException: failure code: -38` on Android 9 (Mi Box 4) and triggering fallback to `LegacyComposeCrystal3DSplash` without releasing the local `MediaPlayer` instance.
+- **Error Message**:
+  ```
+  E MediaPlayerNative: invoke failed: wrong state 1, mPlayer(0x0)
+  W CrystalSplashVideo: MediaPlayer init failed: failure code: -38
+      at android.media.MediaPlayer.setVideoScalingMode(MediaPlayer.java:847)
+  W MediaPlayer-JNI: MediaPlayer finalized without being released
+  ```
+- **Fix Applied**: Moved `setDataSource(afd)` immediately after `MediaPlayer()` creation, moved `setVolume(0f, 0f)` and `setVideoScalingMode(VIDEO_SCALING_MODE_SCALE_TO_FIT)` into `onPrepared`, and ensured `player?.release()` runs on any init exception.
+- **Prevention**: Always follow Android `MediaPlayer` state transitions strictly (`Idle -> setDataSource -> Initialized -> setDisplay -> prepareAsync -> Prepared -> setVideoScalingMode/setVolume/start`) and verify on real target TV hardware via ADB logcat.
+- **Status**: Fixed
+
+---

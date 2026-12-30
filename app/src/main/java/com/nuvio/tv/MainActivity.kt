@@ -909,8 +909,26 @@ open class MainActivity : ComponentActivity() {
                         intro?.playing == true && it.key != Key.Back
                     }) {
 
+                    // [CUSTOM-HOOK: M13-Splash] Let the hardware video splash draw Frame 0 immediately
+                    // before mounting the heavy Home/NavHost Compose tree underneath it (applies to all 9 MP4 splashes).
+                    val effectiveIntro = if (NuvioTheme.animationsEnabled) intro else null
+                    var appContentAllowed by remember(effectiveIntro) {
+                        mutableStateOf(effectiveIntro == null || effectiveIntro.firstFrameRendered.isCompleted)
+                    }
+                    LaunchedEffect(effectiveIntro) {
+                        if (effectiveIntro == null) {
+                            appContentAllowed = true
+                            return@LaunchedEffect
+                        }
+                        kotlinx.coroutines.withTimeoutOrNull(750L) {
+                            effectiveIntro.firstFrameRendered.await()
+                        }
+                        appContentAllowed = true
+                    }
+
                     var startupDestination = StartupDestination.Loading
-                    val surfaceContentReady = hasSeenAuthQrOnFirstLaunch != null &&
+                    val surfaceContentReady = appContentAllowed &&
+                        hasSeenAuthQrOnFirstLaunch != null &&
                         authState !is AuthState.Loading
 
                     if (!surfaceContentReady) {
@@ -1598,8 +1616,6 @@ open class MainActivity : ComponentActivity() {
                         complete = startupLoadingState.complete,
                         destination = startupDestination
                     )
-                    // [CUSTOM-HOOK: M13-Splash] Skip Lottie intro animation when Fast Mode disables animations
-                    val effectiveIntro = if (NuvioTheme.animationsEnabled) intro else null
                     StartupSplashOverlay(
                         showSplash = showSplash || effectiveIntro?.playing == true,
                         intro = effectiveIntro,

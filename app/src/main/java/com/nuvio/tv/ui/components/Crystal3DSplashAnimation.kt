@@ -1,15 +1,20 @@
 package com.nuvio.tv.ui.components
 
 import android.content.Context
-import android.graphics.ImageDecoder
-import android.graphics.drawable.Animatable2
-import android.graphics.drawable.AnimatedImageDrawable
-import android.graphics.drawable.Drawable
+import android.graphics.PixelFormat
+import android.media.MediaPlayer
 import android.os.Build
-import android.widget.ImageView
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.Process
+import android.util.Log
+import android.view.SurfaceControl
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
 import androidx.annotation.DrawableRes
 import androidx.annotation.RawRes
-import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOutCubic
@@ -59,19 +64,21 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.nuvio.tv.R
 import com.nuvio.tv.ui.theme.NuvioTheme
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-private const val CRYSTAL_WEBP_MAX_TIMEOUT_MS = 4200L
+private const val CRYSTAL_VIDEO_MAX_TIMEOUT_MS = 5000L
 private const val CRYSTAL_WINDOW_ENTER_TIMEOUT_MS = 500L
+private const val CRYSTAL_SURFACE_FADE_OUT_MS = 280f
+private const val CRYSTAL_SURFACE_DETACH_WAIT_MS = 150L
 private const val CRYSTAL_3D_DURATION_MS = 1650
 private const val CRYSTAL_3D_OPENING_HOLD_MS = 120L
 private const val CRYSTAL_CAMERA_DISTANCE_FACTOR = 12f
@@ -90,7 +97,7 @@ private val CrystalSpinnerOffset = 124.dp
 
 internal enum class CrystalSplashStyle(
     val attrValue: Int,
-    @param:RawRes val animatedWebpRes: Int
+    @param:RawRes val videoRes: Int
 ) {
     PRISM(1, R.raw.splash_crystal_3d),
     GOLD(2, R.raw.splash_crystal_gold_3d),
@@ -229,14 +236,16 @@ private val Crystal3DGlints = listOf(
 )
 
 /**
- * Plays the Blender raytraced 3D Animated WebP crystal splash natively on Android 9+ (API 28+)
- * via [ImageDecoder] and [AnimatedImageDrawable], falling back cleanly to the GPU Compose 3D
- * renderer on Android 7–8.1 or if decoding fails.
+ * Plays the 3D/VFX splash MP4 using the platform hardware video decoder ([MediaPlayer] / MediaCodec)
+ * on a dedicated [SurfaceView] above the Activity window (`setZOrderOnTop(true)`), keeping playback
+ * completely isolated from cold-start Main Thread & Compose RenderThread work across Android 7–16.
+ * Falls back cleanly to the GPU Compose 3D renderer if hardware video playback fails.
  */
 @Composable
 internal fun Crystal3DSplashAnimation(
     state: LaunchAnimationState,
     style: CrystalSplashStyle,
+    fadingOut: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val palette = remember(style) {
@@ -246,117 +255,323 @@ internal fun Crystal3DSplashAnimation(
             CrystalSplashStyle.GOLD_ECLIPSE -> GoldEclipse3DPalette
         }
     }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        AnimatedWebpCrystalSplash(
-            state = state,
-            style = style,
-            palette = palette,
-            modifier = modifier
-        )
-    } else {
-        LegacyComposeCrystal3DSplash(
-            state = state,
-            palette = palette,
-            modifier = modifier
-        )
+    HardwareVideoSplash(
+        state = state,
+        videoResId = style.videoRes,
+        backdropColor = palette.backgroundOuter,
+        fadingOut = fadingOut,
+        fallback = {
+            LegacyComposeCrystal3DSplash(state = state, palette = palette, modifier = modifier)
+        },
+        modifier = modifier
+    )
+}
+
+/**
+ * Serializes all [MediaPlayer] Binder IPC calls onto a dedicated high-priority [HandlerThread]
+ * so cold-start UI composition never blocks hardware video preparation, start, or teardown.
+ */
+private class HardwareSplashVideoController(
+    context: Context,
+    @param:RawRes private val videoResId: Int,
+    private val onFirstFrame: () -> Unit,
+    private val onFinished: () -> Unit,
+    private val onFailed: () -> Unit
+) : SurfaceHolder.Callback {
+
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val thread = HandlerThread("CrystalSplashVideo", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
+    private val handler = Handler(thread.looper)
+
+    @Volatile
+    private var released = false
+
+    // Touched strictly on [handler].
+    private var mediaPlayer: MediaPlayer? = null
+    private var prepared = false
+    private var prepareStarted = false
+    private var playbackAllowed = false
+    private var started = false
+    private var completed = false
+    private var failed = false
+
+    init {
+        handler.post(::initializePlayer)
+    }
+
+    private fun initializePlayer() {
+        if (released) return
+        var player: MediaPlayer? = null
+        try {
+            val afd = appContext.resources.openRawResourceFd(videoResId)
+            if (afd == null) {
+                reportFailure("openRawResourceFd returned null for res=$videoResId")
+                return
+            }
+            val created = MediaPlayer()
+            player = created
+            try {
+                // setDataSource MUST come first (Idle -> Initialized) before setVideoScalingMode/setVolume.
+                created.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+            } finally {
+                runCatching { afd.close() }
+            }
+            created.isLooping = false
+            created.setOnPreparedListener { mp ->
+                handler.post {
+                    if (released || failed) return@post
+                    runCatching { mp.setVolume(0f, 0f) }
+                    runCatching { mp.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT) }
+                    prepared = true
+                    Log.i(TAG, "Hardware splash prepared (${mp.videoWidth}x${mp.videoHeight}, ${mp.duration}ms)")
+                    maybeStartPlayback()
+                }
+            }
+            created.setOnInfoListener { _, what, _ ->
+                if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                    Log.i(TAG, "Hardware splash first frame rendered")
+                    mainHandler.post(onFirstFrame)
+                }
+                false
+            }
+            created.setOnCompletionListener {
+                handler.post {
+                    if (released || completed) return@post
+                    completed = true
+                    Log.i(TAG, "Hardware splash playback completed")
+                    mainHandler.post(onFinished)
+                }
+            }
+            created.setOnErrorListener { _, what, extra ->
+                handler.post {
+                    reportFailure("MediaPlayer error what=$what extra=$extra")
+                }
+                true
+            }
+            mediaPlayer = created
+        } catch (t: Throwable) {
+            if (mediaPlayer == null) {
+                runCatching { player?.release() }
+            }
+            reportFailure("MediaPlayer init failed: ${t.message}", t)
+        }
+    }
+
+    fun allowStart() {
+        handler.post {
+            if (released || failed) return@post
+            playbackAllowed = true
+            maybeStartPlayback()
+        }
+    }
+
+    private fun maybeStartPlayback() {
+        if (released || failed || started || !prepared || !playbackAllowed) return
+        val player = mediaPlayer ?: return
+        try {
+            started = true
+            player.start()
+        } catch (t: Throwable) {
+            reportFailure("MediaPlayer start failed: ${t.message}", t)
+        }
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        handler.post {
+            if (released || failed) return@post
+            val player = mediaPlayer ?: return@post
+            try {
+                // Attach Surface before prepareAsync so Amlogic/MediaTek OMX codecs bind
+                // directly to the zero-copy SurfaceFlinger hardware overlay buffer.
+                player.setDisplay(holder)
+                if (!prepareStarted) {
+                    prepareStarted = true
+                    player.prepareAsync()
+                }
+            } catch (t: Throwable) {
+                reportFailure("MediaPlayer attach/prepareAsync failed: ${t.message}", t)
+            }
+        }
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        if (!thread.isAlive) return
+        val detached = CountDownLatch(1)
+        val posted = runCatching {
+            handler.post {
+                try {
+                    mediaPlayer?.setDisplay(null)
+                } catch (_: Throwable) {
+                } finally {
+                    detached.countDown()
+                }
+            }
+        }.getOrDefault(false)
+        if (posted) {
+            runCatching { detached.await(CRYSTAL_SURFACE_DETACH_WAIT_MS, TimeUnit.MILLISECONDS) }
+        }
+    }
+
+    fun release() {
+        if (released) return
+        released = true
+        handler.post {
+            releasePlayerInternal()
+            thread.quitSafely()
+        }
+    }
+
+    private fun reportFailure(message: String, cause: Throwable? = null) {
+        if (failed) return
+        failed = true
+        Log.w(TAG, message, cause)
+        releasePlayerInternal()
+        if (!released) {
+            mainHandler.post(onFailed)
+        }
+    }
+
+    private companion object {
+        const val TAG = "CrystalSplashVideo"
+    }
+
+    private fun releasePlayerInternal() {
+        val player = mediaPlayer ?: return
+        mediaPlayer = null
+        runCatching { player.setOnPreparedListener(null) }
+        runCatching { player.setOnInfoListener(null) }
+        runCatching { player.setOnCompletionListener(null) }
+        runCatching { player.setOnErrorListener(null) }
+        runCatching { player.setDisplay(null) }
+        runCatching { if (player.isPlaying) player.stop() }
+        runCatching { player.release() }
     }
 }
 
-@RequiresApi(Build.VERSION_CODES.P)
-private suspend fun decodeAnimatedWebpDrawable(
-    context: Context,
-    @RawRes rawResId: Int
-): AnimatedImageDrawable? = withContext(Dispatchers.IO) {
-    runCatching {
-        val source = ImageDecoder.createSource(context.resources, rawResId)
-        ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
-            decoder.setTargetSize(info.size.width, info.size.height)
-            decoder.isMutableRequired = false
-        } as? AnimatedImageDrawable
-    }.getOrNull()
-}
-
-@RequiresApi(Build.VERSION_CODES.P)
 @Composable
-private fun AnimatedWebpCrystalSplash(
+internal fun HardwareVideoSplash(
     state: LaunchAnimationState,
-    style: CrystalSplashStyle,
-    palette: Crystal3DPalette,
+    @RawRes videoResId: Int,
+    backdropColor: Color,
+    fadingOut: Boolean,
+    fallback: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var decodedDrawable by remember(state, style) { mutableStateOf<AnimatedImageDrawable?>(null) }
-    var decodeFailed by remember(state, style) { mutableStateOf(false) }
+    var firstFrameRendered by remember(state, videoResId) { mutableStateOf(false) }
+    var playbackFailed by remember(state, videoResId) { mutableStateOf(false) }
+    var hideSurfaceForLegacyFade by remember(state, videoResId) { mutableStateOf(false) }
+    val surfaceViewRef = remember(state, videoResId) { arrayOfNulls<SurfaceView>(1) }
+    val finishedSignal = remember(state, videoResId) { CompletableDeferred<Unit>() }
 
-    if (decodeFailed) {
-        LegacyComposeCrystal3DSplash(state = state, palette = palette, modifier = modifier)
+    if (playbackFailed) {
+        fallback()
         return
     }
 
-    LaunchedEffect(state, style, lifecycle) {
-        val drawable = decodeAnimatedWebpDrawable(context.applicationContext, style.animatedWebpRes)
-        if (drawable == null) {
-            decodeFailed = true
-            return@LaunchedEffect
-        }
-        drawable.repeatCount = 0
-        val finished = CompletableDeferred<Unit>()
-        drawable.registerAnimationCallback(
-            object : Animatable2.AnimationCallback() {
-                override fun onAnimationEnd(d: Drawable?) {
-                    finished.complete(Unit)
-                }
+    val controller = remember(state, videoResId) {
+        HardwareSplashVideoController(
+            context = context.applicationContext,
+            videoResId = videoResId,
+            onFirstFrame = {
+                firstFrameRendered = true
+                state.firstFrameRendered.complete(Unit)
+            },
+            onFinished = {
+                state.firstFrameRendered.complete(Unit)
+                finishedSignal.complete(Unit)
+                state.playing = false
+            },
+            onFailed = {
+                state.firstFrameRendered.complete(Unit)
+                finishedSignal.complete(Unit)
+                playbackFailed = true
             }
         )
-        decodedDrawable = drawable
-        lifecycle.currentStateFlow.first { it == Lifecycle.State.RESUMED }
-        withTimeoutOrNull(CRYSTAL_WINDOW_ENTER_TIMEOUT_MS) { state.windowEntered.await() }
-        withFrameNanos { }
-        drawable.start()
-        withTimeoutOrNull(CRYSTAL_WEBP_MAX_TIMEOUT_MS) { finished.await() }
-        state.playing = false
     }
 
-    DisposableEffect(decodedDrawable) {
+    DisposableEffect(controller) {
         onDispose {
-            decodedDrawable?.stop()
-            decodedDrawable?.clearAnimationCallbacks()
+            val view = surfaceViewRef[0]
+            surfaceViewRef[0] = null
+            view?.visibility = View.GONE
+            view?.holder?.removeCallback(controller)
+            controller.release()
         }
     }
 
+    LaunchedEffect(controller, state, lifecycle) {
+        lifecycle.currentStateFlow.first { it == Lifecycle.State.RESUMED }
+        // Start hardware video immediately once the first Compose frame binds the SurfaceView;
+        // do not stall waiting for Android's window enter animation callback.
+        withFrameNanos { }
+        controller.allowStart()
+        withTimeoutOrNull(CRYSTAL_VIDEO_MAX_TIMEOUT_MS) { finishedSignal.await() }
+        state.firstFrameRendered.complete(Unit)
+        if (!playbackFailed) {
+            state.playing = false
+        }
+    }
+
+    LaunchedEffect(fadingOut) {
+        if (!fadingOut) return@LaunchedEffect
+        val surfaceView = surfaceViewRef[0]
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && surfaceView != null) {
+            val startNanos = withFrameNanos { it }
+            while (true) {
+                val nowNanos = withFrameNanos { it }
+                val progress = ((nowNanos - startNanos) / 1_000_000f / CRYSTAL_SURFACE_FADE_OUT_MS).coerceIn(0f, 1f)
+                val alpha = 1f - progress
+                val sc = surfaceView.surfaceControl
+                if (sc != null && sc.isValid) {
+                    runCatching {
+                        SurfaceControl.Transaction().setAlpha(sc, alpha).apply()
+                    }
+                }
+                if (progress >= 1f) break
+            }
+            surfaceView.visibility = View.GONE
+            surfaceView.holder.removeCallback(controller)
+            controller.release()
+        } else {
+            // Android 7-9 (API 24-28): SurfaceView above the window cannot alpha-fade via SurfaceControl;
+            // detach it immediately so StartupSplashOverlay's dark veil fades cleanly into Home.
+            surfaceView?.visibility = View.GONE
+            surfaceView?.holder?.removeCallback(controller)
+            hideSurfaceForLegacyFade = true
+            controller.release()
+        }
+    }
+
+    // On API 29+ keep Compose transparent once the hardware surface is showing so SurfaceControl's
+    // alpha fade reveals Home cleanly without double-darkening. On API 24-28 keep the matching
+    // dark background behind SurfaceView so fadingOut reveals Home through a smooth dark veil.
+    val drawComposeBackdrop = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !firstFrameRendered
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(palette.backgroundOuter),
+            .then(if (drawComposeBackdrop) Modifier.background(backdropColor) else Modifier),
         contentAlignment = Alignment.Center
     ) {
-        val activeDrawable = decodedDrawable
-        if (activeDrawable == null) {
-            Image(
-                painter = painterResource(palette.emblemRes),
-                contentDescription = stringResource(R.string.cd_nuvio_logo),
-                modifier = Modifier.size(CrystalEmblemSize),
-                contentScale = ContentScale.Fit
-            )
-        } else {
+        if (!hideSurfaceForLegacyFade) {
             AndroidView(
                 factory = { viewContext ->
-                    ImageView(viewContext).apply {
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                        setImageDrawable(activeDrawable)
-                    }
-                },
-                update = { imageView ->
-                    if (imageView.drawable !== activeDrawable) {
-                        imageView.setImageDrawable(activeDrawable)
+                    SurfaceView(viewContext).apply {
+                        setZOrderOnTop(true)
+                        holder.setFormat(PixelFormat.OPAQUE)
+                        holder.addCallback(controller)
+                        surfaceViewRef[0] = this
                     }
                 },
                 modifier = Modifier.fillMaxSize()
             )
         }
         AnimatedVisibility(
-            visible = !state.playing,
+            visible = !state.playing && (!firstFrameRendered || hideSurfaceForLegacyFade),
             modifier = Modifier.offset(y = CrystalSpinnerOffset),
             enter = fadeIn(tween(delayMillis = 280))
         ) {

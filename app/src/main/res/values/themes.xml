@@ -10,53 +10,45 @@
 
     <style name="Theme.MyApplication.Launcher" parent="Theme.SplashScreen">
         <item name="android:windowFullscreen">true</item>
-        <item name="windowSplashScreenBackground">@color/splash_background</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="windowSplashScreenBackground">@android:color/black</item>
+        <item name="windowSplashScreenAnimatedIcon">@android:color/transparent</item>
         <item name="launchAnimation">@raw/splash</item>
         <item name="launchSplashStyle">0</item>
         <item name="postSplashScreenTheme">@style/Theme.MyApplication</item>
     </style>
 
     <style name="Theme.MyApplication.Launcher.ArcticBlue">
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_arctic_blue</item>
         <item name="launchAnimation">@raw/splash_arctic_blue</item>
     </style>
 
     <style name="Theme.MyApplication.Launcher.Emerald">
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_emerald</item>
         <item name="launchAnimation">@raw/splash_emerald</item>
     </style>
 
     <style name="Theme.MyApplication.Launcher.RoseGold">
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_rose_gold</item>
         <item name="launchAnimation">@raw/splash_rose_gold</item>
     </style>
 
     <style name="Theme.MyApplication.Launcher.Copper">
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_copper</item>
         <item name="launchAnimation">@raw/splash_copper</item>
     </style>
 
     <style name="Theme.MyApplication.Launcher.Graphite">
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_graphite</item>
         <item name="launchAnimation">@raw/splash_graphite</item>
     </style>
 
     <style name="Theme.MyApplication.Launcher.Crystal">
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_crystal</item>
-        <item name="launchAnimation">@raw/splash_crystal</item>
+        <item name="launchAnimation">@raw/splash_crystal_3d</item>
         <item name="launchSplashStyle">1</item>
     </style>
 
     <style name="Theme.MyApplication.Launcher.CrystalGold">
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_crystal_gold</item>
-        <item name="launchAnimation">@raw/splash_crystal_gold</item>
+        <item name="launchAnimation">@raw/splash_crystal_gold_3d</item>
         <item name="launchSplashStyle">2</item>
     </style>
 
     <style name="Theme.MyApplication.Launcher.GoldEclipse">
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo_gold_eclipse</item>
-        <item name="launchAnimation">@raw/splash_crystal_gold</item>
+        <item name="launchAnimation">@raw/splash_gold_eclipse</item>
         <item name="launchSplashStyle">3</item>
     </style>
 </resources>

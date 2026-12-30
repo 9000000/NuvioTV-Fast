@@ -2,12 +2,20 @@ package com.nuvio.tv.ui.components
 
 import com.nuvio.tv.R
 import com.nuvio.tv.domain.model.AppIconOption
+import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CrystalSplashAndIconTest {
+
+    private fun mainResRawDir(): File =
+        listOf(File("src/main/res/raw"), File("app/src/main/res/raw")).first { it.isDirectory }
+
+    private fun mainJavaRoot(): File =
+        listOf(File("src/main/java"), File("app/src/main/java")).first { it.isDirectory }
 
     @Test
     fun `crystal splash style maps theme attribute values accurately`() {
@@ -19,18 +27,37 @@ class CrystalSplashAndIconTest {
     }
 
     @Test
-    fun `crystal splash styles resolve to distinct animated WebP resources`() {
-        assertEquals(R.raw.splash_crystal_3d, CrystalSplashStyle.PRISM.animatedWebpRes)
-        assertEquals(R.raw.splash_crystal_gold_3d, CrystalSplashStyle.GOLD.animatedWebpRes)
-        assertEquals(R.raw.splash_gold_eclipse, CrystalSplashStyle.GOLD_ECLIPSE.animatedWebpRes)
+    fun `crystal splash styles resolve to distinct hardware MP4 video resources`() {
+        assertEquals(R.raw.splash_crystal_3d, CrystalSplashStyle.PRISM.videoRes)
+        assertEquals(R.raw.splash_crystal_gold_3d, CrystalSplashStyle.GOLD.videoRes)
+        assertEquals(R.raw.splash_gold_eclipse, CrystalSplashStyle.GOLD_ECLIPSE.videoRes)
         assertEquals(
             3,
             setOf(
-                CrystalSplashStyle.PRISM.animatedWebpRes,
-                CrystalSplashStyle.GOLD.animatedWebpRes,
-                CrystalSplashStyle.GOLD_ECLIPSE.animatedWebpRes
+                CrystalSplashStyle.PRISM.videoRes,
+                CrystalSplashStyle.GOLD.videoRes,
+                CrystalSplashStyle.GOLD_ECLIPSE.videoRes
             ).size
         )
+        val rawDir = mainResRawDir()
+        listOf(
+            "splash.mp4",
+            "splash_arctic_blue.mp4",
+            "splash_emerald.mp4",
+            "splash_rose_gold.mp4",
+            "splash_copper.mp4",
+            "splash_graphite.mp4",
+            "splash_crystal_3d.mp4",
+            "splash_crystal_gold_3d.mp4",
+            "splash_gold_eclipse.mp4"
+        ).forEach { name ->
+            assertTrue("Expected hardware MP4 splash asset $name", File(rawDir, name).isFile)
+        }
+        val staleSplashJsons = rawDir.listFiles()?.filter { it.name.startsWith("splash") && it.name.endsWith(".json") }.orEmpty()
+        assertTrue("Expected no legacy Lottie splash JSONs remaining, found $staleSplashJsons", staleSplashJsons.isEmpty())
+        val splashSource = File(mainJavaRoot(), "com/nuvio/tv/ui/components/Crystal3DSplashAnimation.kt").readText()
+        assertFalse("Splash must not CPU-decode AnimatedImageDrawable", splashSource.contains("AnimatedImageDrawable"))
+        assertTrue("Splash must play on isolated SurfaceView", splashSource.contains("setZOrderOnTop(true)"))
     }
 
     @Test

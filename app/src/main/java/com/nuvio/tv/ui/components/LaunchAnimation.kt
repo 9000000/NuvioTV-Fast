@@ -78,6 +78,7 @@ internal class LaunchAnimationState(
     val crystalSplashStyle: CrystalSplashStyle? = null
 ) {
     val windowEntered = CompletableDeferred<Unit>()
+    val firstFrameRendered = CompletableDeferred<Unit>()
     var playing by mutableStateOf(true)
 }
 
@@ -90,29 +91,65 @@ internal class LaunchAnimationState(
 internal fun LaunchAnimation(state: LaunchAnimationState, fadingOut: Boolean, modifier: Modifier = Modifier) {
     val crystalStyle = state.crystalSplashStyle
     if (crystalStyle != null) {
-        Crystal3DSplashAnimation(state = state, style = crystalStyle, modifier = modifier)
+        Crystal3DSplashAnimation(
+            state = state,
+            style = crystalStyle,
+            fadingOut = fadingOut,
+            modifier = modifier
+        )
         return
     }
-    val appContext = LocalContext.current.applicationContext
-    val surfaceSupported by produceState<Boolean?>(null) {
-        value = withContext(Dispatchers.Default) { LaunchAnimationGpu.surfaceSupported(appContext) }
+    // [CUSTOM-HOOK: M13-Splash] All default splashes are pre-rendered 1080p 60fps H.264 MP4s
+    // decoded via hardware MediaPlayer on an isolated SurfaceView (smooth on API 24-36 including Mali-450).
+    if (state.resource != 0) {
+        HardwareVideoSplash(
+            state = state,
+            videoResId = state.resource,
+            backdropColor = Color.Black,
+            fadingOut = fadingOut,
+            fallback = {
+                DefaultVideoSplashFallback(state = state, modifier = modifier)
+            },
+            modifier = modifier
+        )
+        return
     }
-    when (surfaceSupported) {
-        true -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            SurfaceLaunchAnimation(state, fadingOut, modifier)
-        } else {
-            WindowLaunchAnimation(state, modifier)
+    DefaultVideoSplashFallback(state = state, modifier = modifier)
+}
+
+@Composable
+private fun DefaultVideoSplashFallback(state: LaunchAnimationState, modifier: Modifier) {
+    val fallbackIconRes = remember(state.icon, state.resource) {
+        when {
+            state.icon != 0 && state.icon != android.R.color.transparent -> state.icon
+            state.resource == R.raw.splash_arctic_blue -> R.drawable.ic_splash_logo_arctic_blue
+            state.resource == R.raw.splash_emerald -> R.drawable.ic_splash_logo_emerald
+            state.resource == R.raw.splash_rose_gold -> R.drawable.ic_splash_logo_rose_gold
+            state.resource == R.raw.splash_copper -> R.drawable.ic_splash_logo_copper
+            state.resource == R.raw.splash_graphite -> R.drawable.ic_splash_logo_graphite
+            else -> R.drawable.ic_splash_logo
         }
-        false -> WindowLaunchAnimation(state, modifier)
-        null -> Box(
-            modifier = modifier.fillMaxSize().background(colorResource(R.color.splash_background)),
-            contentAlignment = Alignment.Center
+    }
+    LaunchedEffect(state) {
+        state.firstFrameRendered.complete(Unit)
+        delay(650L)
+        state.playing = false
+    }
+    Box(
+        modifier = modifier.fillMaxSize().background(Color.Black),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painterResource(fallbackIconRes),
+            contentDescription = stringResource(R.string.cd_nuvio_logo),
+            modifier = Modifier.size(OpeningSize)
+        )
+        AnimatedVisibility(
+            visible = !state.playing,
+            modifier = Modifier.offset(y = SpinnerOffset),
+            enter = fadeIn(tween(delayMillis = 280))
         ) {
-            Image(
-                painter = painterResource(state.icon),
-                contentDescription = stringResource(R.string.cd_nuvio_logo),
-                modifier = Modifier.size(IconSize)
-            )
+            LoadingIndicator(modifier = Modifier.size(NuvioTheme.spacing.xxxl))
         }
     }
 }
