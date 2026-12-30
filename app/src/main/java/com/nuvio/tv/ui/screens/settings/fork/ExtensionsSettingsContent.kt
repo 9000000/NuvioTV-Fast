@@ -554,25 +554,17 @@ private fun FastUiTweaksPane(
                     contentPadding = PaddingValues(bottom = NuvioTheme.spacing.sm),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    item(key = "fast_ui_animations") {
-                        SettingsToggleRow(
-                            title = stringResource(R.string.appearance_disable_animations),
-                            subtitle = stringResource(R.string.appearance_disable_animations_subtitle),
-                            checked = !prefs.animationsEnabled,
-                            onToggle = { viewModel.setAnimationsEnabled(!prefs.animationsEnabled) },
-                            modifier = if (initialFocusRequester != null) {
-                                Modifier.focusRequester(initialFocusRequester)
-                            } else {
-                                Modifier
-                            }
-                        )
-                    }
                     item(key = "fast_ui_poster_border") {
                         SettingsActionRow(
                             title = stringResource(R.string.appearance_poster_border_row_title),
                             subtitle = stringResource(R.string.appearance_poster_border_row_subtitle),
                             value = prefs.posterBorderStyle.localizedName(),
-                            onClick = { showPosterBorderDialog = true }
+                            onClick = { showPosterBorderDialog = true },
+                            modifier = if (initialFocusRequester != null) {
+                                Modifier.focusRequester(initialFocusRequester)
+                            } else {
+                                Modifier
+                            }
                         )
                     }
                     item(key = "fast_ui_single_row") {
@@ -614,6 +606,14 @@ private fun FastUiTweaksPane(
                                 onToggle = { viewModel.setModernSidebarBlurEnabled(!sidebarBlurEnabled) }
                             )
                         }
+                    }
+                    item(key = "fast_ui_animations") {
+                        SettingsToggleRow(
+                            title = stringResource(R.string.appearance_disable_animations),
+                            subtitle = stringResource(R.string.appearance_disable_animations_subtitle),
+                            checked = !prefs.animationsEnabled,
+                            onToggle = { viewModel.setAnimationsEnabled(!prefs.animationsEnabled) }
+                        )
                     }
                 }
                 SettingsVerticalScrollIndicators(state = listState)
