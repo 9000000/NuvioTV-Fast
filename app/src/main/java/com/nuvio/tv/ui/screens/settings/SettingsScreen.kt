@@ -119,8 +119,8 @@ private const val SETTINGS_RAIL_FOCUS_RETRY_WINDOW_MS = 200L
  * first time the rail takes focus the mark reads as set and the restoration is skipped.
  */
 private const val NO_RAIL_FALLBACK = -1L
-// [CUSTOM-HOOK: M20-FastSettings] Strict 550ms settle debounce while moving across settings tabs
-private const val SETTINGS_TAB_FOCUS_SELECT_DELAY_MS = 550L
+// [CUSTOM-HOOK: M20-FastSettings] Strict 350ms settle debounce while moving across settings tabs
+private const val SETTINGS_TAB_FOCUS_SELECT_DELAY_MS = 350L
 
 // Retry window per frame while waiting for the newly switched category's LazyColumn to attach its
 // initial focus requester before falling back to a directional move.
